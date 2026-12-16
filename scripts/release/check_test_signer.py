@@ -50,12 +50,23 @@ def pem_fingerprint(path: Path) -> str:
 
 
 def listed(path: Path) -> set[str]:
-    """The fingerprints a refused list names: each line's first word, but comments."""
+    """The fingerprints a refused list names, read as strictly as its strictest reader.
+
+    sign.py splits a line at its first space and the gateway's awk at any blank, and neither
+    drops a carriage return, so a line either reads the same to both, `<fingerprint>` or
+    `<fingerprint> <reason>` with a lowercase fingerprint, or it is refused here: a line one
+    reader would miss must not pass this check.
+    """
+    data = path.read_bytes()
+    if b"\r" in data:
+        raise CheckError(f"{path} has carriage returns, which its readers would take as part of a fingerprint")
     out = set()
-    for line in path.read_text().splitlines():
-        words = line.split()
-        if words and not words[0].startswith("#"):
-            out.add(words[0].lower())
+    for n, line in enumerate(data.decode("ascii", errors="replace").split("\n"), 1):
+        if not line.strip(" \t") or line.startswith("#"):
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}( [^\t]*)?", line):
+            raise CheckError(f"{path} line {n} is not '<fingerprint>' or '<fingerprint> <reason>'")
+        out.add(line[:64])
     return out
 
 

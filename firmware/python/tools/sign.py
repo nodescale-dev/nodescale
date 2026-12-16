@@ -7,7 +7,7 @@
     sign.py genkey [--name dev] [--dir ~/.config/nodescale/keys]
     sign.py sign <image.s37> --key <signer> --profile <test-key|production> --out <file.gbl>
     sign.py fingerprint <key.pem>
-    sign.py pubkey (--key <signer> | --public <public.pem>) --out <header.h>
+    sign.py pubkey (--key <signer> | --public <public.pem>) [--profile <profile>] --out <header.h>
 
     sign.py extsign <image.s37> --work <dir>
     sign.py sign-file <file> --key <signer> --profile <test-key|production> --out <file.sig>
@@ -409,9 +409,14 @@ def stage_finish(work: Path, key: ec.EllipticCurvePublicKey, out: Path) -> tuple
 
 
 def check_profile(signer: Signer, profile: str) -> None:
+    check_profile_key(signer.public_key(), profile)
+
+
+def check_profile_key(key: ec.EllipticCurvePublicKey, profile: str) -> None:
+    """Refuse `key` under `profile`: the production profile refuses every key on the denylist."""
     if profile not in PROFILES:
         raise SignError(f"profile '{profile}': use {' or '.join(PROFILES)}")
-    fp = fingerprint(signer.public_key())
+    fp = fingerprint(key)
     why = denylist().get(fp)
     if why is not None and profile == "production":
         raise SignError(f"the production profile refuses this key ({fp[:16]}…): {why}")
@@ -506,10 +511,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.public is not None:
                 key = gbl.load_public_key(args.public.read_bytes())
             else:
-                signer = make_signer(args.key)
-                if args.profile is not None:
-                    check_profile(signer, args.profile)
-                key = signer.public_key()
+                key = make_signer(args.key).public_key()
+            if args.profile is not None:
+                check_profile_key(key, args.profile)
             args.out.write_text(c_header(key))
             print(f"sign: public key {fingerprint(key)[:16]}… written to {args.out}")
         elif args.cmd == "extsign":

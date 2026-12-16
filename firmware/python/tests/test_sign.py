@@ -155,6 +155,11 @@ def test_pubkey_refuses_a_signer_the_profile_refuses(tmp_path, monkeypatch, caps
     assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "production", "--out", str(out)]) == 1
     assert not out.exists() and "production profile refuses this key" in capsys.readouterr().err
     assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "test-key", "--out", str(out)]) == 0
+    # --profile holds for a public key given with --public too.
+    capsys.readouterr()
+    assert sign.main(["pubkey", "--public", TEST_SIGNER, "--profile", "production", "--out", str(out)]) == 1
+    assert "production profile refuses this key" in capsys.readouterr().err
+    assert sign.main(["pubkey", "--public", TEST_SIGNER, "--profile", "test-key", "--out", str(out)]) == 0
 
 
 def test_production_accepts_a_fresh_key(tmp_path):

@@ -66,6 +66,25 @@ class CheckTestSigner(unittest.TestCase):
         self.drop(self.root, LISTS[1], SIGNER, keep_as_comment=True)
         self.assertEqual(check(SIGNER, self.root), [f"{LISTS[1]} does not hold {SIGNER}"])
 
+    def test_a_line_one_reader_would_miss_fails(self) -> None:
+        # A tab after the fingerprint (sign.py would not read the fingerprint), and an upper-case
+        # fingerprint or a leading space (one the gateway's held-list check rejects, one a reader
+        # need not take the same way): the check refuses any line not in the one plain form.
+        for i, bad in enumerate((f"{SIGNER}\tthe test signer", SIGNER.upper(), f" {SIGNER}")):
+            with self.subTest(line=bad):
+                root = self.tree(f"odd-{i}")
+                for rel in LISTS:
+                    self.drop(root, rel, SIGNER)
+                    with open(root / rel, "a") as f:
+                        f.write(bad + "\n")
+                self.assertEqual(check_test_signer.main([SIGNER, "--root", str(root)]), 1)
+
+    def test_carriage_returns_fail(self) -> None:
+        rel = LISTS[1]
+        path = self.root / rel
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(check_test_signer.main([SIGNER, "--root", str(self.root)]), 1)
+
     def test_a_replaced_key_fails_until_the_public_key_is(self) -> None:
         # The new fingerprint on both lists, but the committed public key still the old one.
         for rel in LISTS:
