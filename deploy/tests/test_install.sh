@@ -282,11 +282,13 @@ check "--radio wisun: the radio profile, wsbrd as the border router" \
 check "wsbrd's config and entrypoint beside compose.yml, with a network name of this gateway's own" \
   '[[ "$net" =~ ^nodescale-[0-9a-f]{4}$ ]] && cmp -s "$H/root$G/wsbrd/entrypoint.sh" "$DEPLOY/wsbrd/entrypoint.sh" && grep -qF "the Wi-SUN network is $net" <<< "$out"'
 W="$H/root$G/wsbrd"
-check "the Wi-SUN network's own credentials: br_key.pem 0600 under a site CA, the nodes' beside its key" \
-  'openssl verify -CAfile "$W/config/ca_cert.pem" "$W/config/br_cert.pem" "$W/site-ca/node/device.pem" > /dev/null &&
+check "the Wi-SUN network's own credentials: br_key.pem 0600 under a site CA, and no node key" \
+  'openssl verify -CAfile "$W/config/ca_cert.pem" "$W/config/br_cert.pem" > /dev/null &&
    cmp -s "$W/config/ca_cert.pem" "$W/site-ca/ca.pem" && [ "$(file_mode "$W/config/br_key.pem")" = 600 ] &&
-   [ "$(file_mode "$W/site-ca")" = 700 ] && [ "$(file_mode "$W/site-ca/ca.key")" = 600 ] && [ -s "$W/site-ca/node/device.key" ] &&
+   [ "$(file_mode "$W/site-ca")" = 700 ] && [ "$(file_mode "$W/site-ca/ca.key")" = 600 ] && [ ! -e "$W/site-ca/node" ] &&
    ! grep -q "PRIVATE KEY" <<< "$out"'
+check "site-ca.sh beside the site CA, for nodescale-gateway enrol" \
+  'cmp -s "$W/site-ca.sh" "$DEPLOY/wsbrd/site-ca.sh" && [ "$(file_mode "$W/site-ca.sh")" = 755 ]'
 ca="$(cat "$W/config/ca_cert.pem")"
 run --radio wisun
 check "and again: no change, the same name" '[ "$code" = 0 ] && grep -q "no change" <<< "$out" && grep -qx "network_name = $net" "$H/root$G/wsbrd/config/wsbrd.conf"'

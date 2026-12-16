@@ -124,15 +124,15 @@ Out of the box the gateway is set up for a bench, not a site:
 - **No Wi-SUN credentials in the image.** The Wi-SUN border router has no fallback: with no
   `br_key.pem`, `br_cert.pem` and `ca_cert.pem` in `wsbrd/config/` it logs which are missing and
   idles. `install.sh --radio wisun` makes them with `wsbrd/site-ca.sh`: a site CA of the
-  gateway's own in `wsbrd/site-ca/` (its key `ca.key`, 0600, and in `node/` the nodes'
-  `ca.pem`, `device.pem` and `device.key`), and the border router's certificate under it. Nodes
-  join only with the site's credentials, built into their image from `wsbrd/site-ca/node/` by the
-  firmware's `tools/wisun_credentials.py` (the build setting that names the folder is in
-  `firmware/docs/TheoryOfOps.md`, 5.6); node firmware built with the framework's
-  defaults carries the Wi-SUN stack's published demonstration chain, which this network does not trust.
-  Keep `wsbrd/site-ca/` as safe as `.env`: whoever holds `ca.key` can admit any node. To use an
+  gateway's own in `wsbrd/site-ca/` (its key `ca.key`, 0600), and the border router's
+  certificate under it. A node built with secure firmware carries no network credential: it
+  makes its own key, which never leaves it, and joins once it is enrolled under the site CA (see
+  "Enrolling a Wi-SUN node" below). Node firmware built with the framework's defaults carries the
+  Wi-SUN stack's published demonstration chain, which this network does not trust. Keep
+  `wsbrd/site-ca/` as safe as `.env`: whoever holds `ca.key` can admit any node. To use an
   authority of your own instead, put its three files in `wsbrd/config/` before installing; they
-  are kept.
+  are kept, and `nodescale-gateway enrol` then needs that authority's `ca.pem` and `ca.key` in
+  `wsbrd/site-ca/`.
 - **No open broker (Zigbee).** The Zigbee overlay's Mosquitto listens on 127.0.0.1 only and
   takes no anonymous client: only Zigbee2MQTT and gateway-server, each by its password in `.env`
   (`ZIGBEE_MQTT_PASSWORD`, `ZIGBEE_MQTT_GATEWAY_PASSWORD`), and gateway-server may publish only
@@ -217,6 +217,27 @@ compose.yml. Give the network its name in `wsbrd/config/wsbrd.conf` (`network_na
 certificates in `wsbrd/config/` (above). The radio co-processor is on `/dev/ttyACM0`
 (`uart_device`).
 
+**Enrolling a Wi-SUN node.** A node with secure firmware joins only once it holds a certificate
+from the site CA, and it makes the key for that certificate itself: the key never leaves the
+node, so no person or tool ever handles it, and one node's key admits no other. With the node on
+a USB cable, type `cred csr` at its console; it prints one line, `csr <base64>`, its certificate
+request. On the gateway, as root:
+
+```bash
+nodescale-gateway enrol --eui <the node's EUI-64> < reply.txt
+```
+
+where `reply.txt` holds the node's reply (the whole console output is fine). It checks the
+request (its signature, a P-256 key, and a subject that is the node's EUI-64, which `--eui`
+must match), signs it, records it in `wsbrd/site-ca/issued.txt`, and prints the lines to type
+back at the node's console: `cred put ca ...` and `cred put cert ...` pieces, then `cred apply`.
+The node checks that the certificate is for its own key and chains to the CA, stores both, and
+rejoins. `cred` at its console shows `state=enrolled`. The credential stays through restarts and
+firmware updates; `cred wipe` and `nv reset` remove it, and the node is then enrolled again.
+Enrolling again replaces it, under any CA: whoever holds a node's USB cable can do that, as they
+can set its site key, so the cable is the trust boundary. Neither the request nor the lines carry
+a secret: the certificate and the CA are public, and only `ca.key` must stay on the gateway.
+
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to
 `openthread/` beside compose.yml:
@@ -288,6 +309,7 @@ nodescale-gateway logs gateway-server -f # one service's, following
 nodescale-gateway setup-code             # a new one-time code to claim the gateway, or recover its owner
 nodescale-gateway setup-code status      # whether it has an owner and a code waits to be used
 nodescale-gateway zigbee-coordinator     # start zigbee2mqtt on its coordinator (udev runs it when the coordinator appears)
+nodescale-gateway enrol < reply.txt      # sign a Wi-SUN node's cred csr reply under the site CA (as root)
 ```
 
 `status` exits 0 when every service is running (and healthy, where it has a healthcheck) and the

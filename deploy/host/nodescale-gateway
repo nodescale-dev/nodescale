@@ -16,6 +16,7 @@
 #   nodescale-gateway logs [SERVICE]... [--follow] [--since TIME] [--tail N]
 #   nodescale-gateway setup-code [status]
 #   nodescale-gateway zigbee-coordinator
+#   nodescale-gateway enrol [--eui EUI64]
 #
 # status    the gateway at a glance: each service the compose files run, with its container's
 #           state and health; whether the console answers /api/health through caddy; the
@@ -49,6 +50,14 @@
 #           stopped on purpose from one that could not start. The rule names the port .env gave as
 #           install.sh ran; after ZIGBEE_SERIAL_PORT changes, run install.sh --radio zigbee again,
 #           which this and status warn of until it is.
+# enrol     gives a Wi-SUN node its credential under this gateway's site CA
+#           (NODESCALE_DIR/wsbrd/site-ca, which install.sh --radio wisun makes). A node makes its
+#           own key and never gives it out: type `cred csr` at its USB console and give this its
+#           reply on standard input; it checks the request, signs it, and prints the lines to type
+#           back at the console (`cred put` pieces, then `cred apply`). --eui refuses a request
+#           from any other node. It refuses when the site CA is not the CA the border router
+#           trusts (wsbrd/config/ca_cert.pem). It reads the CA's key, so run it as the user that
+#           owns it (root). The work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
 # service involved. A release is a manifest: a version and, for each image, a digest. It is
@@ -1637,8 +1646,23 @@ cmd_setup_code() {
     compose exec -T gateway-server gw-setup-code "${1:-new}"
 }
 
+# enrol: see the header.
+cmd_enrol() {
+    local sh="$DIR/wsbrd/site-ca.sh"
+    [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --eui ]; } || usage
+    [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    # A certificate under any other CA than the border router's would be taken by the node and
+    # then never admitted.
+    cmp -s "$DIR/wsbrd/site-ca/ca.pem" "$DIR/wsbrd/config/ca_cert.pem" ||
+        { say "the CA in $DIR/wsbrd/site-ca is not the one the border router trusts ($DIR/wsbrd/config/ca_cert.pem): put that authority's ca.pem and ca.key there"; exit 1; }
+    bash "$sh" --sign-node "$DIR/wsbrd/site-ca" "$@"
+}
+
 main() {
     case "${1:-}" in
+        enrol)
+            shift; cmd_enrol "$@"
+            exit $? ;;
         setup-code)
             [ -f "$DIR/.env" ] || { say "no $DIR/.env (NODESCALE_DIR is $DIR)"; exit 2; }
             shift; cmd_setup_code "$@"

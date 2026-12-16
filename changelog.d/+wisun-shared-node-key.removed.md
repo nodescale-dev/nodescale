@@ -1,0 +1,1 @@
+`install.sh --radio wisun` and `wsbrd/site-ca.sh` no longer make `wsbrd/site-ca/node/`, the device certificate and key every node of a network shared: each secure node enrols with a key of its own (`nodescale-gateway enrol`). A gateway that already has that folder keeps it; nothing reads it.

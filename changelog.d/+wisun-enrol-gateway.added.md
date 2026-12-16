@@ -1,0 +1,1 @@
+`nodescale-gateway enrol` gives a Wi-SUN node its certificate under the gateway's site CA: it signs the request the node's `cred csr` prints and prints the lines to type back at the node's USB console.
