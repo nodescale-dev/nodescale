@@ -33,8 +33,10 @@ void net_wisun_cred_commands(void);
 /** Give the stack the stored credential: the site CA and the certificate (PEM),
  *  and the key by its id. The stack takes them only while disconnected. First
  *  clears the stack's credential cache when a change left that pending. True
- *  when the node holds a credential that checks and the stack took it: only
- *  then may it join. Application task. */
+ *  when the node holds a credential that checks and the stack took it, the
+ *  clear included: only then may it join. A stack that refused is asked again
+ *  every minute (net_wisun_cred_rejoin()), and `cred` names the refused call.
+ *  Application task. */
 bool net_wisun_cred_install(void);
 
 /** After a change (`cred apply`, `cred wipe`): disconnect, install what is

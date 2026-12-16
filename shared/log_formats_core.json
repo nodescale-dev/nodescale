@@ -207,6 +207,7 @@
   "cred: made a new device key\n",
   "cred: the disconnect never landed (join state %lu); restarting\n",
   "cred: the stack refused the credential at %s (0x%04lx)\n",
+  "cred: the stack refused the credential at %s (0x%04lx); off the mesh, retrying every minute\n",
   "cred: the stack refused to clear its credential cache (0x%04lx)\n",
   "cred: wiped over USB; off the mesh\n",
   "dm: %s write refused by the application (code %u)\n",

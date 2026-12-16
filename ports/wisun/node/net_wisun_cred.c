@@ -56,6 +56,9 @@
 #define WISUN_CRED_PEM_MAX     1460u
 // The reply leaves before the disconnect.
 #define WISUN_CRED_REJOIN_MS   2000u
+// A stack that refused the install (its cache clear or the credential) is
+// asked again this often, by the same disconnect, install and join.
+#define WISUN_CRED_RETRY_MS    60000u
 // One NVM3 record's most bytes.
 #define WISUN_CRED_NV_PIECE    NVM3_DEFAULT_MAX_OBJECT_SIZE
 
@@ -90,6 +93,8 @@ static const char *s_stack_step;
 static sl_status_t s_stack_status;
 // The node has said, this boot, that it needs enrolling.
 static bool s_told;
+// The node has said, since the last change, that the stack refused the install.
+static bool s_refusal_told;
 
 // ------------------------------------------------------------------ the key
 
@@ -345,6 +350,37 @@ static sl_status_t give_stack(void)
   return ret;
 }
 
+static void rejoin_later(void *arg)
+{
+  (void)arg;
+  net_wisun_cred_rejoin();
+}
+
+// One retry waits at a time, however many installs the stack refuses.
+static bool s_retry_waiting;
+
+static void retry(void *arg)
+{
+  s_retry_waiting = false;
+  rejoin_later(arg);
+}
+
+// The stack refused the install at s_stack_step: no join, say so once, and
+// try again later.
+static bool refused(void)
+{
+  if (!s_refusal_told) {
+    s_refusal_told = true;
+    core_log(APP_LOG_LEVEL_ERROR, "cred: the stack refused the credential at %s (0x%04lx); off the mesh, "
+             "retrying every minute\n", s_stack_step, (unsigned long)s_stack_status);
+  }
+  if (!s_retry_waiting) {
+    s_retry_waiting = true;
+    core_post_delayed(retry, NULL, WISUN_CRED_RETRY_MS);
+  }
+  return false;
+}
+
 bool net_wisun_cred_install(void)
 {
   refresh();
@@ -359,23 +395,21 @@ bool net_wisun_cred_install(void)
     return false;
   }
   // The keys cached from the last authentication would carry the node back
-  // onto the mesh without ever presenting the new certificate.
+  // onto the mesh without ever presenting the new certificate: with the
+  // clear refused, the node does not join, and the clear stays pending.
   if (wisun_cred_install_clears(s_pending)) {
     sl_status_t ret = sl_wisun_clear_credential_cache();
+    pending_store(wisun_cred_pending_after_install(s_pending, ret == SL_STATUS_OK));
     if (ret != SL_STATUS_OK) {
       s_stack_step = "cache";
       s_stack_status = ret;
-      core_log(APP_LOG_LEVEL_ERROR, "cred: the stack refused to clear its credential cache (0x%04lx)\n",
-               (unsigned long)ret);
+      return refused();
     }
-    pending_store(wisun_cred_pending_after_install(s_pending, ret == SL_STATUS_OK));
   }
-  sl_status_t ret = give_stack();
-  if (ret != SL_STATUS_OK) {
-    core_log(APP_LOG_LEVEL_ERROR, "cred: the stack refused the credential at %s (0x%04lx)\n",
-             s_stack_step, (unsigned long)ret);
-    return false;
+  if (give_stack() != SL_STATUS_OK) {
+    return refused();
   }
+  s_refusal_told = false;
   app_log_level(APP_LOG_LEVEL_INFO, "cred: enrolled as %s\n", s_subject);
   return true;
 }
@@ -393,12 +427,7 @@ static void mark_change(void)
 {
   pending_store(wisun_cred_pending_after_change(s_pending));
   s_told = false;
-}
-
-static void rejoin_later(void *arg)
-{
-  (void)arg;
-  net_wisun_cred_rejoin();
+  s_refusal_told = false;
 }
 
 static void cred_status(void)
@@ -554,6 +583,9 @@ static void cred_apply(void)
     return;
   }
   // The clear is kept first: a reset before the rejoin still clears the cache.
+  // A reset during the writes can leave a credential that no longer checks:
+  // the node is then unenrolled, and is enrolled again. It never joins on a
+  // certificate the stored CA did not sign.
   mark_change();
   bool ok = nv_write_der(NV_KEY_WISUN_CA, s_stage_ca, s_stage_ca_len)
             && nv_write_der(NV_KEY_WISUN_CERT, s_stage_cert, s_stage_cert_len);

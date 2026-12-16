@@ -939,10 +939,13 @@ static void join_state_cb(sl_wisun_evt_t *evt)
 // credential only while disconnected, so: disconnect, wait for it to land,
 // install what is stored now, and join if that is a credential. The join
 // watchdog stands down meanwhile; the join re-arms it. A disconnect that never
-// lands restarts the node, whose start installs the change.
+// lands restarts the node, whose start installs the change. One loop runs at
+// a time: a change while it runs restarts its count, and its install reads
+// whatever is stored by then.
 #define CRED_POLL_MS  500U
 #define CRED_TRIES    20U
 static uint32_t s_cred_tries;
+static bool s_cred_rejoining;
 
 static void cred_rejoin(void *arg)
 {
@@ -961,6 +964,7 @@ static void cred_rejoin(void *arg)
     core_post_delayed(cred_rejoin, NULL, CRED_POLL_MS);
     return;
   }
+  s_cred_rejoining = false;
   s_no_credential = !net_wisun_cred_install();
   if (s_no_credential) {
     osTimerStop(s_join_watchdog_timer);
@@ -979,7 +983,10 @@ void net_wisun_cred_rejoin(void)
   s_no_credential = true;  // no join, no watchdog, until the install
   osTimerStop(s_join_watchdog_timer);
   (void)sl_wisun_disconnect();
-  core_post_delayed(cred_rejoin, NULL, CRED_POLL_MS);
+  if (!s_cred_rejoining) {
+    s_cred_rejoining = true;
+    core_post_delayed(cred_rejoin, NULL, CRED_POLL_MS);
+  }
 }
 #endif
 
