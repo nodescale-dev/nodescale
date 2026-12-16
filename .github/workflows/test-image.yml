@@ -17,12 +17,14 @@
 # before it made, after checking every file against the digests that job reported as its outputs
 # (scripts/release/artifact_digests.py). The jobs that run the vendor toolchain (build, package,
 # finish) have no token: slt installs the SDK, the compilers and Commander by version and package
-# revision, not by hash. That limits what a compromised toolchain can do with the key: it never
-# holds a token, and can get signed only the images of the run it is in. It does not stop it
-# choosing what is signed, since the build makes the bytes to sign and compiles in the public
-# key; the digests prove only that nothing changed between jobs, and finish checks that the core
-# holds the test key's public point. Commander makes the bytes to sign in two rounds (the core's
-# secure boot signature, then the GBL that carries the signed core), so the signing alternates:
+# revision, not by hash. A compromised toolchain never holds a token, but it can still get
+# anything signed with the test key: sign-file signs the SHA-256 of whatever bytes the build
+# hands over, and the digests prove only that nothing changed between jobs. That is bounded by
+# the key: no production bootloader trusts it, and the production profile and every gateway's
+# refused list refuse it (firmware/python/tools/signing-denylist.txt, deploy/keys/refused.txt).
+# finish checks that the core holds the test key's public point. Commander makes the bytes to
+# sign in two rounds (the core's secure boot signature, then the GBL that carries the signed
+# core), so the signing alternates:
 #
 #   build      builds each image for the test signer's public key, unsigned
 #              (secure_build.sh --no-sign), and Commander writes the secure boot bytes to sign
@@ -83,6 +85,8 @@ jobs:
     name: Build the images, unsigned
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # Only to read the test-key environment's variables: this job gets no token. A secret added
+    # to that environment would reach this job, and with it the toolchain.
     environment: test-key
     permissions:
       contents: read

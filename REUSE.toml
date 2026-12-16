@@ -91,6 +91,7 @@ path = [
   "firmware/python/tests/vectors/gbl/*.gbl",
   "firmware/python/tests/vectors/gbl/*.pem",
   "firmware/python/tests/vectors/gbl/*.s37",
+  "firmware/python/tests/vectors/*.pem",
   "shared/bundle/vectors/*.fpk",
   "shared/bundle/vectors/*.pem",
   "shared/bundle/vectors/*.hex",

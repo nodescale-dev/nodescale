@@ -164,6 +164,22 @@ fi
 expect 0 "--no-sign in the test-key profile takes a denylisted public key" \
     env MODE=marker "$fw/tools/secure_build.sh" demo_app --profile test-key --no-sign --public-key "$tmp/denied.pub.pem"
 rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
+# The real sign.py and its denylist: the test signer's public key is refused in production, so
+# no production image is ever built to trust it, and taken in the test-key profile.
+real_sign="$here/../python/tools/sign.py"
+signer_pub="$here/../python/tests/vectors/test-signer.pub.pem"
+out=$(env MODE=marker SIGN_PY="$real_sign" "$fw/tools/secure_build.sh" demo_app --profile production \
+    --no-sign --public-key "$signer_pub" 2>&1); got=$?
+if [[ "$got" -eq 1 && "$out" == *"production profile refuses this key"* && ! -e "$fw/args" ]]; then
+    echo "  ok: the production profile refuses the test signer's public key, before any build"
+else
+    echo "  FAIL: production with the test signer's public key (exit $got, build ran: $([[ -e "$fw/args" ]] && echo yes || echo no)): $out"
+    fails=$((fails + 1))
+fi
+expect 0 "the test-key profile takes the test signer's public key" \
+    env MODE=marker SIGN_PY="$real_sign" "$fw/tools/secure_build.sh" demo_app --profile test-key \
+    --no-sign --public-key "$signer_pub"
+rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
 expect 1 "a dev image (no marker) is refused" \
     env MODE=none "$fw/tools/secure_build.sh" demo_app --profile test-key
 expect 1 "a secure image holding the default Thread key is refused" \

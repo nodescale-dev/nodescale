@@ -118,6 +118,33 @@ def test_production_refuses_before_anything_runs(tmp_path, monkeypatch):
     assert rc == 1 and not out.exists()
 
 
+TEST_SIGNER = os.path.join(HERE, "vectors", "test-signer.pub.pem")
+
+
+class _PublicOnly:
+    """A signer that holds the test signer's public key and refuses to sign: what reaches
+    sign_digest is a profile that should have refused first."""
+
+    def public_key(self):
+        return gbl.load_public_key(Path(TEST_SIGNER).read_bytes())
+
+    def sign_digest(self, digest):
+        raise AssertionError("signed with a key the profile should refuse")
+
+
+def test_production_refuses_the_test_signers_key(tmp_path, monkeypatch, capsys):
+    assert sign.fingerprint(_PublicOnly().public_key()) in sign.denylist()
+    monkeypatch.setattr(sign, "make_signer", lambda spec: _PublicOnly())
+    data = tmp_path / "image.extsign"
+    data.write_bytes(b"bytes to sign")
+    out = tmp_path / "image.sig"
+    rc = sign.main(["sign-file", str(data), "--key", "gcpkms:stand-in", "--profile", "production", "--out", str(out)])
+    assert rc == 1 and not out.exists()
+    assert "production profile refuses this key" in capsys.readouterr().err
+    # The test-key profile, which is what the test signer signs, still takes it.
+    sign.check_profile(_PublicOnly(), "test-key")
+
+
 def test_production_accepts_a_fresh_key(tmp_path):
     folder = _key_dir(tmp_path)
     private, _ = sign.genkey("prod", folder)

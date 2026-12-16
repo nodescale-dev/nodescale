@@ -259,15 +259,15 @@ against the SHA-256 digests that job reported as its outputs
 (`scripts/release/artifact_digests.py`), and stops on any difference, a missing file or an extra
 one. Those digests prove only that nothing changed between jobs. The bytes to sign and the public
 key compiled into the core both come from the build, whose toolchain is installed by version, not
-by hash, and the repository's rules do not cover the toolchain. So the split limits what a
-compromised toolchain can do with the key, since it never holds a token and can get signed only
-the images of the run it is in, but it does not stop it choosing what gets signed. finish checks
-that the main SoC's core holds the test key's public point, the key it checks coprocessor images
-with. For the code it builds, the signer relies on the repository's rules for what reaches the
-refs that may sign. `main` takes a reviewed pull request (only a repository admin may bypass it),
-and a tag ruleset on `refs/tags/v*` lets only a repository admin create, move or delete a `v*`
-tag. Only a run on reviewed code on `main`, or on a `v*` tag only an admin can create, ever signs.
-No job keeps a cache.
+by hash, and the repository's rules do not cover the toolchain. A compromised toolchain never
+holds a token, but it can still get anything signed with the test key: a sign job signs the
+SHA-256 of whatever bytes the build hands over. That is bounded by the key itself, which no
+production bootloader or gateway accepts (below). finish checks that the main SoC's core holds the
+test key's public point, the key it checks coprocessor images with. For the code it builds, the
+signer relies on the repository's rules for what reaches the refs that may sign. `main` takes a
+reviewed pull request (only a repository admin may bypass it), and a tag ruleset on `refs/tags/v*`
+lets only a repository admin create, move or delete a `v*` tag. Only a run on reviewed code on
+`main`, or on a `v*` tag only an admin can create, ever signs. No job keeps a cache.
 
 The jobs run in the GitHub environment `test-key` (all but package and finish, which read only
 what the jobs before them report), which allows `main` and `v*` tags and has no reviewers. The
@@ -281,15 +281,21 @@ version. The workflow reads five environment variables and fails naming any that
 and `TEST_KEY_PUBLIC_PEM`, the public key in PEM. The build checks `TEST_KEY_PUBLIC_PEM`
 against `TEST_KEY_FINGERPRINT`, and each sign job checks the key KMS holds against the same
 fingerprint before it signs, so the key compiled into the core is the key that signs. The public
-key is a variable rather than a file in the tree because no gateway or production bootloader
-trusts it: it sits beside its fingerprint, and changes with it when the key is replaced. There
-are no secrets.
+key the build compiles in is a variable, beside its fingerprint, and changes with it when the key
+is replaced; the copy in `firmware/python/tests/vectors/test-signer.pub.pem` is for the tests that
+refuse it. There are no secrets.
 
 Test-key images are for test boards, whose `test-key` bootloader takes its key from an erasable
 flash page. A production bootloader trusts only the key its maker provisioned, never this one,
-so it refuses every image the test signer signs. If the key leaks, only boards given its public
-half trust it: disable the key version in KMS, make a new one, and set `TEST_KMS_KEY_VERSION`,
-`TEST_KEY_FINGERPRINT` and `TEST_KEY_PUBLIC_PEM` to it.
+so it refuses every image the test signer signs. The tree makes that a rule too: the test
+signer's fingerprint is on `firmware/python/tools/signing-denylist.txt`, so the production
+profile neither signs with it nor builds an image that trusts it (`secure_build.sh --profile
+production --public-key` refuses it), and on `deploy/keys/refused.txt`, so no gateway trusts it
+for a release. If the key leaks, only boards given its public half trust it. To replace the key,
+disable the key version in KMS, make a new one, set `TEST_KMS_KEY_VERSION`,
+`TEST_KEY_FINGERPRINT` and `TEST_KEY_PUBLIC_PEM` to it, replace
+`firmware/python/tests/vectors/test-signer.pub.pem`, and add the new fingerprint to both lists;
+keep the old one there.
 
 ## When a key leaks
 
