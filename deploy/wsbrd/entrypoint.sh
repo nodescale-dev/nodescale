@@ -126,7 +126,15 @@ fi
 # the network name.
 CA_STAMP="$WSBRD_STORAGE/ca-cert-sha256"
 ca="$(setting authority "$@")"
-if [ -r "$ca" ] && [ -d "$WSBRD_STORAGE" ]; then
+prefix="$(setting storage_prefix "$@")"
+if [ -n "$prefix" ] && [ "${prefix%/}" != "${WSBRD_STORAGE%/}" ]; then
+    log "WARNING: wsbrd stores node keys under storage_prefix $prefix, not $WSBRD_STORAGE: they are not cleared when the CA changes"
+fi
+if [ ! -r "$ca" ]; then
+    log "WARNING: cannot read the CA ($ca): the stored node keys are not checked against it"
+elif [ ! -d "$WSBRD_STORAGE" ]; then
+    log "no storage folder at $WSBRD_STORAGE: no stored node keys to check against the CA"
+else
     ca_sum="$(sha256sum < "$ca" | cut -d' ' -f1)"
     if { [ -f "$CA_STAMP" ] && [ "$(cat "$CA_STAMP")" != "$ca_sum" ]; } ||
         { [ ! -f "$CA_STAMP" ] && [ -n "$(find "$WSBRD_STORAGE" -mindepth 1 -maxdepth 1 ! -name network-name -print -quit)" ]; }; then

@@ -207,6 +207,21 @@ else
     fail "named CA stamp: $(cat "$TMP/canamed/storage/ca-cert-sha256" 2> /dev/null) / $(cat "$TMP/canamed/out")"
 fi
 
+echo "storage_prefix = /srv/elsewhere/" >> "$TMP/canamed/config/wsbrd.conf"
+run_store "$TMP/canamed"
+if grep -q "WARNING: wsbrd stores node keys under storage_prefix /srv/elsewhere/" "$TMP/canamed/out"; then
+    pass "a storage_prefix elsewhere than the storage folder: a warning that it is not cleared"
+else
+    fail "storage_prefix: $(cat "$TMP/canamed/out")"
+fi
+rm "$TMP/canamed/site-ca.pem"
+run_store "$TMP/canamed"
+if grep -q "WARNING: cannot read the CA" "$TMP/canamed/out"; then
+    pass "a CA it cannot read: a warning that the stored node keys are not checked"
+else
+    fail "unreadable CA: $(cat "$TMP/canamed/out")"
+fi
+
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
     echo "$FAILURES FAILURE(S)"

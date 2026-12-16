@@ -58,15 +58,22 @@
 #           back at the console (`cred put` pieces, then `cred apply`). --eui is the node's EUI-64
 #           (`cred` shows it), and a request from any other node is refused; so is a node the CA
 #           already signed for, unless --force. It refuses when the site CA is not the CA the
-#           border router trusts (wsbrd/config/ca_cert.pem), and when the CA once issued the
-#           device key every node shared (wsbrd/site-ca/node/): images built with that key still
-#           join, so rotate-ca first. It reads the CA's key, so run it as the user that owns it
-#           (root). The work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
+#           border router trusts (wsbrd/config/ca_cert.pem), when wsbrd.conf names its own key,
+#           certificate or authority, and when the CA is not marked for per-node enrolment
+#           (wsbrd/site-ca/per-node-only, which the CAs install.sh and rotate-ca make carry): a CA
+#           made before may have issued the device key every node shared (wsbrd/site-ca/node/),
+#           and images built with that key still join, so rotate-ca first. It reads the CA's key,
+#           so run it as the user that owns it (root). The work is wsbrd/site-ca.sh --sign-node,
+#           installed beside the CA.
 # rotate-ca gives the Wi-SUN network a new site CA and border router certificate, keeping the old
-#           ones in wsbrd/site-ca.retired-<time>/ (wsbrd/site-ca.sh --rotate). Restart wisun-br to
-#           take them (`docker compose restart wisun-br` in NODESCALE_DIR): it clears the node keys
-#           it stored under the old CA, so the mesh re-forms and admits only nodes enrolled under
-#           the new one. Enrol every node again, then delete the retired folder. Run as root.
+#           ones in wsbrd/site-ca.retired-<time>/ (wsbrd/site-ca.sh --rotate); a failure puts the
+#           old ones back. It does not restart wisun-br, since that re-forms the mesh: until it
+#           restarts, the running border router still trusts the old CA and keeps every node it
+#           admitted. Restart it when you choose (`docker compose restart wisun-br` in
+#           NODESCALE_DIR): it clears the node keys it stored under the old CA, so the mesh
+#           re-forms and admits only nodes enrolled under the new one. Enrol every node again,
+#           then delete the retired folder. It refuses as enrol does when wsbrd.conf names its own
+#           credentials. Run as root.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
 # service involved. A release is a manifest: a version and, for each image, a digest. It is
@@ -1655,11 +1662,20 @@ cmd_setup_code() {
     compose exec -T gateway-server gw-setup-code "${1:-new}"
 }
 
+# own_credentials: refuse (exit 1) when wsbrd.conf names its own key, certificate or authority:
+# wsbrd then trusts that, not the site CA, so enrolling or rotating here would change nothing it
+# checks.
+own_credentials() {
+    ! grep -Eqs '^[[:space:]]*(key|certificate|authority)[[:space:]]*=' "$DIR/wsbrd/config/wsbrd.conf" ||
+        { say "$DIR/wsbrd/config/wsbrd.conf names its own key, certificate or authority, which the border router uses instead of the site CA: enrol and rotate under that authority yourself"; exit 1; }
+}
+
 # enrol: see the header.
 cmd_enrol() {
     local sh="$DIR/wsbrd/site-ca.sh"
     { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --force ]; }; } && [ "$1" = --eui ] || usage
     [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    own_credentials
     # Images built with the device key every node once shared still join under this CA.
     [ ! -e "$DIR/wsbrd/site-ca/node" ] ||
         { say "this site CA once issued the device key every node shared ($DIR/wsbrd/site-ca/node), and images built with it still join: run $PROG rotate-ca first, then enrol each node"; exit 1; }
@@ -1675,8 +1691,9 @@ cmd_rotate_ca() {
     local sh="$DIR/wsbrd/site-ca.sh"
     [ $# = 0 ] || usage
     [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    own_credentials
     bash "$sh" --rotate "$DIR/wsbrd/config" "$DIR/wsbrd/site-ca" || exit $?
-    say "to restart it: cd $DIR && docker compose restart wisun-br (the mesh re-forms); then $PROG enrol each node"
+    say "to restart it: cd $DIR && docker compose restart wisun-br; then $PROG enrol each node"
 }
 
 main() {

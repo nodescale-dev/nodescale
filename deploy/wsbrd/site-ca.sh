@@ -32,15 +32,21 @@
 # EUI-64 the record already holds is refused without --force, so a second key for one node is
 # never issued unnoticed.
 #
-# It refuses a CA_DIR that holds node/: a CA that once issued the device key every node of the
-# network shared, built into their images. That key stays valid under the CA, so any such image
-# still joins; rotate the CA first (the third form), and enrol the nodes under the new one.
+# It signs only under a CA marked for per-node enrolment (per-node-only in CA_DIR), which the
+# first form writes into each CA it makes. A CA without it may be one that issued the device key
+# every node of the network shared, built into their images (node/ in CA_DIR): that key stays
+# valid under the CA, so any such image still joins. Rotate such a CA first (the third form), and
+# enrol the nodes under the new one; an owner marks an authority of their own that never issued
+# a shared key by creating the file.
 #
-# The third form rotates the network to a new site CA: it moves CA_DIR, and the border router's
-# three files from CONFIG_DIR, into CA_DIR.retired-<time> (0700), then makes a new CA and border
-# router certificate as the first form does. wsbrd takes them when it restarts; every node is then
-# enrolled again, and the retired folder is deleted once none needs it. It refuses when
-# CONFIG_DIR's ca_cert.pem is not CA_DIR's CA: that authority is someone's own.
+# The third form rotates the network to a new site CA: it makes a new CA and border router
+# certificate as the first form does, then moves CA_DIR, and the border router's three files
+# from CONFIG_DIR, into CA_DIR.retired-<time> (0700), and puts the new ones in their place; a
+# failure on the way puts the old ones back. wsbrd takes the new ones only when it restarts:
+# until then it still trusts the old CA. Every node is then enrolled again, and the retired
+# folder is deleted once none needs it. It refuses when CONFIG_DIR's ca_cert.pem is not CA_DIR's
+# CA, or when CONFIG_DIR's wsbrd.conf names its own key, certificate or authority: that
+# authority is someone's own.
 #
 # Exit 0 when done, 1 when refused or the CA is missing or unusable, 2 on a usage error.
 #
@@ -74,6 +80,9 @@ HW_TYPE_NODE=1.3.6.1.4.1.39873.2
 PIECE_B64=384
 # The largest certificate, and the largest CA certificate, a node stores (DER bytes).
 NODE_DER_MAX=1024
+# The file in CA_DIR that marks a CA as made for per-node enrolment only: one this script made,
+# or an owner's own authority its owner has marked. A CA without it is refused for signing nodes.
+MARKER=per-node-only
 
 say() { echo "$PROG: $*"; }
 die() { echo "$PROG: $*" >&2; exit 1; }
@@ -141,6 +150,7 @@ make_network() {
       -addext "basicConstraints = critical, CA:TRUE, pathlen:0" \
       -addext "keyUsage = critical, keyCertSign, cRLSign" \
       -out "$ca_dir/ca.pem" 2> /dev/null
+    echo "This CA signs only certificates for keys each node made itself (site-ca.sh)." > "$ca_dir/$MARKER"
     say "a new site CA: $ca_dir/ca.pem (its key, ca.key, stays in $ca_dir)"
   fi
 
@@ -155,11 +165,36 @@ make_network() {
   say "nodes enrol under this CA with $PROG --sign-node $ca_dir --eui <EUI-64>"
 }
 
+# names_own WSBRD_CONF: whether the configuration names its own key, certificate or authority,
+# which wsbrd then uses in place of the config folder's files.
+names_own() {
+  [ -f "$1" ] && grep -Eq '^[[:space:]]*(key|certificate|authority)[[:space:]]*=' "$1"
+}
+
+# put_back WHY: undo a rotation part-way (rotate's config_dir, ca_dir, retired, moved and
+# installing): once the new CA is being installed, it and any of its files in config_dir go; the
+# old ones come back; and it dies saying so. The new CA has signed nothing, so nothing is lost
+# with it. Each step is checked, never left to set -e, so it always says where things are.
+put_back() {
+  local g left=""
+  if [ "$installing" = 1 ]; then
+    # Every old file was moved out before installing began, so these are the new CA's.
+    { rm -rf "$ca_dir" && rm -f "$config_dir/br_key.pem" "$config_dir/br_cert.pem" "$config_dir/ca_cert.pem"; } ||
+      die "$1, nor remove the new CA's files: the old CA is in $retired; put it back by hand"
+  fi
+  for g in $moved; do mv "$retired/$g" "$config_dir/$g" || left="$left $g"; done
+  [ -z "$left" ] && mv "$retired" "$ca_dir" ||
+    die "$1, nor put everything back: the old CA is in $retired${left:+, with$left from $config_dir}; move them back by hand"
+  die "$1; the old CA and border router credentials are back in place, nothing changed"
+}
+
 rotate() {
   local config_dir="$1" ca_dir="$2" retired f
   [ -r "$ca_dir/ca.pem" ] || die "no site CA in $ca_dir to rotate"
   [ -e "$config_dir/ca_cert.pem" ] && ! cmp -s "$config_dir/ca_cert.pem" "$ca_dir/ca.pem" &&
     die "$config_dir/ca_cert.pem is not the CA in $ca_dir: that authority is someone's own; rotate it yourself"
+  names_own "$config_dir/wsbrd.conf" &&
+    die "$config_dir/wsbrd.conf names its own key, certificate or authority, which wsbrd uses instead of $config_dir's: rotate that authority yourself"
   retired="$ca_dir.retired-$(date -u +%Y%m%dT%H%M%SZ)"
   [ ! -e "$retired" ] || die "$retired already exists"
   # The new CA and border router credentials are made first, so a failure changes nothing; beside
@@ -173,25 +208,21 @@ rotate() {
     die "could not make a new CA; nothing changed"
   mv "$ca_dir" "$retired" || die "could not move $ca_dir to $retired; nothing changed"
   chmod 700 "$retired" || say "could not make $retired 0700; it holds the old CA's key" >&2
-  local moved=""
+  local moved="" installing=0
   for f in br_key.pem br_cert.pem ca_cert.pem; do
-    [ ! -e "$config_dir/$f" ] || { mv "$config_dir/$f" "$retired/$f" && moved="$moved $f"; } || {
-      # Put back what this run moved, so a failed rotation changes nothing and can be run again.
-      local stuck="$config_dir/$f" g left=""
-      for g in $moved; do mv "$retired/$g" "$config_dir/$g" || left="$left $g"; done
-      [ -z "$left" ] && mv "$retired" "$ca_dir" ||
-        die "could not move $stuck to $retired, nor put everything back: the old CA is in $retired${left:+, with$left from $config_dir}; move them back by hand"
-      die "could not move $stuck to $retired; nothing changed"
-    }
+    [ ! -e "$config_dir/$f" ] || { mv "$config_dir/$f" "$retired/$f" && moved="$moved $f"; } ||
+      put_back "could not move $config_dir/$f to $retired"
   done
   say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
+  installing=1
   mv "$stage/ca" "$ca_dir" &&
     install -m 600 "$stage/config/br_key.pem" "$config_dir/br_key.pem" &&
     install -m 644 "$stage/config/br_cert.pem" "$config_dir/br_cert.pem" &&
     install -m 644 "$stage/config/ca_cert.pem" "$config_dir/ca_cert.pem" ||
-    die "could not install the new CA in $ca_dir and $config_dir; the old ones are in $retired"
+    put_back "could not install the new CA in $ca_dir and $config_dir"
   say "a new site CA: $ca_dir/ca.pem, and the border router's credentials under it in $config_dir"
-  say "restart the Wi-SUN border router to take the new CA (it clears the node keys it stored under the old one), then enrol every node again"
+  say "WARNING: the running border router still trusts the old CA, and keeps every node it admitted, until it restarts" >&2
+  say "restart it when you choose (that re-forms the mesh, and clears the node keys it stored under the old CA), then enrol every node again" >&2
 }
 
 # key_fingerprint CSR: the SHA-256 of the request's public key (DER SubjectPublicKeyInfo).
@@ -212,6 +243,8 @@ sign_node() {
     openssl verify -CAfile "$ca_dir/ca.pem" "$ca_dir/ca.pem" > /dev/null 2>&1 ||
     die "$ca_dir/ca.pem is not a self-signed CA certificate, the only anchor a node takes"
   [ "$(wc -c < "$work/ca.der")" -le "$NODE_DER_MAX" ] || die "$ca_dir/ca.pem is larger than the $NODE_DER_MAX bytes a node stores"
+  [ -f "$ca_dir/$MARKER" ] ||
+    die "$ca_dir has no $MARKER: this CA was not made for per-node enrolment, and may validate a device key nodes shared. Rotate it ($PROG --rotate CONFIG_DIR $ca_dir); for an authority of your own that never issued a shared key, create $ca_dir/$MARKER yourself"
 
   # A whole line: the node prints its reply on a line of its own, and other console text (its
   # own "cred csr first", say) is not a request.

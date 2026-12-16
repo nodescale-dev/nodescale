@@ -76,7 +76,8 @@ check "the CA is a CA, and the border router's certificate is not" \
 check "br_cert.pem: P-256, the FAN usage with TLS Server, a critical hardware module name" 'fan_leaf "$C/br_cert.pem" Server'
 check "the border router's key matches its certificate" \
   '[ "$(openssl pkey -in "$C/br_key.pem" -pubout)" = "$(openssl x509 -in "$C/br_cert.pem" -noout -pubkey)" ]'
-check "no node key or shared node certificate is made" '[ ! -e "$A/node" ] && [ "$(ls "$A")" = "$(printf "ca.key\nca.pem")" ]'
+check "no node key or shared node certificate is made, and the CA is marked for per-node enrolment" \
+  '[ ! -e "$A/node" ] && [ "$(ls "$A")" = "$(printf "ca.key\nca.pem\nper-node-only")" ]'
 check "the keys are 0600, the CA's folder 0700, wsbrd.conf's folder left readable" \
   '[ "$(mode "$C/br_key.pem")" = 600 ] && [ "$(mode "$A/ca.key")" = 600 ] && [ "$(mode "$A")" = 700 ] && [ "$(mode "$C")" != 700 ]'
 check "no key is printed, and it says how nodes enrol" '! grep -q "PRIVATE KEY" <<< "$out" && grep -q -- "--sign-node $A" <<< "$out"'
@@ -220,6 +221,14 @@ S="$TMP/shared"
 cp -Rp "$A" "$S"
 mkdir "$S/node"
 refused "a CA folder holding node/ (the shared device key)" "Rotate the CA first" "$other" "$S" --eui "$OTHER"
+# A CA not marked for per-node enrolment: node/ deleted, or a CA from before the marker.
+U="$TMP/unmarked"
+cp -Rp "$A" "$U"
+rm "$U/per-node-only"
+refused "a CA not marked for per-node enrolment (no node/ either)" "has no per-node-only" "$other" "$U" --eui "$OTHER"
+echo "an authority of my own that never issued a shared key" > "$U/per-node-only"
+check "the owner's own authority, once they mark it: signed" \
+  'bash "$CA_SH" --sign-node "$U" --eui "$OTHER" <<< "$other" 2> /dev/null | grep -q "^cred apply$"'
 
 # A CA a node cannot take: an intermediate (not self-signed), and one over the 1024 bytes a node
 # stores.
@@ -277,11 +286,12 @@ check "the old CA, its record, node/ and the border router's old files in one re
   '[ -n "$retired" ] && [ "$(mode "$retired")" = 700 ] && [ "$(cat "$retired/ca.pem")" = "$old_ca" ] &&
    [ -e "$retired/ca.key" ] && [ -e "$retired/issued.txt" ] && [ -e "$retired/node/device.pem" ] &&
    [ "$(cat "$retired/br_cert.pem")" = "$old_br" ] && [ -e "$retired/br_key.pem" ] && [ -e "$retired/ca_cert.pem" ]'
-check "the new CA folder: no node/, no record, 0700, and the keys 0600" \
-  '[ ! -e "$X/ca/node" ] && [ ! -e "$X/ca/issued.txt" ] && [ "$(mode "$X/ca")" = 700 ] &&
+check "the new CA folder: no node/, no record, marked for per-node enrolment, 0700, and the keys 0600" \
+  '[ ! -e "$X/ca/node" ] && [ ! -e "$X/ca/issued.txt" ] && [ -f "$X/ca/per-node-only" ] && [ "$(mode "$X/ca")" = 700 ] &&
    [ "$(mode "$X/ca/ca.key")" = 600 ] && [ "$(mode "$X/config/br_key.pem")" = 600 ]'
 check "it says where the old CA is, and to restart the border router and enrol every node" \
-  'grep -q "$retired" <<< "$out" && grep -q "restart the Wi-SUN border router" <<< "$out" && ! grep -q "PRIVATE KEY" <<< "$out"'
+  'grep -q "$retired" <<< "$out" && grep -q "WARNING: the running border router still trusts the old CA" <<< "$out" &&
+   grep -q "enrol every node again" <<< "$out" && ! grep -q "PRIVATE KEY" <<< "$out"'
 out="$(bash "$CA_SH" --sign-node "$X/ca" --eui "$EUI" <<< "$good" 2> /dev/null)"; code=$?
 rebuild cert "$out" "$X/new.der" && openssl x509 -inform DER -in "$X/new.der" -out "$X/new.pem" 2> /dev/null
 check "the node enrols again under the new CA, without --force" \
@@ -315,6 +325,40 @@ if [ "$(id -u)" != 0 ]; then # root moves files out of a read-only folder
      [ "$(cd "$M" && find . -type f -exec cksum {} + | sort)" = "$before" ] && [ -z "$(ls -d "$M"/ca.retired-* 2> /dev/null)" ] &&
      bash "$CA_SH" --rotate "$M/config" "$M/ca" > /dev/null 2>&1'
 fi
+
+# A rotation whose last step (installing the new files) fails puts the old CA back, working.
+L="$TMP/last"
+mkdir -p "$L/config" "$L/bin"
+bash "$CA_SH" "$L/config" "$L/ca" > /dev/null 2>&1
+real_install="$(command -v install)"
+printf '#!/bin/sh\nfor a; do case "$a" in "%s"/config/br_cert.pem) exit 1 ;; esac; done\nexec "%s" "$@"\n' "$L" "$real_install" > "$L/bin/install"
+chmod +x "$L/bin/install"
+before="$(cd "$L" && find . -type f ! -path "./bin/*" -exec cksum {} + | sort)"
+out="$(PATH="$L/bin:$PATH" bash "$CA_SH" --rotate "$L/config" "$L/ca" 2>&1)"; code=$?
+check "--rotate when the new files cannot be installed: exit 1, the old CA and border router files back, working" \
+  '[ "$code" = 1 ] && grep -q "could not install the new CA.*back in place, nothing changed" <<< "$out" &&
+   [ "$(cd "$L" && find . -type f ! -path "./bin/*" -exec cksum {} + | sort)" = "$before" ] &&
+   [ -z "$(ls -d "$L"/ca.retired-* "$L"/.site-ca-new.* 2> /dev/null)" ] &&
+   openssl verify -CAfile "$L/ca/ca.pem" "$L/config/br_cert.pem" > /dev/null'
+
+# A configuration that names its own authority: rotating the site CA would change nothing wsbrd checks.
+W="$TMP/named"
+mkdir -p "$W/config"
+bash "$CA_SH" "$W/config" "$W/ca" > /dev/null 2>&1
+echo "authority = /etc/site/ca.pem" > "$W/config/wsbrd.conf"
+before="$(ls -R "$W")"
+out="$(bash "$CA_SH" --rotate "$W/config" "$W/ca" 2>&1)"; code=$?
+check "--rotate when wsbrd.conf names its own authority: refused, saying so, nothing moved" \
+  '[ "$code" = 1 ] && grep -q "names its own key, certificate or authority" <<< "$out" && [ "$(ls -R "$W")" = "$before" ]'
+
+# A CA from before the marker rotates, and the new one is marked.
+V="$TMP/old"
+mkdir -p "$V/config"
+bash "$CA_SH" "$V/config" "$V/ca" > /dev/null 2>&1
+rm "$V/ca/per-node-only"
+check "a CA from before the marker: rotated to a marked one" \
+  'bash "$CA_SH" --rotate "$V/config" "$V/ca" > /dev/null 2>&1 && [ -f "$V/ca/per-node-only" ] &&
+   bash "$CA_SH" --sign-node "$V/ca" --eui "$EUI" <<< "$good" 2> /dev/null | grep -q "^cred apply$"'
 
 Y="$TMP/own"
 mkdir -p "$Y/config"
@@ -361,6 +405,15 @@ check "nodescale-gateway enrol with no site CA installed: exit 2, saying so" '[ 
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui < /dev/null 2>&1)"; code=$?
 check "nodescale-gateway enrol --eui with no value: a usage error" '[ "$code" = 2 ]'
 
+echo "certificate = /etc/site/cert.pem" > "$G/wsbrd/config/wsbrd.conf"
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2>&1)"; code=$?
+check "nodescale-gateway enrol when wsbrd.conf names its own credentials: refused, saying so" \
+  '[ "$code" = 1 ] && grep -q "names its own key, certificate or authority" <<< "$out" && ! grep -q "^cred" <<< "$out"'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
+check "nodescale-gateway rotate-ca when wsbrd.conf names its own credentials: refused, nothing rotated" \
+  '[ "$code" = 1 ] && grep -q "names its own key, certificate or authority" <<< "$out" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem"'
+echo "# certificate = /etc/site/cert.pem" > "$G/wsbrd/config/wsbrd.conf"
+
 mkdir "$G/wsbrd/site-ca/node"
 lines_before="$(wc -l < "$G/wsbrd/site-ca/issued.txt")"
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2>&1)"; code=$?
@@ -371,7 +424,8 @@ out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
 check "nodescale-gateway rotate-ca: a new CA wsbrd trusts, the old one retired, and it says to restart wisun-br" \
   '[ "$code" = 0 ] && ! cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$G/wsbrd/config/ca_cert.pem" &&
    [ ! -e "$G/wsbrd/site-ca/node" ] && [ -e "$(ls -d "$G"/wsbrd/site-ca.retired-*)/node" ] &&
-   [ -z "$(ls -d "$G"/wsbrd/.site-ca-new.* 2> /dev/null)" ] &&
+   [ -z "$(ls -d "$G"/wsbrd/.site-ca-new.* 2> /dev/null)" ] && [ -f "$G/wsbrd/site-ca/per-node-only" ] &&
+   grep -q "WARNING: the running border router still trusts the old CA" <<< "$out" &&
    grep -q "docker compose restart wisun-br" <<< "$out"'
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2> /dev/null)"; code=$?
 rebuild cert "$out" "$N/gw2.der" && openssl x509 -inform DER -in "$N/gw2.der" -out "$N/gw2.pem" 2> /dev/null

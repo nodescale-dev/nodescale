@@ -312,6 +312,11 @@ run --radio wisun
 check "a site CA that once issued the shared device key: a warning to rotate it, and the install goes on" \
   '[ "$code" = 0 ] && grep -q "WARNING: .*site-ca/node holds the device key" <<< "$out" && grep -q "WARNING: rotate the CA (nodescale-gateway rotate-ca)" <<< "$out"'
 rmdir "$W/site-ca/node"
+mv "$W/site-ca/per-node-only" "$W/site-ca/marker.bak"
+run --radio wisun
+check "a site CA not marked for per-node enrolment: a warning to rotate it, and the install goes on" \
+  '[ "$code" = 0 ] && grep -q "WARNING: the site CA in .* is not marked for per-node enrolment" <<< "$out"'
+mv "$W/site-ca/marker.bak" "$W/site-ca/per-node-only"
 run --radio thread
 check "from wisun to thread: the radio profile is turned off" '[ "$code" = 0 ] && grep -qx COMPOSE_PROFILES= "$H/root$G/.env"'
 

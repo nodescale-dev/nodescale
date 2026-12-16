@@ -206,7 +206,9 @@ level, which the build reads from the part's device header:
   with a key unique to that part, so a debug cable reads only the wrapped form, which no other
   part can use. The stack's key check reads the key's type, size, algorithm and usage, not its
   location, and signs through PSA, so it takes a wrapped key by its id as it takes a plain one.
-  The node counts a key stored in the other form as no key, and `cred csr` makes it again.
+  The node counts a key stored in the other form as no key, and `cred csr` makes it again. A
+  plain key a Vault High part kept from earlier firmware is destroyed through PSA, but its bytes
+  stay in the NVM3 page until NVM3 reclaims it, so a debug cable may still read them for a time.
 
 ## 9. What holds the gateway, or the mesh, can still do
 

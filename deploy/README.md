@@ -132,7 +132,7 @@ Out of the box the gateway is set up for a bench, not a site:
   `wsbrd/site-ca/` as safe as `.env`: whoever holds `ca.key` can admit any node. To use an
   authority of your own instead, put its three files in `wsbrd/config/` before installing; they
   are kept, and `nodescale-gateway enrol` then needs that authority's `ca.pem` and `ca.key` in
-  `wsbrd/site-ca/`.
+  `wsbrd/site-ca/`, marked for per-node enrolment ("Rotating the site CA" below).
 - **No open broker (Zigbee).** The Zigbee overlay's Mosquitto listens on 127.0.0.1 only and
   takes no anonymous client: only Zigbee2MQTT and gateway-server, each by its password in `.env`
   (`ZIGBEE_MQTT_PASSWORD`, `ZIGBEE_MQTT_GATEWAY_PASSWORD`), and gateway-server may publish only
@@ -244,10 +244,12 @@ a secret: the certificate and the CA are public, and only `ca.key` must stay on 
 
 **Rotating the site CA.** A certificate the site CA signed stays valid until the CA is replaced:
 there is no revocation. Rotate the CA when its key may have left the gateway, when a node with a
-certificate is lost, or when `wsbrd/site-ca/node/` exists. That folder holds a device
-certificate and key the CA issued for every node of the network to share, built into the node
-images; any image built with it still joins under that CA, so `nodescale-gateway enrol` refuses
-until the CA is rotated (and `install.sh` warns). As root:
+certificate is lost, or when `nodescale-gateway enrol` refuses the CA. It signs nodes only under
+a CA marked for per-node enrolment (`per-node-only` in `wsbrd/site-ca/`), which `install.sh` and
+`rotate-ca` write into each CA they make. A CA without it may be one that issued a device
+certificate and key for every node of the network to share (`wsbrd/site-ca/node/`), built into
+the node images; any image built with it still joins under that CA, so it is rotated before any
+node is enrolled (`install.sh` warns). As root:
 
 ```bash
 nodescale-gateway rotate-ca
@@ -255,13 +257,21 @@ cd /opt/nodescale && docker compose restart wisun-br
 ```
 
 `rotate-ca` moves the old CA and the border router's credentials to
-`wsbrd/site-ca.retired-<time>/` and makes a new CA and border router certificate. wsbrd keeps each joined node's keys in
-`wsbrd/storage/`, so a node it knows would rejoin without showing a certificate; when `wisun-br`
-restarts under a different CA (or on storage not yet stamped with one), its entrypoint clears
-that storage first. The mesh then re-forms
-under the new CA, and no node is admitted until it is enrolled again: enrol each node as above. Then delete the retired folder, which holds the old
-CA's key (and the shared device key, if there was one). It refuses when `wsbrd/config/ca_cert.pem`
-is not the CA in `wsbrd/site-ca/`: an authority of your own is yours to rotate.
+`wsbrd/site-ca.retired-<time>/` and makes a new CA and border router certificate; a failure on
+the way puts the old ones back. It does not restart `wisun-br`, since that re-forms the mesh:
+until you restart it, the running border router still trusts the old CA and keeps every node it
+admitted. wsbrd keeps each joined node's keys in `wsbrd/storage/`, so a node it knows would
+rejoin without showing a certificate; when `wisun-br` restarts under a different CA (or on
+storage not yet stamped with one), its entrypoint clears that storage first. The mesh then
+re-forms under the new CA, and no node is admitted until it is enrolled again: enrol each node
+as above. Then delete the retired folder, which holds the old CA's key (and the shared device
+key, if there was one).
+
+`rotate-ca` and `enrol` refuse when `wsbrd/config/ca_cert.pem` is not the CA in
+`wsbrd/site-ca/`, or when `wsbrd.conf` names its own `key`, `certificate` or `authority`: wsbrd
+then trusts that authority, not the site CA, and it is yours to rotate. To enrol nodes under an
+authority of your own, put its `ca.pem` and `ca.key` in `wsbrd/site-ca/` and, once you are sure
+it never issued a key that nodes share, create `wsbrd/site-ca/per-node-only` yourself.
 
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to

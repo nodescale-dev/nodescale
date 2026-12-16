@@ -588,6 +588,9 @@ step_radio() {
       if [ -e "$R$DIR/wsbrd/site-ca/node" ]; then
         say "  WARNING: $DIR/wsbrd/site-ca/node holds the device key this site CA once gave every node; node images built with it still join."
         say "  WARNING: rotate the CA (nodescale-gateway rotate-ca), then enrol each node; nodescale-gateway enrol refuses until then."
+      elif [ -e "$R$DIR/wsbrd/site-ca/ca.pem" ] && [ ! -e "$R$DIR/wsbrd/site-ca/per-node-only" ]; then
+        say "  WARNING: the site CA in $DIR/wsbrd/site-ca is not marked for per-node enrolment, so nodescale-gateway enrol refuses it."
+        say "  WARNING: rotate it (nodescale-gateway rotate-ca), or for an authority of your own see deploy/README.md, \"Rotating the site CA\"."
       fi
       env_set COMPOSE_PROFILES radio || ok "COMPOSE_PROFILES=radio"
       env_set BORDER_ROUTER wsbrd || ok "BORDER_ROUTER=wsbrd"
