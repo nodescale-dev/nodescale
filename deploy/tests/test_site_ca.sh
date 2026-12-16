@@ -305,11 +305,16 @@ check "--rotate when a new key cannot be made: exit 1, saying nothing changed, t
 M="$TMP/stuck"
 mkdir -p "$M/config"
 bash "$CA_SH" "$M/config" "$M/ca" > /dev/null 2>&1
-chmod 500 "$M/config"
-out="$(bash "$CA_SH" --rotate "$M/config" "$M/ca" 2>&1)"; code=$?
-chmod 700 "$M/config"
-check "--rotate when the config folder's files cannot be moved: exit 1, naming where the old CA is" \
-  '[ "$code" = 1 ] && grep -q "could not move $M/config/br_key.pem" <<< "$out" && grep -q "the old CA is in $M/ca.retired-" <<< "$out"'
+before="$(cd "$M" && find . -type f -exec cksum {} + | sort)"
+if [ "$(id -u)" != 0 ]; then # root moves files out of a read-only folder
+  chmod 500 "$M/config"
+  out="$(bash "$CA_SH" --rotate "$M/config" "$M/ca" 2>&1)"; code=$?
+  chmod 700 "$M/config"
+  check "--rotate when the config folder's files cannot be moved: exit 1, everything put back, and it can run again" \
+    '[ "$code" = 1 ] && grep -q "could not move $M/config/br_key.pem.*nothing changed" <<< "$out" &&
+     [ "$(cd "$M" && find . -type f -exec cksum {} + | sort)" = "$before" ] && [ -z "$(ls -d "$M"/ca.retired-* 2> /dev/null)" ] &&
+     bash "$CA_SH" --rotate "$M/config" "$M/ca" > /dev/null 2>&1'
+fi
 
 Y="$TMP/own"
 mkdir -p "$Y/config"
@@ -366,6 +371,7 @@ out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
 check "nodescale-gateway rotate-ca: a new CA wsbrd trusts, the old one retired, and it says to restart wisun-br" \
   '[ "$code" = 0 ] && ! cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$G/wsbrd/config/ca_cert.pem" &&
    [ ! -e "$G/wsbrd/site-ca/node" ] && [ -e "$(ls -d "$G"/wsbrd/site-ca.retired-*)/node" ] &&
+   [ -z "$(ls -d "$G"/wsbrd/.site-ca-new.* 2> /dev/null)" ] &&
    grep -q "docker compose restart wisun-br" <<< "$out"'
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2> /dev/null)"; code=$?
 rebuild cert "$out" "$N/gw2.der" && openssl x509 -inform DER -in "$N/gw2.der" -out "$N/gw2.pem" 2> /dev/null

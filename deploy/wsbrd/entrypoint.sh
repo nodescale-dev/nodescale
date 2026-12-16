@@ -23,7 +23,8 @@
 #     shipped would be everyone's. install.sh --radio wisun makes the network's own with
 #     wsbrd/site-ca.sh (README.md). One the configuration names is left to wsbrd.
 #   - A new CA. The storage (WSBRD_STORAGE) is stamped with the CA's SHA-256, and a different CA,
-#     or storage with no stamp, clears it, so no node rejoins on keys it got under another CA.
+#     or anything but the network name in storage with no stamp, clears it, so no node rejoins on
+#     keys it got under another CA.
 
 set -euo pipefail
 
@@ -121,7 +122,8 @@ fi
 # old one admitted, so the storage is stamped with the SHA-256 of the CA file wsbrd is given,
 # and a different one clears it before wsbrd starts; every node then joins again with a
 # certificate the new CA signed. Storage with no stamp (made before stamping, or restored from
-# such a backup) is under an unknown CA, and is cleared the same way when it holds anything.
+# such a backup) is under an unknown CA, and is cleared the same way when it holds anything but
+# the network name.
 CA_STAMP="$WSBRD_STORAGE/ca-cert-sha256"
 ca="$(setting authority "$@")"
 if [ -r "$ca" ] && [ -d "$WSBRD_STORAGE" ]; then

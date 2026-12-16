@@ -171,10 +171,18 @@ rotate() {
     cmp -s "$stage/config/ca_cert.pem" "$stage/ca/ca.pem" &&
     openssl verify -CAfile "$stage/ca/ca.pem" "$stage/config/br_cert.pem" > /dev/null 2>&1 ||
     die "could not make a new CA; nothing changed"
-  { mv "$ca_dir" "$retired" && chmod 700 "$retired"; } || die "could not move $ca_dir to $retired; check both"
+  mv "$ca_dir" "$retired" || die "could not move $ca_dir to $retired; nothing changed"
+  chmod 700 "$retired" || say "could not make $retired 0700; it holds the old CA's key" >&2
+  local moved=""
   for f in br_key.pem br_cert.pem ca_cert.pem; do
-    [ ! -e "$config_dir/$f" ] || mv "$config_dir/$f" "$retired/$f" ||
-      die "could not move $config_dir/$f to $retired; the old CA is in $retired, and $config_dir holds what was not moved"
+    [ ! -e "$config_dir/$f" ] || { mv "$config_dir/$f" "$retired/$f" && moved="$moved $f"; } || {
+      # Put back what this run moved, so a failed rotation changes nothing and can be run again.
+      local stuck="$config_dir/$f" g left=""
+      for g in $moved; do mv "$retired/$g" "$config_dir/$g" || left="$left $g"; done
+      [ -z "$left" ] && mv "$retired" "$ca_dir" ||
+        die "could not move $stuck to $retired, nor put everything back: the old CA is in $retired${left:+, with$left from $config_dir}; move them back by hand"
+      die "could not move $stuck to $retired; nothing changed"
+    }
   done
   say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
   mv "$stage/ca" "$ca_dir" &&
