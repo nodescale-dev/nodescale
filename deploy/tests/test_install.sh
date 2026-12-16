@@ -455,6 +455,13 @@ run --release-key "$keys/k1c.pub.pem"
 check "a key written compressed (a second fingerprint to OpenSSL): refused before any change" \
   '[ "$code" = 3 ] && grep -q "not an uncompressed ECDSA P-256 public key" <<< "$out" && [ "$(fp "$H/root$G/release-key.pub.pem")" = "$(fp "$keys/k2.pub.pem")" ]'
 
+# A key on this tree's keys/refused.txt is never an owner key, on a gateway with no trust set
+# yet as on one with: the test signer's key, which signs test node images only.
+host refused-owner-key debian 13 arm64; loads
+run --bundle "$tmp/b1" --release-key "$DEPLOY/../firmware/python/tests/vectors/test-signer.pub.pem"
+check "a --release-key on this tree's refused list: refused before any change" \
+  '[ "$code" = 3 ] && grep -q "is on this tree.s keys/refused.txt" <<< "$out" && changed_nothing'
+
 host other-store debian 13 arm64; loads "$MA" "$MC"; run --bundle "$tmp/b1" --release-key "$keys/k1.pub.pem"
 check "a bundle built under the classic image store loads under the containerd store" \
   '[ "$code" = 0 ] && grep -q "images.tar matches its manifest" <<< "$out" && grep -q "loaded gateway-server caddy" <<< "$out"'

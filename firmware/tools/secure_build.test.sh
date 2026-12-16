@@ -95,7 +95,7 @@ else
 fi
 rel="$fw/demo_app/demo_app_cmake/build/release"
 hdr="$(cat "$fw/header")"
-want="pubkey --key $key --out $hdr
+want="pubkey --key $key --profile production --out $hdr
 sign $rel/demo_app.s37 --key $key --profile production --out $rel/demo_app-production.gbl"
 if [[ "$(cat "$fw/python/tools/sign-args" 2>/dev/null)" == "$want" ]]; then
     echo "  ok: the signer's public key is written for the build, and the application is signed beside its image"
@@ -179,6 +179,18 @@ fi
 expect 0 "the test-key profile takes the test signer's public key" \
     env MODE=marker SIGN_PY="$real_sign" "$fw/tools/secure_build.sh" demo_app --profile test-key \
     --no-sign --public-key "$signer_pub"
+rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
+# The same for a signer given with --key: the production profile refuses a denylisted signer
+# (the committed test key) before anything is built to trust it.
+denied_key="$here/../python/tests/vectors/gbl/test-key.pem"
+out=$(env MODE=marker SIGN_PY="$real_sign" "$fw/tools/secure_build.sh" demo_app --profile production \
+    --key "$denied_key" 2>&1); got=$?
+if [[ "$got" -eq 1 && "$out" == *"production profile refuses this key"* && ! -e "$fw/args" ]]; then
+    echo "  ok: the production profile refuses a denylisted --key signer, before any build"
+else
+    echo "  FAIL: production with a denylisted --key signer (exit $got, build ran: $([[ -e "$fw/args" ]] && echo yes || echo no)): $out"
+    fails=$((fails + 1))
+fi
 rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
 expect 1 "a dev image (no marker) is refused" \
     env MODE=none "$fw/tools/secure_build.sh" demo_app --profile test-key

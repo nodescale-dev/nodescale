@@ -262,7 +262,8 @@ key compiled into the core both come from the build, whose toolchain is installe
 by hash, and the repository's rules do not cover the toolchain. A compromised toolchain never
 holds a token, but it can still get anything signed with the test key: a sign job signs the
 SHA-256 of whatever bytes the build hands over. That is bounded by the key itself, which no
-production bootloader or gateway accepts (below). finish checks that the main SoC's core holds the
+production bootloader trusts, and which the production profile and a gateway set up from this
+tree refuse (below). finish checks that the main SoC's core holds the
 test key's public point, the key it checks coprocessor images with. For the code it builds, the
 signer relies on the repository's rules for what reaches the refs that may sign. `main` takes a
 reviewed pull request (only a repository admin may bypass it), and a tag ruleset on `refs/tags/v*`
@@ -282,16 +283,22 @@ and `TEST_KEY_PUBLIC_PEM`, the public key in PEM. The build checks `TEST_KEY_PUB
 against `TEST_KEY_FINGERPRINT`, and each sign job checks the key KMS holds against the same
 fingerprint before it signs, so the key compiled into the core is the key that signs. The public
 key the build compiles in is a variable, beside its fingerprint, and changes with it when the key
-is replaced; the copy in `firmware/python/tests/vectors/test-signer.pub.pem` is for the tests that
-refuse it. There are no secrets.
+is replaced; the copy in `firmware/python/tests/vectors/test-signer.pub.pem` is for `build`'s check and
+the tests that refuse it. There are no secrets.
 
 Test-key images are for test boards, whose `test-key` bootloader takes its key from an erasable
 flash page. A production bootloader trusts only the key its maker provisioned, never this one,
-so it refuses every image the test signer signs. The tree makes that a rule too: the test
+so it refuses every image the test signer signs. The tree makes that a rule too. The test
 signer's fingerprint is on `firmware/python/tools/signing-denylist.txt`, so the production
 profile neither signs with it nor builds an image that trusts it (`secure_build.sh --profile
-production --public-key` refuses it), and on `deploy/keys/refused.txt`, so no gateway trusts it
-for a release. If the key leaks, only boards given its public half trust it. To replace the key,
+production` refuses it before building, given as `--key` or `--public-key`). It is also on
+`deploy/keys/refused.txt`, which reaches a gateway's trust set when `install.sh` installs that
+set from this tree, and `install.sh --release-key` refuses a key on it even on a gateway with no
+trust set yet. A gateway whose trust set came from an older tree keeps that set's refused list,
+which does not hold the key, and `install.sh` keeps an existing set. `build` fails unless
+`TEST_KEY_FINGERPRINT` is the fingerprint of `firmware/python/tests/vectors/test-signer.pub.pem`
+and on both lists (`scripts/release/check_test_signer.py`), so a replaced key cannot run until the
+tree names it. If the key leaks, only boards given its public half trust it. To replace the key,
 disable the key version in KMS, make a new one, set `TEST_KMS_KEY_VERSION`,
 `TEST_KEY_FINGERPRINT` and `TEST_KEY_PUBLIC_PEM` to it, replace
 `firmware/python/tests/vectors/test-signer.pub.pem`, and add the new fingerprint to both lists;

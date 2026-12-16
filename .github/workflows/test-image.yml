@@ -20,8 +20,10 @@
 # revision, not by hash. A compromised toolchain never holds a token, but it can still get
 # anything signed with the test key: sign-file signs the SHA-256 of whatever bytes the build
 # hands over, and the digests prove only that nothing changed between jobs. That is bounded by
-# the key: no production bootloader trusts it, and the production profile and every gateway's
-# refused list refuse it (firmware/python/tools/signing-denylist.txt, deploy/keys/refused.txt).
+# the key: no production bootloader trusts it, the production profile refuses it
+# (firmware/python/tools/signing-denylist.txt), and so does a gateway trust set installed from
+# this tree, and install.sh as an owner key (deploy/keys/refused.txt). A gateway set up from an
+# older tree keeps its own refused list, without it. build fails unless the key is on both lists.
 # finish checks that the core holds the test key's public point. Commander makes the bytes to
 # sign in two rounds (the core's secure boot signature, then the GBL that carries the signed
 # core), so the signing alternates:
@@ -129,6 +131,11 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           persist-credentials: false
+
+      - name: The signer is the tree's test key, on both refused lists
+        # A key replaced without updating the committed public key, the production profile's
+        # denylist and the gateways' refused list fails here.
+        run: python3 -I scripts/release/check_test_signer.py "$TEST_KEY_FINGERPRINT"
 
       - name: Libraries Commander needs
         # Commander is a Qt program; its command line needs these even with no display.

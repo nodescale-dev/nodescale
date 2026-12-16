@@ -33,8 +33,8 @@ key never reaches Commander, only the signer:
 4. the signer signs them; `commander gbl sign --signature <sig> --verify` writes the GBL.
 
 The result is then checked by `gbl.py`, which shares no code with this tool. The production
-profile refuses a key whose fingerprint is on `signing-denylist.txt` (the repository's test key
-and any other key that has been public).
+profile refuses a key whose fingerprint is on `signing-denylist.txt`: the repository's test key,
+any other key that has been public, and the test signer's key, which signs test-key images only.
 
 The last four split `sign` so that whatever holds the signer runs no other tool: extsign,
 extsign-gbl and finish drive Commander in a work folder and need only the public key; sign-file
@@ -475,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     pk.add_argument("--key", help="the signer: a private key's path, local:<path>, or gcpkms:<Cloud KMS key version>")
     pk.add_argument("--public", type=Path, help="the signer's public key (PEM), for a build that does not sign")
     p.add_argument("--out", required=True, type=Path, help="the header to write")
+    p.add_argument("--profile", choices=PROFILES, help="refuse a signer this profile refuses, before anything is built")
     e = sub.add_parser("extsign", help="stage 1 of a split signing: the bytes to sign for secure boot")
     e.add_argument("image", type=Path)
     e.add_argument("--work", required=True, type=Path, help="the work folder (image.extsign is written there)")
@@ -505,7 +506,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.public is not None:
                 key = gbl.load_public_key(args.public.read_bytes())
             else:
-                key = make_signer(args.key).public_key()
+                signer = make_signer(args.key)
+                if args.profile is not None:
+                    check_profile(signer, args.profile)
+                key = signer.public_key()
             args.out.write_text(c_header(key))
             print(f"sign: public key {fingerprint(key)[:16]}… written to {args.out}")
         elif args.cmd == "extsign":

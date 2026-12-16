@@ -110,8 +110,9 @@ flow, and `python/tools/gbl.py` (which shares no code with it) checks the result
   `~/.config/nodescale/keys/` (mode 0600) and refuses a folder inside a repository. The only
   private keys in this repository are the test key in `python/tests/vectors/gbl/` and the keys
   of the SDK's Wi-SUN demonstration certificates.
-- A key whose private half has been public goes in `python/tools/signing-denylist.txt`; the
-  production profile refuses it.
+- A key whose private half has been public goes in `python/tools/signing-denylist.txt`, and so
+  does the test signer's key, which signs test-key images only; the production profile refuses
+  them, at signing and before a build that would trust them.
 - A build need not hold the signer: `secure_build.sh --no-sign --public-key <pem>` builds and
   checks an image for that public key and signs nothing, and `sign.py`'s split stages (`extsign`,
   `sign-file`, `extsign-gbl`, `finish`) sign it apart, so whatever holds the signing credential

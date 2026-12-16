@@ -30,9 +30,9 @@
 # as a GBL, beside the .bin: <project>-<profile>.gbl and
 # <project>-<profile>-secureboot.s37. The signer is --key, else
 # NODESCALE_SIGNING_KEY, else ~/.config/nodescale/keys/dev.pem (make one with
-# `sign.py genkey`); a missing key fails before anything is built. sign.py
-# refuses a denylisted key in the production profile and checks its output
-# with gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
+# `sign.py genkey`); a missing key fails before anything is built, and so does
+# a denylisted key in the production profile. sign.py checks its output with
+# gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
 # package, which uv supplies when python3 lacks it.
 #
 # With --no-sign, nothing is signed and no signer is read: the build compiles
@@ -171,7 +171,10 @@ main() {
         if [[ -n "$public" ]]; then
             sign_py pubkey --public "$public" --out "$header" >/dev/null || die "reading the public key $public failed"
         else
-            sign_py pubkey --key "$key" --out "$header" >/dev/null || die "reading the signer's public key failed"
+            # --profile: sign.py refuses a signer the profile refuses (in production, one
+            # on signing-denylist.txt) before anything is built to trust it.
+            sign_py pubkey --key "$key" --profile "$profile" --out "$header" >/dev/null \
+                || die "reading the signer's public key failed, or the $profile profile refuses it"
         fi
     fi
 

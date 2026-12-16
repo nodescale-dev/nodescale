@@ -234,6 +234,12 @@ preflight() {
     if ! { [ "$(grep -c -e '-----BEGIN ' "$RELEASE_KEY")" = 1 ] && fingerprint "$RELEASE_KEY" > /dev/null; }; then
       refuse "--release-key $RELEASE_KEY is $NOT_UNCOMPRESSED"
     fi
+    # This tree's refused list, as well as the gateway's: a gateway with no trust set yet has none.
+    local fp; fp="$(fingerprint "$RELEASE_KEY")"
+    if [ -f "$HERE/keys/refused.txt" ] &&
+      awk '$1 !~ /^#/ && NF { print tolower($1) }' "$HERE/keys/refused.txt" | grep -qxF "$fp"; then
+      refuse "--release-key $RELEASE_KEY ($fp) is on this tree's keys/refused.txt: it is never trusted"
+    fi
   fi
   if [ -n "$REGISTRY" ]; then
     # A pull is checked as `nodescale-gateway update` checks one: only what the release's

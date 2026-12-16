@@ -145,6 +145,18 @@ def test_production_refuses_the_test_signers_key(tmp_path, monkeypatch, capsys):
     sign.check_profile(_PublicOnly(), "test-key")
 
 
+def test_pubkey_refuses_a_signer_the_profile_refuses(tmp_path, monkeypatch, capsys):
+    # secure_build.sh asks for the header with --profile, so production builds nothing that
+    # trusts a denylisted signer, the test signer's included.
+    out = tmp_path / "nodescale_signing_key.h"
+    assert sign.main(["pubkey", "--key", TEST_KEY, "--profile", "production", "--out", str(out)]) == 1
+    assert not out.exists()
+    monkeypatch.setattr(sign, "make_signer", lambda spec: _PublicOnly())
+    assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "production", "--out", str(out)]) == 1
+    assert not out.exists() and "production profile refuses this key" in capsys.readouterr().err
+    assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "test-key", "--out", str(out)]) == 0
+
+
 def test_production_accepts_a_fresh_key(tmp_path):
     folder = _key_dir(tmp_path)
     private, _ = sign.genkey("prod", folder)
