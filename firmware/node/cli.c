@@ -527,7 +527,11 @@ static int vm_check(const char *line)
   }
 #if defined(NODESCALE_SECURE_BUILD)
   // A secure build runs for the VM only the lines it answers over the mesh
-  // (cli_policy.h).
+  // (cli_policy.h). A line longer than the one that runs (s_vm_line) is
+  // refused first, so the policy judges every character that runs.
+  if (strlen(line) >= CLI_LINE_MAX) {
+    return CLI_VM_E_ARGS;
+  }
   if (lookup(argv[0]) != NULL && !cli_policy_mesh_allowed(line)) {
     return CLI_VM_E_REFUSED;
   }

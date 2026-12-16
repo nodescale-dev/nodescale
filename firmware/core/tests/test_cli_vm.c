@@ -177,6 +177,17 @@ int main(void)
   int ran = s_ran;
   (void)cli_vm_post("nv reset");
   CHECK(s_ran == ran, "a refused line never runs");
+  // The policy judges the line that runs: a line past CLI_LINE_MAX would run
+  // cut short, so `dfu` padded until `status` falls off is refused whole, and
+  // the usb-only `dfu` never runs.
+  static char padded[CLI_LINE_MAX + 16];
+  snprintf(padded, sizeof padded, "dfu%*sstatus", CLI_LINE_MAX - 4, "");
+  ran = s_ran;
+  CHECK(cli_vm_post(padded) == CLI_VM_E_ARGS, "a line of %zu characters is refused", strlen(padded));
+  CHECK(s_ran == ran, "a padded usb-only line never runs");
+  snprintf(padded, sizeof padded, "dfu%*sstatus", CLI_LINE_MAX - 10, "");
+  CHECK(strlen(padded) == CLI_LINE_MAX - 1, "the longest line that runs whole");
+  CHECK(cli_vm_post(padded) > 0, "a mesh-read line that fits whole runs");
 #else
   (void)refused;
 #endif
