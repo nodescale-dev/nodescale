@@ -263,9 +263,12 @@ until you restart it, the running border router still trusts the old CA and keep
 admitted. wsbrd keeps each joined node's keys in `wsbrd/storage/`, so a node it knows would
 rejoin without showing a certificate; when `wisun-br` restarts under a different CA (or on
 storage not yet stamped with one), its entrypoint clears that storage first. The mesh then
-re-forms under the new CA, and no node is admitted until it is enrolled again: enrol each node
-as above. Then delete the retired folder, which holds the old CA's key (and the shared device
-key, if there was one).
+re-forms under the new CA, and no node is admitted until it is enrolled again. A node that was
+joined before the restart may not notice it for a long while: it goes on routing for the old
+network, and a node enrolling within its reach can try to authenticate through it and stall
+there (on the bench, until that node was restarted). So restart or power-cycle every node once
+`wisun-br` is back, then enrol each node as above. Then delete the retired folder, which holds
+the old CA's key (and the shared device key, if there was one).
 
 `rotate-ca` and `enrol` refuse when `wsbrd/config/ca_cert.pem` is not the CA in
 `wsbrd/site-ca/`, or when `wsbrd.conf` names its own `key`, `certificate` or `authority`: wsbrd
