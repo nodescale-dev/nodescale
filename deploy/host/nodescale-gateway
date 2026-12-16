@@ -1672,17 +1672,10 @@ cmd_enrol() {
 
 # rotate-ca: see the header.
 cmd_rotate_ca() {
-    local sh="$DIR/wsbrd/site-ca.sh" old_sum=""
+    local sh="$DIR/wsbrd/site-ca.sh"
     [ $# = 0 ] || usage
     [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
-    # The CA wsbrd stored its node keys under, for its entrypoint to see the change at the next
-    # start and clear them, even when the storage was never stamped.
-    if [ -d "$DIR/wsbrd/storage" ] && [ -r "$DIR/wsbrd/config/ca_cert.pem" ]; then
-        old_sum="$(openssl dgst -sha256 -r < "$DIR/wsbrd/config/ca_cert.pem" | cut -d' ' -f1)"
-    fi
     bash "$sh" --rotate "$DIR/wsbrd/config" "$DIR/wsbrd/site-ca" || exit $?
-    [ -z "${old_sum:-}" ] || printf '%s\n' "$old_sum" > "$DIR/wsbrd/storage/ca-cert-sha256" ||
-        { say "could not stamp $DIR/wsbrd/storage with the old CA: clear it by hand before restarting wisun-br"; exit 1; }
     say "to restart it: cd $DIR && docker compose restart wisun-br (the mesh re-forms); then $PROG enrol each node"
 }
 

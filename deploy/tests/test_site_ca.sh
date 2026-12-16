@@ -297,9 +297,19 @@ chmod +x "$F/bin/openssl"
 before="$(cd "$F" && find . -type f -exec cksum {} + | sort)"
 out="$(PATH="$F/bin:$PATH" bash "$CA_SH" --rotate "$F/config" "$F/ca" 2>&1)"; code=$?
 check "--rotate when a new key cannot be made: exit 1, saying nothing changed, the CA and config as they were" \
-  '[ "$code" = 1 ] && grep -q "nothing changed" <<< "$out" &&
+  '[ "$code" = 1 ] && grep -q "nothing changed" <<< "$out" && [ -z "$(ls -A "$F" | grep -v "^bin$\|^ca$\|^config$")" ] &&
    [ "$(cd "$F" && find . -type f ! -path "./bin/*" -exec cksum {} + | sort)" = "$(grep -v "./bin/" <<< "$before")" ] &&
    [ -z "$(ls -d "$F"/ca.retired-* 2> /dev/null)" ]'
+
+# One whose old files cannot be moved says where everything is, rather than stopping silently.
+M="$TMP/stuck"
+mkdir -p "$M/config"
+bash "$CA_SH" "$M/config" "$M/ca" > /dev/null 2>&1
+chmod 500 "$M/config"
+out="$(bash "$CA_SH" --rotate "$M/config" "$M/ca" 2>&1)"; code=$?
+chmod 700 "$M/config"
+check "--rotate when the config folder's files cannot be moved: exit 1, naming where the old CA is" \
+  '[ "$code" = 1 ] && grep -q "could not move $M/config/br_key.pem" <<< "$out" && grep -q "the old CA is in $M/ca.retired-" <<< "$out"'
 
 Y="$TMP/own"
 mkdir -p "$Y/config"
@@ -352,12 +362,7 @@ out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2>&1)
 check "nodescale-gateway enrol under a CA that issued the shared device key: refused, naming rotate-ca" \
   '[ "$code" = 1 ] && grep -q "rotate-ca first" <<< "$out" && ! grep -q "^cred" <<< "$out" &&
    [ "$(wc -l < "$G/wsbrd/site-ca/issued.txt")" = "$lines_before" ]'
-mkdir -p "$G/wsbrd/storage"
-old_sum="$(openssl dgst -sha256 -r < "$G/wsbrd/config/ca_cert.pem" | cut -d' ' -f1)"
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
-check "nodescale-gateway rotate-ca stamps wsbrd's storage with the old CA, so its next start clears the node keys" \
-  '[ "$(cat "$G/wsbrd/storage/ca-cert-sha256")" = "$old_sum" ] &&
-   [ "$old_sum" != "$(openssl dgst -sha256 -r < "$G/wsbrd/config/ca_cert.pem" | cut -d" " -f1)" ]'
 check "nodescale-gateway rotate-ca: a new CA wsbrd trusts, the old one retired, and it says to restart wisun-br" \
   '[ "$code" = 0 ] && ! cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$G/wsbrd/config/ca_cert.pem" &&
    [ ! -e "$G/wsbrd/site-ca/node" ] && [ -e "$(ls -d "$G"/wsbrd/site-ca.retired-*)/node" ] &&

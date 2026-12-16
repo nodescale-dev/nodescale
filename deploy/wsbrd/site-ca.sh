@@ -79,7 +79,8 @@ say() { echo "$PROG: $*"; }
 die() { echo "$PROG: $*" >&2; exit 1; }
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+stage=""
+trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
 
 newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1" 2> /dev/null; }
 
@@ -161,23 +162,25 @@ rotate() {
     die "$config_dir/ca_cert.pem is not the CA in $ca_dir: that authority is someone's own; rotate it yourself"
   retired="$ca_dir.retired-$(date -u +%Y%m%dT%H%M%SZ)"
   [ ! -e "$retired" ] || die "$retired already exists"
-  # The new CA and border router credentials are made first, so a failure changes nothing.
+  # The new CA and border router credentials are made first, so a failure changes nothing; beside
+  # CA_DIR, so the new CA's key moves into place without leaving that filesystem.
+  stage="$(mktemp -d "$(dirname "$ca_dir")/.site-ca-new.XXXXXX")" || die "could not make a folder beside $ca_dir; nothing changed"
   # (Called where set -e does not reach into it, so the result is checked, not the status.)
-  make_network "$work/new-config" "$work/new-ca" > /dev/null || true
-  [ -s "$work/new-ca/ca.key" ] && [ -s "$work/new-config/br_key.pem" ] &&
-    cmp -s "$work/new-config/ca_cert.pem" "$work/new-ca/ca.pem" &&
-    openssl verify -CAfile "$work/new-ca/ca.pem" "$work/new-config/br_cert.pem" > /dev/null 2>&1 ||
+  make_network "$stage/config" "$stage/ca" > /dev/null || true
+  [ -s "$stage/ca/ca.key" ] && [ -s "$stage/config/br_key.pem" ] &&
+    cmp -s "$stage/config/ca_cert.pem" "$stage/ca/ca.pem" &&
+    openssl verify -CAfile "$stage/ca/ca.pem" "$stage/config/br_cert.pem" > /dev/null 2>&1 ||
     die "could not make a new CA; nothing changed"
-  mv "$ca_dir" "$retired"
-  chmod 700 "$retired"
+  { mv "$ca_dir" "$retired" && chmod 700 "$retired"; } || die "could not move $ca_dir to $retired; check both"
   for f in br_key.pem br_cert.pem ca_cert.pem; do
-    [ ! -e "$config_dir/$f" ] || mv "$config_dir/$f" "$retired/$f"
+    [ ! -e "$config_dir/$f" ] || mv "$config_dir/$f" "$retired/$f" ||
+      die "could not move $config_dir/$f to $retired; the old CA is in $retired, and $config_dir holds what was not moved"
   done
   say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
-  mv "$work/new-ca" "$ca_dir" &&
-    install -m 600 "$work/new-config/br_key.pem" "$config_dir/br_key.pem" &&
-    install -m 644 "$work/new-config/br_cert.pem" "$config_dir/br_cert.pem" &&
-    install -m 644 "$work/new-config/ca_cert.pem" "$config_dir/ca_cert.pem" ||
+  mv "$stage/ca" "$ca_dir" &&
+    install -m 600 "$stage/config/br_key.pem" "$config_dir/br_key.pem" &&
+    install -m 644 "$stage/config/br_cert.pem" "$config_dir/br_cert.pem" &&
+    install -m 644 "$stage/config/ca_cert.pem" "$config_dir/ca_cert.pem" ||
     die "could not install the new CA in $ca_dir and $config_dir; the old ones are in $retired"
   say "a new site CA: $ca_dir/ca.pem, and the border router's credentials under it in $config_dir"
   say "restart the Wi-SUN border router to take the new CA (it clears the node keys it stored under the old one), then enrol every node again"
@@ -204,7 +207,7 @@ sign_node() {
 
   # A whole line: the node prints its reply on a line of its own, and other console text (its
   # own "cred csr first", say) is not a request.
-  lines="$(tr '\r' '\n' | sed -En 's/^[[:space:]]*(csr [A-Za-z0-9+\/]+={0,2})[[:space:]]*$/\1/p')"
+  lines="$(tr '\r' '\n' | sed -En 's|^[[:space:]]*(csr [A-Za-z0-9+/]+={0,2})[[:space:]]*$|\1|p')"
   [ -n "$lines" ] || die "no 'csr <base64>' line on standard input (the node's reply to cred csr)"
   [ "$(wc -l <<< "$lines")" -eq 1 ] || die "more than one 'csr' line on standard input: give only the node's latest reply"
   line="$lines"

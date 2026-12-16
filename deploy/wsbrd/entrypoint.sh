@@ -22,8 +22,8 @@
 #     container logs which and idles: the image holds no credentials of its own, since any it
 #     shipped would be everyone's. install.sh --radio wisun makes the network's own with
 #     wsbrd/site-ca.sh (README.md). One the configuration names is left to wsbrd.
-#   - A new CA. The storage (WSBRD_STORAGE) is stamped with the CA's SHA-256, and a different CA
-#     clears it, so no node rejoins on keys it got under the old one.
+#   - A new CA. The storage (WSBRD_STORAGE) is stamped with the CA's SHA-256, and a different CA,
+#     or storage with no stamp, clears it, so no node rejoins on keys it got under another CA.
 
 set -euo pipefail
 
@@ -120,14 +120,15 @@ fi
 # rejoins without showing a certificate again. Under a new CA that would let in every node the
 # old one admitted, so the storage is stamped with the SHA-256 of the CA file wsbrd is given,
 # and a different one clears it before wsbrd starts; every node then joins again with a
-# certificate the new CA signed. With no stamp yet, the storage is kept and stamped.
-# (nodescale-gateway rotate-ca writes the old CA's stamp, so a rotation clears it either way.)
+# certificate the new CA signed. Storage with no stamp (made before stamping, or restored from
+# such a backup) is under an unknown CA, and is cleared the same way when it holds anything.
 CA_STAMP="$WSBRD_STORAGE/ca-cert-sha256"
 ca="$(setting authority "$@")"
 if [ -r "$ca" ] && [ -d "$WSBRD_STORAGE" ]; then
     ca_sum="$(sha256sum < "$ca" | cut -d' ' -f1)"
-    if [ -f "$CA_STAMP" ] && [ "$(cat "$CA_STAMP")" != "$ca_sum" ]; then
-        log "the CA ($ca) is not the one the stored node keys were made under: clearing wsbrd's storage"
+    if { [ -f "$CA_STAMP" ] && [ "$(cat "$CA_STAMP")" != "$ca_sum" ]; } ||
+        { [ ! -f "$CA_STAMP" ] && [ -n "$(find "$WSBRD_STORAGE" -mindepth 1 -maxdepth 1 ! -name network-name -print -quit)" ]; }; then
+        log "the CA ($ca) is not known to be the one the stored node keys were made under: clearing wsbrd's storage"
         find "$WSBRD_STORAGE" -mindepth 1 -maxdepth 1 ! -name network-name -exec rm -rf {} +
     fi
     printf '%s\n' "$ca_sum" > "$CA_STAMP"

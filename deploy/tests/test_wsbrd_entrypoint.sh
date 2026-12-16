@@ -12,8 +12,8 @@
 #     wsbrd is given the config folder's own file when it is there; when one is not, the
 #     entrypoint names the missing ones and idles, starting no wsbrd. One the configuration
 #     names is left alone.
-#   - The storage is stamped with the SHA-256 of the CA wsbrd is given; a different CA clears it
-#     (all but the network name) before wsbrd starts, and storage with no stamp is kept.
+#   - The storage is stamped with the SHA-256 of the CA wsbrd is given; a different CA, or node
+#     keys with no stamp, clears it (all but the network name) before wsbrd starts.
 #   - Which value counts: `-o name=value` wins over the -F file, the file's last line wins, and
 #     text after # is a comment.
 #
@@ -156,12 +156,26 @@ mkdir -p "$TMP/ca/storage/sub"
 echo keys > "$TMP/ca/storage/br-info"; echo keys > "$TMP/ca/storage/sub/node"; echo net > "$TMP/ca/storage/network-name"
 sum_one="$(sha256sum < "$TMP/ca/config/ca_cert.pem" | cut -d' ' -f1)"
 run_store "$TMP/ca"
-if [ -e "$TMP/ca/args" ] && [ -f "$TMP/ca/storage/br-info" ] && [ -f "$TMP/ca/storage/sub/node" ] \
-    && [ "$(cat "$TMP/ca/storage/ca-cert-sha256")" = "$sum_one" ]; then
-    pass "storage with no CA stamp: kept, and stamped with the CA's SHA-256"
+if [ -e "$TMP/ca/args" ] && [ ! -e "$TMP/ca/storage/br-info" ] && [ ! -e "$TMP/ca/storage/sub" ] \
+    && [ "$(cat "$TMP/ca/storage/network-name")" = net ] \
+    && [ "$(cat "$TMP/ca/storage/ca-cert-sha256")" = "$sum_one" ] && grep -q "clearing wsbrd's storage" "$TMP/ca/out"; then
+    pass "storage with node keys and no CA stamp (an unknown CA): cleared but for the network name, and stamped"
 else
-    fail "first stamp: $(ls -R "$TMP/ca/storage") / $(cat "$TMP/ca/out")"
+    fail "unstamped storage: $(ls -R "$TMP/ca/storage") / $(cat "$TMP/ca/out")"
 fi
+fake "$TMP/fresh"
+: > "$TMP/fresh/dev/ttyRCP"
+own_creds "$TMP/fresh"
+mkdir -p "$TMP/fresh/storage"
+echo net > "$TMP/fresh/storage/network-name"
+run_store "$TMP/fresh"
+if [ "$(cat "$TMP/fresh/storage/network-name")" = net ] && [ -f "$TMP/fresh/storage/ca-cert-sha256" ] \
+    && ! grep -q "clearing" "$TMP/fresh/out"; then
+    pass "storage with only the network name and no stamp: stamped, nothing to clear"
+else
+    fail "fresh storage: $(ls -R "$TMP/fresh/storage") / $(cat "$TMP/fresh/out")"
+fi
+echo keys > "$TMP/ca/storage/br-info"
 rm -f "$TMP/ca/args"
 run_store "$TMP/ca"
 if [ -e "$TMP/ca/args" ] && [ -f "$TMP/ca/storage/br-info" ] && ! grep -q "clearing" "$TMP/ca/out"; then

@@ -257,7 +257,8 @@ cd /opt/nodescale && docker compose restart wisun-br
 `rotate-ca` moves the old CA and the border router's credentials to
 `wsbrd/site-ca.retired-<time>/` and makes a new CA and border router certificate. wsbrd keeps each joined node's keys in
 `wsbrd/storage/`, so a node it knows would rejoin without showing a certificate; when `wisun-br`
-restarts under a different CA, its entrypoint clears that storage first. The mesh then re-forms
+restarts under a different CA (or on storage not yet stamped with one), its entrypoint clears
+that storage first. The mesh then re-forms
 under the new CA, and no node is admitted until it is enrolled again: enrol each node as above. Then delete the retired folder, which holds the old
 CA's key (and the shared device key, if there was one). It refuses when `wsbrd/config/ca_cert.pem`
 is not the CA in `wsbrd/site-ca/`: an authority of your own is yours to rotate.
