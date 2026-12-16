@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# Builds the reference node's secure test-key images (the main SoC's core, wp2_fg25_app, and the
+# coprocessor's, wp2_mg24_app) from the commit it runs on, signs them with the project's test
+# signer, a key in Google Cloud KMS that never leaves it, verifies every signature, and uploads
+# the images as one artifact, nodescale-test-images-<short commit>. docs/release-signing.md
+# ("The test signer") says what the key is for. Test-key images are for test boards: a
+# production bootloader never trusts this key.
+#
+# Anyone with write access starts it by hand (on main or a v* tag), and every v* tag starts it.
+# The job runs in the `test-key` environment, which allows main and v* tags and has no
+# reviewers. Google Cloud admits only this repository, that environment, this file's
+# job_workflow_ref and those refs, so this file keeps its name. The job reads four environment
+# variables, never secrets, and fails naming any that is unset:
+#   TEST_GCP_WIF_PROVIDER   the workload identity provider's full resource name
+#   TEST_GCP_SIGNER_SA      the service account allowed to sign with the test key
+#   TEST_KMS_KEY_VERSION    projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<v>
+#   TEST_KEY_FINGERPRINT    the SHA-256 fingerprint of that key version's public key
+# No step prints them but the fingerprint.
+#
+# Every step of the job runs where it could sign: the build signs as it goes
+# (tools/secure_build.sh compiles the signer's public half into the core), and id-token: write
+# lets any step of the job ask for the OIDC token, before the sign-in step as after it. So the
+# job runs only code from main (which takes a reviewed pull request) or a v* tag (which only a
+# repository admin can create), and only tools pinned and checked: every action pinned to a
+# commit, uv and slt downloaded at pinned versions and checked against their SHA-256 sums, and
+# the toolchain installed fresh by slt from pkg.slt and pkg.lock on every run. That is why it
+# keeps no cache: nothing re-checks a restored cache, and any job on main could write one first.
+name: test-image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+# One run per ref at a time; a second waits rather than racing the first.
+concurrency:
+  group: test-image-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.6.10
+  # The images this workflow makes, by firmware/build.sh project name.
+  PROJECTS: wp2_fg25_app wp2_mg24_app
+  PROFILE: test-key
+
+jobs:
+  build:
+    name: Build and sign the test-key images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # Allowed refs main and v* tags, no reviewers; the variables below are this environment's.
+    environment: test-key
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TEST_GCP_WIF_PROVIDER: ${{ vars.TEST_GCP_WIF_PROVIDER }}
+      TEST_GCP_SIGNER_SA: ${{ vars.TEST_GCP_SIGNER_SA }}
+      TEST_KMS_KEY_VERSION: ${{ vars.TEST_KMS_KEY_VERSION }}
+      TEST_KEY_FINGERPRINT: ${{ vars.TEST_KEY_FINGERPRINT }}
+    steps:
+      - name: The signing configuration is set, on a ref that may sign
+        run: |
+          set -euo pipefail
+          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION; do
+            [[ -z "${!v:-}" ]] || echo "::add-mask::${!v}"
+          done
+          missing=""
+          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION TEST_KEY_FINGERPRINT; do
+            [[ -n "${!v:-}" ]] || missing="$missing $v"
+          done
+          [[ -z "$missing" ]] || { echo "::error::test-key environment variable(s) not set:$missing (Settings, Environments, test-key, Environment variables)"; exit 1; }
+          [[ "$TEST_KMS_KEY_VERSION" =~ ^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+/cryptoKeyVersions/[0-9]+$ ]] \
+            || { echo "::error::TEST_KMS_KEY_VERSION is not a key version's resource name (projects/.../cryptoKeyVersions/<n>)"; exit 1; }
+          [[ "$TEST_KEY_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "::error::TEST_KEY_FINGERPRINT is not 64 lowercase hex digits"; exit 1; }
+          # The environment's ref rule and Google Cloud refuse any other ref too; this says why.
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "::error::the test signer signs only on main or a v* tag; this run is on $GITHUB_REF"; exit 1 ;;
+          esac
+          echo "signing configuration set; key fingerprint $TEST_KEY_FINGERPRINT"
+
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Libraries Commander needs
+        # Commander is a Qt program; its command line needs these even with no display.
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            unzip libgl1 libglib2.0-0t64 libdbus-1-3 libfontconfig1 libfreetype6 libx11-6 \
+            libx11-xcb1 libxcb1 libxext6 libxkbcommon0 libgssapi-krb5-2 >/dev/null
+
+      - name: Toolchain (the SDK and tools firmware/pkg.slt pins)
+        run: |
+          set -euo pipefail
+          # sdk_fetch.sh downloads the pinned slt into firmware/.slt, checks its SHA-256, and runs
+          # slt install (pkg.slt, pkg.lock), as build.sh does.
+          [[ ! -e firmware/.slt ]] || { echo "::error::firmware/.slt is in the checkout"; exit 1; }
+          source firmware/tools/sdk_fetch.sh
+          sdk_resolve
+          slc_resolve
+          [[ -x firmware/.slt/slt ]] || { echo "::error::no slt in firmware/.slt after the fetch"; exit 1; }
+          # slc builds only with an SDK it trusts: the one the pinned slt just installed, at the
+          # version pkg.slt pins, the trust build.sh gives an SDK it fetched itself.
+          "$SLC_CLI" signature trust --ignore-slt --sdk "$SIMPLICITY_SDK_DIR" </dev/null
+          # Commander, which signs, is used outside build.sh too: the version pkg.slt pins, or none.
+          want="commander/$(sdk_pin commander)"
+          cdir="$(firmware/.slt/slt where "$want" --non-interactive </dev/null 2>/dev/null | tail -1)" || cdir=""
+          [[ -n "$cdir" && -d "$cdir" ]] || { echo "::error::slt has no $want"; exit 1; }
+          for d in "$cdir" "$cdir/bin"; do
+            if [[ -x "$d/commander" ]]; then commander_dir="$d"; break; fi
+          done
+          [[ -n "${commander_dir:-}" ]] || { echo "::error::no commander executable in $cdir"; exit 1; }
+          echo "$GITHUB_WORKSPACE/firmware/.slt" >> "$GITHUB_PATH"
+          echo "$commander_dir" >> "$GITHUB_PATH"
+          echo "SDK $SIMPLICITY_SDK_DIR"
+          echo "slc $SLC_CLI"
+          "$commander_dir/commander" --version | awk 'NF { print; exit }'
+          df -h / | tail -1
+
+      - name: Signer's Python
+        env:
+          UV_SHA256: d58885f055fdb726d12cdd1cc54119432a0e4557c8e8ba04ca1d625058b98832
+          # The runner's own Python 3.12; uv never downloads one.
+          UV_PYTHON_DOWNLOADS: never
+        run: |
+          set -euo pipefail
+          tools=$RUNNER_TEMP/tools; mkdir -p "$tools/bin"; cd "$tools"
+          curl -fsSL --retry 3 -o uv.tgz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tgz" | sha256sum -c -
+          tar -xzf uv.tgz --strip-components=1 -C bin uv-x86_64-unknown-linux-gnu/uv
+          bin/uv venv --quiet --python /usr/bin/python3.12 "$RUNNER_TEMP/venv"
+          cd "$GITHUB_WORKSPACE"
+          # Every package the signer needs (cryptography included), each pinned with its hashes.
+          "$tools/bin/uv" pip install --quiet --require-hashes --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
+          "$RUNNER_TEMP/venv/bin/python3" -I -c 'import cryptography, google.cloud.kms'
+          # secure_build.sh signs with the python3 on PATH when it has cryptography: this one.
+          # Only python3, through a wrapper, never the venv's bin/: with that whole folder on
+          # PATH, slc generate runs its templates under a Python without jinja2 and fails.
+          mkdir -p "$RUNNER_TEMP/signer-bin"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$RUNNER_TEMP/venv/bin/python3" > "$RUNNER_TEMP/signer-bin/python3"
+          chmod +x "$RUNNER_TEMP/signer-bin/python3"
+          echo "$RUNNER_TEMP/signer-bin" >> "$GITHUB_PATH"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.TEST_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.TEST_GCP_SIGNER_SA }}
+
+      - name: The key that signs
+        run: |
+          set -euo pipefail
+          # The public key KMS holds for this key version (sign.py checks its CRC32C).
+          kms_fp="$(python3 -I - "$RUNNER_TEMP/test-key.pub.pem" <<'PY'
+          import os, sys
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "firmware", "python", "tools"))
+          from cryptography.hazmat.primitives import serialization
+          from sign import SignError, fingerprint, make_signer
+          try:
+              key = make_signer("gcpkms:" + os.environ["TEST_KMS_KEY_VERSION"]).public_key()
+          except SignError as e:
+              sys.exit(f"cannot read the KMS public key: {e}")
+          with open(sys.argv[1], "wb") as f:
+              f.write(key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+          print(fingerprint(key))
+          PY
+          )"
+          [[ "$kms_fp" == "$TEST_KEY_FINGERPRINT" ]] \
+            || { echo "::error::the KMS key's fingerprint is $kms_fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
+          echo "test signer $kms_fp"
+
+      - name: Build and sign
+        run: |
+          set -euo pipefail
+          failed=""
+          for p in $PROJECTS; do
+            echo "::group::$p"
+            firmware/tools/secure_build.sh "$p" --profile "$PROFILE" --key "gcpkms:$TEST_KMS_KEY_VERSION" || failed="$failed $p"
+            echo "::endgroup::"
+          done
+          [[ -z "$failed" ]] || { echo "::error::the secure build failed for:$failed"; exit 1; }
+
+      - name: Verify each image with the test signer's key
+        run: |
+          set -euo pipefail
+          pem="$RUNNER_TEMP/test-key.pub.pem"
+          # The key file itself, checked apart from sign.py.
+          fp="$(openssl pkey -pubin -in "$pem" -outform DER | sha256sum | cut -d' ' -f1)"
+          [[ "$fp" == "$TEST_KEY_FINGERPRINT" ]] \
+            || { echo "::error::the verifying key is $fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
+          out="$RUNNER_TEMP/out"; rm -rf "$out"; mkdir -p "$out"
+          for p in $PROJECTS; do
+            gbl="$(find firmware ports -path "*/${p}_cmake/build/release/$p-$PROFILE.gbl" -print -quit 2>/dev/null || true)"
+            [[ -n "$gbl" ]] || { echo "::error::no $p-$PROFILE.gbl"; exit 1; }
+            s37="${gbl%.gbl}-secureboot.s37"
+            [[ -f "$s37" ]] || { echo "::error::no ${s37##*/} beside ${gbl##*/}"; exit 1; }
+            # gbl.py shares no code with sign.py: the GBL's signature, and the core's secure
+            # boot signature inside it, as a bootloader holding this key checks them.
+            python3 -I firmware/python/tools/gbl.py verify "$gbl" --key "$pem"
+            # The signed image for flashing over a debugger: the same secure boot check.
+            python3 -I - "$s37" "$pem" <<'PY'
+          import os, sys
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "firmware", "python", "tools"))
+          import gbl
+          path, pem = sys.argv[1], sys.argv[2]
+          chunks = {}
+          with open(path) as f:
+              for line in f:
+                  line = line.strip()
+                  if line[:2] in ("S1", "S2", "S3"):
+                      n = {"S1": 2, "S2": 3, "S3": 4}[line[:2]]
+                      rec = bytes.fromhex(line[2:])
+                      if len(rec) != rec[0] + 1 or (sum(rec[:-1]) + rec[-1]) & 0xFF != 0xFF:
+                          sys.exit(f"{path}: a record fails its length or checksum")
+                      chunks[int.from_bytes(rec[1 : 1 + n], "big")] = rec[1 + n : -1]
+          if not chunks:
+              sys.exit(f"{path}: no data records")
+          start = min(chunks)
+          image = bytearray(b"\xff" * (max(a + len(d) for a, d in chunks.items()) - start))
+          for a, d in chunks.items():
+              image[a - start : a - start + len(d)] = d
+          try:
+              gbl.check_secure_boot(start, bytes(image), gbl.load_public_key(open(pem, "rb").read()))
+          except gbl.GblError as e:
+              sys.exit(f"{path}: {e}")
+          print(f"{path}: ok (secure boot signature verifies)")
+          PY
+            cp "$gbl" "$s37" "$out/"
+          done
+          ls -l "$out"
+
+      - name: Signing record
+        id: record
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          files="$(cd "$out" && for f in *.gbl *.s37; do sha256sum "$f"; done \
+            | jq -R -s -c 'split("\n") | map(select(length > 0) | split("  ") | {name: .[1], sha256: .[0]})')"
+          jq -n \
+            --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg profile "$PROFILE" \
+            --arg fp "$TEST_KEY_FINGERPRINT" --argjson files "$files" \
+            --arg run_id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg actor "$GITHUB_ACTOR" --arg triggering "$GITHUB_TRIGGERING_ACTOR" \
+            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{format: "nodescale-test-signing-record/1",
+              run: "test-key images, for test boards only: a production bootloader never trusts this key",
+              commit: $commit, ref: $ref, profile: $profile, key_fingerprint: $fp, files: $files,
+              run_id: $run_id, run_attempt: $attempt, run_url: $run_url,
+              actor: $actor, triggering_actor: $triggering, signed_at: $at}' \
+            > "$out/signing-record.json"
+          cat "$out/signing-record.json"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nodescale-test-images-${{ steps.record.outputs.short_sha }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 30

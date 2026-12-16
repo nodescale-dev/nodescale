@@ -1,0 +1,1 @@
+The `test-image` workflow builds the reference node's secure test-key images from `main` or a release tag, signs them with the project's test signer in Cloud KMS, verifies them, and offers them as a download for test boards; a production bootloader never trusts that key.

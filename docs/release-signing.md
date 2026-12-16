@@ -8,9 +8,9 @@ key statements, the installer's checks, the KMS signer and the release workflow.
 release key is in Google Cloud KMS, and its public half is in `deploy/keys/release/`. The spare release key and the three root keys were made offline, and
 their public halves are in `deploy/keys/release/` and `deploy/keys/root/`; `SECURITY.md` lists
 every fingerprint. The root keys are held offline, all three by one maintainer for now
-(`SECURITY.md`, "Known limits"); a key statement moves a root key to a new holder. A firmware
-signing key joins these only when the project
-publishes prebuilt firmware images.
+(`SECURITY.md`, "Known limits"); a key statement moves a root key to a new holder. A production
+firmware signing key joins these only when the project publishes prebuilt firmware images; the
+test signer, in Cloud KMS, signs test-key node images only ("The test signer", below).
 
 ## What is signed, and by which key
 
@@ -19,7 +19,7 @@ publishes prebuilt firmware images.
 | A gateway release manifest (`gateway-release/1`, pulled from a registry, or `gateway-release-bundle/1`, a bundle folder) | A release key, through `deploy/sign-release` | `install.sh --bundle`, `install.sh --registry` and `nodescale-gateway update`, with `openssl dgst -sha256 -verify` against each trusted release key | `manifest.json.sig` beside a bundle's manifest; `<URL>.sig` beside a manifest at a URL |
 | The images a manifest names | Covered by the manifest's signature: registry digests, or `images_sha256` over a bundle's `images.tar` | The same, before anything is pulled or loaded | In the manifest |
 | A key statement (which release and root keys a gateway trusts next) | Root keys, through `deploy/sign-keys` | `nodescale-gateway update`, and `install.sh` for the statements in its own tree and beside the release | `<N>.json.sigs` beside `<N>.json` |
-| A node's main and coprocessor images (the image file, `.gbl` on the reference port, and secure boot) | The firmware key, through `firmware/python/tools/sign.py` | The node's bootloaders, and a secure main SoC before it sends an image to its coprocessor | Inside the image file and the signed image |
+| A node's main and coprocessor images (the image file, `.gbl` on the reference port, and secure boot) | The firmware key (the test signer, for test-key images), through `firmware/python/tools/sign.py` | The node's bootloaders, and a secure main SoC before it sends an image to its coprocessor | Inside the image file and the signed image |
 | An application bundle | The gateway's own site key, at upload (`docs/site-key.md`) | A secure node | Inside the `.sfpk` |
 
 Every signature is ECDSA P-256 over SHA-256, DER-encoded. A key's fingerprint is the SHA-256 of
@@ -30,7 +30,8 @@ a compressed point compressed, which would give the same key a second fingerprin
 place that reads a key to trust it (`install.sh --release-key`, `update trust`, the trust set, a
 key statement, `sign-keys`) refuses any other form.
 
-The project signs gateway releases only. A secure node trusts the key its maker provisioned, which
+The project signs gateway releases, and test-key node images with its test signer ("The test
+signer", below). A secure node in service trusts the key its maker provisioned, which
 cannot be rotated in the field and is never a key the project rotates. Each site signs its own
 application bundles with its site key.
 
@@ -217,6 +218,45 @@ side the workload identity provider admits only this repository's workflows, and
 that may sign: tags `refs/tags/v*`, and branches under `refs/heads/signing-test/` only while
 `KMS_KEY_VERSION` names the dry-run key version. Once it names the project key, the condition
 admits tags alone. The signing service account may only sign with the one key version.
+
+## The test signer
+
+The test signer signs secure node images built with the `test-key` profile, and nothing else:
+not a release manifest, not a key statement, not a production image. It is an ECDSA P-256 key
+in Google Cloud KMS, made there and never exported.
+
+`.github/workflows/test-image.yml` is the only thing that signs with it. Anyone with write
+access to the repository starts it by hand, on `main` or a `v*` tag, and every `v*` tag starts
+it. It builds the reference node's main SoC and coprocessor images from that commit with
+`firmware/tools/secure_build.sh <project> --profile test-key --key gcpkms:<key version>`,
+verifies each image file's signature, and the secure boot signature of the image it carries,
+with `firmware/python/tools/gbl.py` and the public key KMS returns, and uploads the signed image
+files, the signed images for flashing over a debugger and a `signing-record.json` (the commit,
+the ref, the key's fingerprint, each file's SHA-256, the run and who started it) as one
+artifact, kept 30 days.
+
+The job runs in the GitHub environment `test-key`, which allows `main` and `v*` tags and has no
+reviewers, and signs in to Google Cloud with a short-lived token from the run's OIDC identity.
+The workload identity provider admits only this repository, that environment, that workflow
+file and those refs; the service account may only sign with the test key's one key version.
+The job reads four environment variables and fails naming any that is unset:
+`TEST_GCP_WIF_PROVIDER`, `TEST_GCP_SIGNER_SA`, `TEST_KMS_KEY_VERSION` and
+`TEST_KEY_FINGERPRINT`, which it compares with the key KMS returns before it builds. There are
+no secrets.
+
+Every step of that job runs where it could sign, the build included, so the signer relies on the
+repository's rules for what reaches those refs: `main` takes a reviewed pull request (only a
+repository admin may bypass it), and a tag ruleset on `refs/tags/v*` lets only a repository
+admin create, move or delete a `v*` tag. Only reviewed code on `main`, or a `v*` tag only an
+admin can create, ever signs. The job keeps no cache, since nothing would check a restored one:
+it installs the toolchain `firmware/pkg.slt` and `firmware/pkg.lock` pin on every run, with the
+pinned, checksummed installer.
+
+Test-key images are for test boards, whose `test-key` bootloader takes its key from an erasable
+flash page. A production bootloader trusts only the key its maker provisioned, never this one,
+so it refuses every image the test signer signs. If the key leaks, only boards given its public
+half trust it: disable the key version in KMS, make a new one, and set `TEST_KMS_KEY_VERSION` and
+`TEST_KEY_FINGERPRINT` to it.
 
 ## When a key leaks
 
