@@ -570,6 +570,8 @@ step_radio() {
   case "$RADIO" in
     wisun)
       put_file "$DIR/wsbrd/entrypoint.sh" 755 < "$HERE/wsbrd/entrypoint.sh" || ok "$DIR/wsbrd/entrypoint.sh"
+      # nodescale-gateway enrol signs nodes' requests with it, under the site CA beside it.
+      put_file "$DIR/wsbrd/site-ca.sh" 755 < "$HERE/wsbrd/site-ca.sh" || ok "$DIR/wsbrd/site-ca.sh"
       if [ -f "$R$DIR/wsbrd/config/wsbrd.conf" ]; then ok "wsbrd.conf kept"; else
         name="nodescale-$(openssl rand -hex 2)"
         sed "s/^network_name = UNCONFIGURED\$/network_name = $name/" "$HERE/wsbrd/config/wsbrd.conf" |
@@ -581,7 +583,16 @@ step_radio() {
         [ -e "$R$DIR/wsbrd/config/ca_cert.pem" ]; then ok "the Wi-SUN network's credentials kept"; else
         bash "$HERE/wsbrd/site-ca.sh" "$R$DIR/wsbrd/config" "$R$DIR/wsbrd/site-ca" > /dev/null ||
           fail "the Wi-SUN network's credentials: $DIR/wsbrd/config holds only some of br_key.pem, br_cert.pem and ca_cert.pem"
-        changed "the Wi-SUN network's credentials, under a site CA of its own ($DIR/wsbrd/site-ca; the nodes' are in its node/)"
+        changed "the Wi-SUN network's credentials, under a site CA of its own ($DIR/wsbrd/site-ca; nodes enrol under it with nodescale-gateway enrol)"
+      fi
+      if [ -e "$R$DIR/wsbrd/site-ca/node" ]; then
+        say "  WARNING: $DIR/wsbrd/site-ca/node holds the device key this site CA once gave every node; node images built with it still join."
+        say "  WARNING: rotate the CA (nodescale-gateway rotate-ca), then enrol each node; nodescale-gateway enrol refuses until then."
+      elif [ -e "$R$DIR/wsbrd/site-ca/ca.pem" ] &&
+        [ "$(head -n 1 "$R$DIR/wsbrd/site-ca/per-node-only" 2> /dev/null)" != \
+          "$(openssl x509 -in "$R$DIR/wsbrd/site-ca/ca.pem" -outform DER 2> /dev/null | openssl dgst -sha256 -r | cut -d' ' -f1)" ]; then
+        say "  WARNING: the site CA in $DIR/wsbrd/site-ca is not marked for per-node enrolment, so nodescale-gateway enrol refuses it."
+        say "  WARNING: rotate it (nodescale-gateway rotate-ca), or for an authority of your own see deploy/README.md, \"Rotating the site CA\"."
       fi
       env_set COMPOSE_PROFILES radio || ok "COMPOSE_PROFILES=radio"
       env_set BORDER_ROUTER wsbrd || ok "BORDER_ROUTER=wsbrd"

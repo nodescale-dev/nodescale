@@ -12,12 +12,17 @@
 #include "sl_memory_manager.h"
 #include "vm.h"
 #include "sl_iostream.h"
+#if defined(NODESCALE_SECURE_BUILD)
+#include "cli_policy.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
 #define PROMPT          "node> "
-#define MAX_COMMANDS    32
+#ifndef MAX_COMMANDS
+#define MAX_COMMANDS    32   // a host test registers more
+#endif
 #define MAX_ARGS        16   // a line with more is refused
 // A Python command that has not answered by then is reported and dropped: the
 // supervisor deals with a stuck VM, the CLI only stops waiting for it.
@@ -520,6 +525,17 @@ static int vm_check(const char *line)
   if (py_statement(line) != NULL || (lookup(argv[0]) == NULL && py_lookup(argv[0]) >= 0)) {
     return CLI_VM_E_PYTHON;
   }
+#if defined(NODESCALE_SECURE_BUILD)
+  // A secure build runs for the VM only the lines it answers over the mesh
+  // (cli_policy.h). A line longer than the one that runs (s_vm_line) is
+  // refused first, so the policy judges every character that runs.
+  if (strlen(line) >= CLI_LINE_MAX) {
+    return CLI_VM_E_ARGS;
+  }
+  if (lookup(argv[0]) != NULL && !cli_policy_mesh_allowed(line)) {
+    return CLI_VM_E_REFUSED;
+  }
+#endif
   return lookup(argv[0]) != NULL ? 0 : CLI_VM_E_UNKNOWN;
 }
 

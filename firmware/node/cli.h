@@ -43,12 +43,14 @@ bool cli_capturing(void);
 // nodescale.cli.run(): the VM task runs C command @p line in AppMain, as the
 // gateway's `cmd` does, and waits for what it prints. Returns the request's
 // number for cli_vm_wait(), or a CLI_VM_E_*. One at a time; a request the VM
-// stopped waiting for is dropped once AppMain has taken it.
+// stopped waiting for is dropped once AppMain has taken it. A secure build
+// runs only the lines it answers over the mesh (shared/mesh_commands.py).
 #define CLI_VM_E_EMPTY    (-1)
 #define CLI_VM_E_UNKNOWN  (-2)
 #define CLI_VM_E_PYTHON   (-3)   // `py <statement>` or a Python command: it would wait for the VM
 #define CLI_VM_E_BUSY     (-4)   // AppMain has not taken the last request, or its queue is full
 #define CLI_VM_E_ARGS     (-5)   // more words than a command takes
+#define CLI_VM_E_REFUSED  (-6)   // a secure build: a line the mesh may not run either (cli_policy.h)
 int32_t cli_vm_post(const char *line);
 
 // Wait up to @p timeout_ms for request @p req's output (and the answer of a

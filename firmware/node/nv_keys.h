@@ -30,6 +30,12 @@
 #define NV_KEY_APP_STAGE       (NV_KEY_USER_MIN + 0x22)   // whose records the staging range holds, and whether they passed, nv_stage_rec_t (nv_stage.c)
 #define NV_KEY_FW_TRIAL        (NV_KEY_USER_MIN + 0x23)   // the core on trial and the one before it (fw_trial_port.c)
 #define NV_KEY_SITE_KEY        (NV_KEY_USER_MIN + 0x24)   // the key bundles are signed with, X then Y (site_key.c)
+// A secure Wi-SUN node's enrolled credential (ports/wisun/node/net_wisun_cred.c). A DER is
+// larger than one NVM3 record, so each takes NV_KEY_WISUN_CRED_PIECES keys from its first.
+#define NV_KEY_WISUN_CRED_PENDING (NV_KEY_USER_MIN + 0x25)   // what a change leaves for the next install, uint32_t
+#define NV_KEY_WISUN_CERT      (NV_KEY_USER_MIN + 0x26)   // the node's certificate, DER, 0x26 to 0x2A
+#define NV_KEY_WISUN_CA        (NV_KEY_USER_MIN + 0x2B)   // the site CA it trusts, DER, 0x2B to 0x2F
+#define NV_KEY_WISUN_CRED_PIECES 5
 
 // The application's own records, nodescale.nv's keys 0 to 255 (mp/modnodescale_nv.c).
 // They belong to the pack NV_KEY_APP_PACK names, as the application sets' do.

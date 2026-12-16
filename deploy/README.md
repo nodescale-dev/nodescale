@@ -124,15 +124,15 @@ Out of the box the gateway is set up for a bench, not a site:
 - **No Wi-SUN credentials in the image.** The Wi-SUN border router has no fallback: with no
   `br_key.pem`, `br_cert.pem` and `ca_cert.pem` in `wsbrd/config/` it logs which are missing and
   idles. `install.sh --radio wisun` makes them with `wsbrd/site-ca.sh`: a site CA of the
-  gateway's own in `wsbrd/site-ca/` (its key `ca.key`, 0600, and in `node/` the nodes'
-  `ca.pem`, `device.pem` and `device.key`), and the border router's certificate under it. Nodes
-  join only with the site's credentials, built into their image from `wsbrd/site-ca/node/` by the
-  firmware's `tools/wisun_credentials.py` (the build setting that names the folder is in
-  `firmware/docs/TheoryOfOps.md`, 5.6); node firmware built with the framework's
-  defaults carries the Wi-SUN stack's published demonstration chain, which this network does not trust.
-  Keep `wsbrd/site-ca/` as safe as `.env`: whoever holds `ca.key` can admit any node. To use an
+  gateway's own in `wsbrd/site-ca/` (its key `ca.key`, 0600), and the border router's
+  certificate under it. A node built with secure firmware carries no network credential: it
+  makes its own key, which never leaves it, and joins once it is enrolled under the site CA (see
+  "Enrolling a Wi-SUN node" below). Node firmware built with the framework's defaults carries the
+  Wi-SUN stack's published demonstration chain, which this network does not trust. Keep
+  `wsbrd/site-ca/` as safe as `.env`: whoever holds `ca.key` can admit any node. To use an
   authority of your own instead, put its three files in `wsbrd/config/` before installing; they
-  are kept.
+  are kept, and `nodescale-gateway enrol` then needs that authority's `ca.pem` and `ca.key` in
+  `wsbrd/site-ca/`, marked for per-node enrolment ("Rotating the site CA" below).
 - **No open broker (Zigbee).** The Zigbee overlay's Mosquitto listens on 127.0.0.1 only and
   takes no anonymous client: only Zigbee2MQTT and gateway-server, each by its password in `.env`
   (`ZIGBEE_MQTT_PASSWORD`, `ZIGBEE_MQTT_GATEWAY_PASSWORD`), and gateway-server may publish only
@@ -217,6 +217,71 @@ compose.yml. Give the network its name in `wsbrd/config/wsbrd.conf` (`network_na
 certificates in `wsbrd/config/` (above). The radio co-processor is on `/dev/ttyACM0`
 (`uart_device`).
 
+**Enrolling a Wi-SUN node.** A node with secure firmware joins only once it holds a certificate
+from the site CA, and it makes the key for that certificate itself: the key never leaves the
+node, so no person or tool ever handles it, and one node's key admits no other. With the node on
+a USB cable, type `cred csr` at its console; it prints one line, `csr <base64>`, its certificate
+request. On the gateway, as root:
+
+```bash
+nodescale-gateway enrol --eui <the node's EUI-64> < reply.txt
+```
+
+where `reply.txt` holds the node's reply (the whole console output is fine, with one `csr`
+line). `cred` at the node's console shows its EUI-64. It checks the request (its signature, a
+P-256 key, and a subject that is the node's EUI-64, which `--eui` must match), signs it, records
+it in `wsbrd/site-ca/issued.txt` (the date, the EUI-64, the certificate's serial number and the
+SHA-256 of the node's public key), and prints the lines to type back at the node's console:
+`cred put ca ...` and `cred put cert ...` pieces, then `cred apply`. A node the record already
+holds is refused unless `--force` is given: its earlier certificate stays valid, so a second one
+is a choice to make knowingly.
+The node checks that the certificate is for its own key and chains to the CA, stores both, and
+rejoins. `cred` at its console shows `state=enrolled`. The credential stays through restarts and
+firmware updates; `cred wipe` and `nv reset` remove it, and the node is then enrolled again.
+Enrolling again replaces it, under any CA: whoever holds a node's USB cable can do that, as they
+can set its site key, so the cable is the trust boundary. Neither the request nor the lines carry
+a secret: the certificate and the CA are public, and only `ca.key` must stay on the gateway.
+
+**Rotating the site CA.** A certificate the site CA signed stays valid until the CA is replaced:
+there is no revocation. Rotate the CA when its key may have left the gateway, when a node with a
+certificate is lost, or when `nodescale-gateway enrol` refuses the CA. It signs nodes only under
+a CA marked for per-node enrolment (`per-node-only` in `wsbrd/site-ca/`, holding the SHA-256 of
+that CA's certificate), which `install.sh` and `rotate-ca` write into each CA they make. A CA
+without it may be one that issued a device certificate and key for every node of the network to
+share (`wsbrd/site-ca/node/`), built into the node images; any image built with it still joins under that CA, so it is rotated before any
+node is enrolled (`install.sh` warns). As root:
+
+```bash
+nodescale-gateway rotate-ca
+cd /opt/nodescale && docker compose restart wisun-br
+```
+
+`rotate-ca` moves the old CA and the border router's credentials to
+`wsbrd/site-ca.retired-<time>/` and makes a new CA and border router certificate; a failure on
+the way puts the old ones back. It does not restart `wisun-br`, since that re-forms the mesh:
+until you restart it, the running border router still trusts the old CA and keeps every node it
+admitted. wsbrd keeps each joined node's keys in `wsbrd/storage/`, so a node it knows would
+rejoin without showing a certificate; when `wisun-br` restarts under a different CA (or on
+storage not yet stamped with one), its entrypoint clears that storage first. The mesh then
+re-forms under the new CA, and no node is admitted until it is enrolled again. A node that was
+joined before the restart may not notice it for a long while: it goes on routing for the old
+network, and a node enrolling within its reach can try to authenticate through it and stall
+there (on the bench, until that node was restarted). So restart or power-cycle every node once
+`wisun-br` is back, then enrol each node as above. Then delete the retired folder, which holds
+the old CA's key (and the shared device key, if there was one).
+
+`rotate-ca` and `enrol` refuse when `wsbrd/config/ca_cert.pem` is not the CA in
+`wsbrd/site-ca/`, or when `wsbrd.conf` names its own `key`, `certificate` or `authority`: wsbrd
+then trusts that authority, not the site CA, and it is yours to rotate. To enrol nodes under an
+authority of your own, put its `ca.pem` and `ca.key` in `wsbrd/site-ca/` and, once you are sure
+it never issued a key that nodes share, mark it with its certificate's SHA-256 (the marker names
+the CA it marks, so a CA put in its place later is not marked):
+
+```bash
+cd /opt/nodescale/wsbrd/site-ca
+openssl x509 -in ca.pem -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1 > per-node-only
+```
+
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to
 `openthread/` beside compose.yml:
@@ -288,6 +353,8 @@ nodescale-gateway logs gateway-server -f # one service's, following
 nodescale-gateway setup-code             # a new one-time code to claim the gateway, or recover its owner
 nodescale-gateway setup-code status      # whether it has an owner and a code waits to be used
 nodescale-gateway zigbee-coordinator     # start zigbee2mqtt on its coordinator (udev runs it when the coordinator appears)
+nodescale-gateway enrol --eui EUI64 < reply.txt  # sign a Wi-SUN node's cred csr reply under the site CA (as root)
+nodescale-gateway rotate-ca              # a new Wi-SUN site CA; then restart wisun-br and enrol every node (as root)
 ```
 
 `status` exits 0 when every service is running (and healthy, where it has a healthcheck) and the

@@ -100,7 +100,6 @@ function(secure_profile_apply target)
     target_sources(${target} PRIVATE "${_marker}")
     target_link_options(${target} INTERFACE "-Wl,--undefined=nodescale_secure_profile")
 
-    secure_profile_wisun_credentials(${target})
     secure_profile_bootloader(${target})
 endfunction()
 
@@ -118,49 +117,6 @@ function(secure_profile_bootloader target)
     endif()
     target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../boot")
     target_compile_definitions(${target} PUBLIC BTL_CONFIG_FILE=\"btl_secure_cfg.h\")
-endfunction()
-
-# secure_profile_wisun_credentials(<target>): in a secure profile, compile the
-# owner's Wi-SUN credentials into a Wi-SUN project (one whose generated
-# sl_wisun_config.c is among <target>'s sources) in place of the SDK's
-# demonstration chain, which is public. The folder comes from the CMake
-# variable NODESCALE_WISUN_CREDENTIALS, or else the environment variable of the
-# same name, and holds ca.pem, device.pem and device.key;
-# tools/wisun_credentials.py checks them and writes the C file
-# ports/wisun/node/wisun_creds.h names. A secure configure fails with no folder, or
-# with the demonstration chain in it. Called by secure_profile_apply, so only
-# for a secure profile.
-function(secure_profile_wisun_credentials target)
-    get_target_property(_srcs ${target} SOURCES)
-    list(FILTER _srcs INCLUDE REGEX "sl_wisun_config\\.c$")
-    if(NOT _srcs)
-        return()
-    endif()
-    if(DEFINED NODESCALE_WISUN_CREDENTIALS)
-        set(_dir "${NODESCALE_WISUN_CREDENTIALS}")
-    else()
-        set(_dir "$ENV{NODESCALE_WISUN_CREDENTIALS}")
-    endif()
-    if(_dir STREQUAL "")
-        message(FATAL_ERROR
-            "A secure Wi-SUN build needs the owner's credentials: set NODESCALE_WISUN_CREDENTIALS "
-            "to a folder holding ca.pem, device.pem and device.key (the Silicon Labs demo chain "
-            "is public and a secure image never carries it)")
-    endif()
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(_out "${CMAKE_BINARY_DIR}/nodescale_wisun_credentials.c")
-    execute_process(
-        COMMAND "${Python3_EXECUTABLE}" -I
-                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/wisun_credentials.py"
-                generate "${_dir}" --out "${_out}"
-        RESULT_VARIABLE _rc
-        ERROR_VARIABLE _err)
-    if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "${_err}")
-    endif()
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${_dir}/ca.pem" "${_dir}/device.pem" "${_dir}/device.key")
-    target_sources(${target} PRIVATE "${_out}")
 endfunction()
 
 # secure_profile_radio_check(<target>): in a secure profile, compile into

@@ -107,13 +107,14 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   A secure build answers only the lines `shared/mesh_commands.py` classes mesh-read (read-only
   status) and refuses everything else with one reply. Every registered command has a class, so a
   new one cannot slip through unclassed; the site key, the network's credentials, renames,
-  reboots and code all stay USB-only. USB is never filtered.
+  reboots and code all stay USB-only. An application's `nodescale.cli.run()` runs the same
+  mesh-read lines and no others. USB is never filtered.
 - **Does not cover:** data-model writes. They ride the `get` and `fget` requests' desired
   properties, not `cmd`, and are gated only by the mesh credential (9). Commands an application
   registers at run time are refused over the mesh, not classed.
 - **Proof:** `firmware/core/tests/test_node_proto.c::test_mesh_classes`,
   `firmware/core/tests/test_node_proto.c::test_dev_answers_every_line`,
-  `firmware/tools/check_mesh_classes.py::self_test`,
+  `firmware/tools/check_mesh_classes.py::self_test`, `firmware/core/tests/test_cli_vm.c`,
   `gateway/gateway-server/tests/unit/simulation/mock/core/test_secure_node.py::test_a_secure_node_answers_mesh_read_lines_and_refuses_the_rest`
 - **Board:** `board:lockdown-radio-path`
 
@@ -159,31 +160,62 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
 
 - **Covers:** a secure image carries none of the credentials this repository ships, all of them
   public: the default Thread network key and the Wi-SUN demonstration certificate chain the
-  vendor SDK publishes. A secure
-  Thread node joins only with the dataset typed at its USB (`thread join`) and refuses the join
-  by name; a secure Wi-SUN build needs the owner's certificate chain at build time and refuses the
-  demonstration one. `secure_build.sh` scans every secure image for those bytes and for the join
-  by name's text, and the same scan finds them in every dev image. On the gateway, `gw-site-join`
-  prints the lines to type at a node's USB, and warns when the network still uses the default
-  key.
-- **Does not cover:** a captured node. Its flash holds the network's credentials (the Thread
-  network key, or the Wi-SUN device certificate and key), readable over a debug cable unless
-  debug is locked; with them, anyone joins the mesh. The Wi-SUN credentials are built into the
-  image, so every node flashed with one secure image holds the same device key, and Wi-SUN nodes
-  also share the mesh's group keys, so one node's credentials read every node's frames. This
-  release has no per-node certificates, no way to revoke one, and no way to rotate the Thread key
-  across a site: recovering from a captured node means new credentials, and a new image, for the
-  whole network.
+  vendor SDK publishes. A secure Wi-SUN image carries no Wi-SUN credential at all, so an image is
+  no secret. A secure Thread node joins only with the dataset typed at its USB (`thread join`) and
+  refuses the join by name. A secure Wi-SUN node makes its own P-256 key, which never leaves it,
+  prints a certificate signing request for its EUI-64 at its USB (`cred csr`), and takes back the
+  certificate the gateway signs with its site CA, and that CA (`cred put`, `cred apply`; the
+  gateway's side is `nodescale-gateway enrol`, in `deploy/host/nodescale-gateway`). It takes them
+  only when the CA is a CA and signed the certificate, the certificate's key is its own and the
+  certificate's CN is its EUI-64, and until it holds such a credential it does not join. So each
+  Wi-SUN node has a key and a certificate of its own. Every `cred` subcommand but the status line
+  is USB-only: the mesh cannot enrol, re-enrol or wipe a node. `secure_build.sh` scans every
+  secure image for the default credentials' bytes and for the join by name's text, and the same
+  scan finds them in every dev image. On the gateway, `gw-site-join` prints the lines to type at
+  a node's USB, and warns when the network still uses the default key.
+- **Does not cover:** a captured node. Its flash holds the Thread network key, or the Wi-SUN
+  node's own key and certificate, readable over a debug cable unless debug is locked; with them,
+  anyone joins the mesh as that node. Where the part can wrap the Wi-SUN key (see below), its
+  flash holds the key only wrapped, but the running node still signs with it. Wi-SUN nodes also share the mesh's group keys, so one node's
+  credentials read every node's frames. Nothing on a node revokes a certificate: refusing one
+  node's certificate is the border router's to do, and without that, recovering from a captured
+  Wi-SUN node means a new site CA and enrolling every node again. There is no way to rotate the
+  Thread key across a site: recovering from a captured Thread node means a new key for the whole
+  network. `nv reset` erases the Wi-SUN credential with every other record, so the node must be
+  enrolled again. A reset during `cred apply`'s writes can leave the node unenrolled (it never
+  joins on a certificate the stored CA did not sign): enrol it again. Whoever holds a node's USB can wipe it or enrol it
+  under another CA.
 - **Proof:** `firmware/tools/check_no_default_creds.py::self_test`,
-  `firmware/python/tests/test_wisun_credentials.py::test_any_demo_block_is_refused`,
+  `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_cn_is_eui`,
+  `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_stage`,
+  `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_pending`,
+  `firmware/core/tests/test_node_proto.c::test_mesh_classes`,
   `gateway/gateway-server/tests/unit/cli/site/test_join.py::test_the_default_key_is_printed_with_a_warning`
-- **Board:** `board:owner-wisun-credentials`, `board:thread-join-string`
+- **Board:** `board:wisun-enrolment`, `board:thread-join-string`
+
+### On the reference implementation
+
+The node's key is a persistent PSA key that the Wi-SUN stack is given by its id
+(`sl_wisun_set_device_private_key_id`). Where PSA keeps it depends on the part's Secure Vault
+level, which the build reads from the part's device header:
+
+- **Secure Vault Mid** (the WP2's part): a plain NVM3 object, so a debug cable reads it unless
+  debug is locked (`board:debug-lock`). Lock debug on every secure node that leaves the owner's
+  hands.
+- **Secure Vault High** (the dev kit's part): an NVM3 object wrapped by the part's secure engine
+  with a key unique to that part, so a debug cable reads only the wrapped form, which no other
+  part can use. The stack's key check reads the key's type, size, algorithm and usage, not its
+  location, and signs through PSA, so it takes a wrapped key by its id as it takes a plain one.
+  The node counts a key stored in the other form as no key, and `cred csr` makes it again. A
+  plain key a Vault High part kept from earlier firmware is destroyed through PSA, but its bytes
+  stay in the NVM3 page until NVM3 reclaims it, so a debug cable may still read them for a time.
 
 ## 9. What holds the gateway, or the mesh, can still do
 
-Someone with the gateway holds the site key and the network's credentials. They can install any
-application on every node (signed bytecode, no native code), write any data-model property, and
-point a node at any firmware image signed by the firmware key, including an older one. They
+Someone with the gateway holds the site key and the network's credentials, the Wi-SUN site CA
+included. They can install any application on every node (signed bytecode, no native code), write
+any data-model property, point a node at any firmware image signed by the firmware key, including
+an older one, and sign a certificate for any EUI-64 to join the Wi-SUN mesh as a node. They
 cannot install a core or radio image the firmware key did not sign, run a USB-only command, or
 set a node's site key or credentials, since those take a cable.
 
@@ -225,7 +257,7 @@ named, and warned about where it is used:
 | Default | Where | What replaces it |
 |---|---|---|
 | The default Thread network key | dev node builds; the Thread border router when `OT_NETWORK_KEY` is unset | the owner's key, typed at each node's USB (8) |
-| The Wi-SUN demonstration chain | dev node builds (the Wi-SUN border router has no default: it idles until it has its network's own certificates, which `install.sh --radio wisun` makes under a site CA of the gateway's own) | the owner's chain, built into secure images (8) |
+| The Wi-SUN demonstration chain | dev node builds (the Wi-SUN border router has no default: it idles until it has its network's own certificates, which `install.sh --radio wisun` makes under a site CA of the gateway's own) | each node's own key and a certificate the gateway's site CA signs, enrolled over USB (8) |
 | HTTP for the console | the gateway, until the owner adds a certificate | `deploy/tls/compose.tls.yml` with the owner's certificate |
 | The test signing key | the `.gbl` test vectors | a key from `sign.py genkey`; the production profile refuses the test key |
 
@@ -264,9 +296,27 @@ the board it names. None is marked done anywhere until then.
   the whole mesh takes longer to rejoin than the trial window: it confirms once the gateway hears
   it, and the node does not reinstall the core it replaced (and with it the fix it carried).
 - `board:signed-multicast`: multicast updates of signed images complete on both meshes.
-- `board:owner-wisun-credentials`: owner-supplied Wi-SUN credentials replace the demonstration
-  ones on a real node, and a border router with the owner's CA refuses a node on the
-  demonstration chain.
+- `board:wisun-enrolment`: on a secure Wi-SUN node (a WP2 on the test-key profile) with no
+  credential, `cred` shows `state=none`, the node logs once that it needs enrolling and does not
+  join. `cred csr` prints one `csr` line that `nodescale-gateway enrol` signs; after the lines it
+  prints are typed, `cred apply` answers `cred: applied, rejoining`, the stack takes the key by
+  its id (`cred` shows `state=enrolled` and `stack=ok`), and the node joins a border router that
+  trusts the site CA. A reset between `cred apply` and the rejoin still clears the stack's
+  credential cache, so the node presents the new certificate; a reset during `cred apply`'s writes
+  leaves `state=none` (or, under an unchanged CA, the old certificate), and the node is enrolled
+  again. Re-enrolling a node already joined, with a
+  single parent in reach, rejoins through that parent (the SDK warns that clearing the cache may
+  delay a reconnect to the same parent): note how long it takes. `cred apply` refuses a certificate
+  for another EUI-64, for another key, or signed by another CA. A border router that trusts only
+  its site CA refuses a node on the demonstration chain. `cred wipe` takes the node off the mesh,
+  `cred` then shows `state=none key=no`, and `nv reset` leaves `state=none` too. A stack that
+  refuses the cache clear or the credential keeps the node off the mesh, `cred` shows
+  `stack=cache:` or the refused call, and the install is tried again every minute. An enrolled
+  node given another CA (`cred put ca` and `cred put cert` for a certificate under that CA, then
+  `cred apply`) does not rejoin the network that trusts only the old CA, and stays off it. On a
+  dev kit (Secure Vault High) the node makes its key wrapped, the stack takes it, and the node
+  enrols and joins as the WP2 does. After `nodescale-gateway rotate-ca` and a restart of `wisun-br`, a node that
+  had joined under the old CA does not rejoin until it is enrolled under the new one.
 - `board:thread-join-string`: a Thread node joins with the dataset typed at its USB, and a node
   with the default key cannot join.
 - `board:lockdown-radio-path`: on the real radio path, a secure build refuses code-changing
