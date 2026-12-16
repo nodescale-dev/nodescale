@@ -14,12 +14,18 @@
 #   - --sign-node signs a node's own request in the FAN profile, with the node's EUI-64 as its
 #     subject and hardware serial number, and prints `cred put` pieces a node can take (each at
 #     most 384 base64 characters, at the offsets that follow on) that rebuild the CA and the
-#     certificate exactly, then `cred apply`; it records the certificate in issued.txt.
+#     certificate exactly, then `cred apply`; it records the certificate in issued.txt with the
+#     SHA-256 of the node's public key. The certificate is marked no CA.
 #   - It refuses a request that does not verify, a key that is not P-256, a subject that is not an
-#     EUI-64, an EUI-64 other than --eui's, input with no request, a CA it cannot read or a node
-#     cannot take, and a certificate it cannot record; it copies no extension a request asks for.
+#     EUI-64, an EUI-64 other than --eui's, input with no request or two, a CA it cannot read or a
+#     node cannot take, a CA that once issued the device key every node shared (node/), an EUI-64
+#     it already signed for (unless --force), and a certificate it cannot record; --eui is
+#     required; it copies no extension a request asks for.
+#   - --rotate retires the CA, its record, node/ and the border router's files into one 0700
+#     folder and makes a new CA and border router certificate; it refuses when wsbrd trusts
+#     another CA.
 #   - nodescale-gateway enrol signs under the installed site CA, and refuses when the border
-#     router trusts another.
+#     router trusts another or the CA once issued the shared device key; rotate-ca rotates it.
 #   - No key is printed.
 #
 #     bash deploy/tests/test_site_ca.sh
@@ -127,8 +133,9 @@ EUI=0011aabbccddeeff
 N="$TMP/node"
 mkdir -p "$N"
 good="$(node_csr "$N/key" "$EUI")"
+fpr="$(openssl pkey -in "$N/key" -pubout -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
 reply="$(printf 'node> cred csr\r\n%s\r\nnode> ' "$good")"
-out="$(bash "$CA_SH" --sign-node "$A" <<< "$reply" 2> "$TMP/err")"; code=$?
+out="$(bash "$CA_SH" --sign-node "$A" --eui "$EUI" <<< "$reply" 2> "$TMP/err")"; code=$?
 err="$(cat "$TMP/err")"
 check "a node's request, read from its console output: exit 0, saying whose it signed" \
   '[ "$code" = 0 ] && grep -q "signed $EUI" <<< "$err"'
@@ -145,28 +152,36 @@ check "the CA the node gets is the site CA, byte for byte" \
 check "the certificate chains to the site CA and is for the node's own key" \
   'openssl verify -CAfile "$A/ca.pem" "$N/cert.pem" > /dev/null &&
    [ "$(openssl pkey -in "$N/key" -pubout)" = "$(openssl x509 -in "$N/cert.pem" -noout -pubkey)" ]'
-check "its subject is the EUI-64, and it is no CA" \
-  '[ "$(openssl x509 -in "$N/cert.pem" -noout -subject -nameopt RFC2253)" = "subject=CN=$EUI" ] &&
-   ! ext "$N/cert.pem" basicConstraints | grep -q "CA:TRUE"'
+check "its subject is the EUI-64" '[ "$(openssl x509 -in "$N/cert.pem" -noout -subject -nameopt RFC2253)" = "subject=CN=$EUI" ]'
+check "it says it is no CA: a critical basic constraint, CA:FALSE" \
+  'ext "$N/cert.pem" basicConstraints | grep -q "critical" && ext "$N/cert.pem" basicConstraints | grep -q "CA:FALSE"'
 check "the certificate: P-256, the FAN usage with TLS Client, a critical hardware module name" 'fan_leaf "$N/cert.pem" Client'
 check "its hardware serial number is the EUI-64" \
   '[[ "$(der_ext "$N/cert.pem" "X509v3 Subject Alternative Name")" == *0408${EUI^^}* ]]'
-check "issued.txt records it, 0600" \
-  'grep -Eq "^[0-9TZ:-]+ $EUI [0-9A-F]+$" "$A/issued.txt" && [ "$(mode "$A/issued.txt")" = 600 ]'
+serial="$(openssl x509 -in "$N/cert.pem" -noout -serial | sed 's/^serial=//')"
+check "issued.txt records it: the date, the EUI-64, the serial number, the SHA-256 of the node's public key; 0600" \
+  '[[ "$fpr" =~ ^[0-9a-f]{64}$ ]] && grep -Eq "^[0-9TZ:-]+ $EUI $serial $fpr$" "$A/issued.txt" &&
+   [ "$(wc -l < "$A/issued.txt")" = 1 ] && [ "$(mode "$A/issued.txt")" = 600 ]'
 check "no key is printed" '! grep -q "PRIVATE KEY" <<< "$out$err"'
 
-out="$(node_csr "$N/key" "$EUI" | bash "$CA_SH" --sign-node "$A" --eui 0011AABBCCDDEEFF 2> /dev/null)"; code=$?
+# A node the record already holds: refused, unless --force.
+out="$(bash "$CA_SH" --sign-node "$A" --eui "$EUI" <<< "$good" 2>&1)"; code=$?
+check "an EUI-64 already recorded: refused, saying so, nothing printed or recorded" \
+  '[ "$code" = 1 ] && grep -q "$EUI already has a certificate" <<< "$out" && ! grep -q "^cred" <<< "$out" &&
+   [ "$(wc -l < "$A/issued.txt")" = 1 ]'
+out="$(bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force <<< "$good" 2> /dev/null)"; code=$?
+check "with --force: signed, and recorded again" \
+  '[ "$code" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "cred apply" ] && [ "$(grep -c " $EUI " "$A/issued.txt")" = 2 ]'
+
+out="$(node_csr "$N/key" "$EUI" | bash "$CA_SH" --sign-node "$A" --eui 0011AABBCCDDEEFF --force 2> /dev/null)"; code=$?
 check "--eui matching the request (in either case): signed" '[ "$code" = 0 ] && grep -q "^cred apply$" <<< "$out"'
 check "an upper-case EUI-64 subject is signed too" \
-  'node_csr "$N/key" 0011AABBCCDDEEFF | bash "$CA_SH" --sign-node "$A" > /dev/null 2>&1'
-other="$(node_csr "$N/other" 0011aabbccdd0001)"
-out="$(printf '%s\r\nnode> \r%s\rnode> ' "$good" "$other" | bash "$CA_SH" --sign-node "$A" 2> /dev/null)"
-rebuild cert "$out" "$N/last.der"
-check "of two csr lines, bare CR line ends included, the last is signed" \
-  '[ "$(openssl x509 -inform DER -in "$N/last.der" -noout -subject -nameopt RFC2253)" = "subject=CN=0011aabbccdd0001" ]'
+  'node_csr "$N/key" 0011AABBCCDDEEFF | bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force > /dev/null 2>&1'
+check "a reply with bare CR line ends: signed" \
+  'printf "node> cred csr\r%s\rnode> " "$good" | bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force 2> /dev/null | grep -q "^cred apply$"'
 asks="csr $(openssl req -new -key "$N/key" -subj "/CN=$EUI" -addext "basicConstraints = critical, CA:TRUE" \
   -addext "keyUsage = critical, keyCertSign" -outform DER 2> /dev/null | openssl base64 -A)"
-out="$(bash "$CA_SH" --sign-node "$A" <<< "$asks" 2> /dev/null)"
+out="$(bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force <<< "$asks" 2> /dev/null)"
 rebuild cert "$out" "$N/asks.der" && openssl x509 -inform DER -in "$N/asks.der" -out "$N/asks.pem" 2> /dev/null
 check "extensions a request asks for are not copied: no CA, no certificate signing" \
   '! ext "$N/asks.pem" basicConstraints | grep -q "CA:TRUE" && ! ext "$N/asks.pem" keyUsage | grep -q "Certificate Sign" &&
@@ -181,18 +196,27 @@ refused() {
   check "$name: refused, saying so" '[ "$c" = 1 ] && [ -z "$o" ] && grep -q "$want" <<< "$e"'
 }
 lines_before="$(wc -l < "$A/issued.txt")"
+OTHER=0011aabbccdd0001
+other="$(node_csr "$N/other" "$OTHER")"
 refused "another node's EUI-64 than --eui" "not 0011aabbccddee00" "$(node_csr "$N/key" "$EUI")" "$A" --eui 0011aabbccddee00
-refused "a subject that is not an EUI-64" "not CN=<EUI-64" "$(node_csr "$N/key" "NodeScale node")" "$A"
-refused "a subject one digit short" "not CN=<EUI-64" "$(node_csr "$N/key" "0011aabbccddeef")" "$A"
-refused "a P-384 key" "not P-256" "$(node_csr "$N/p384" "$EUI" P-384)" "$A"
-tampered="$(printf '%s' "${good#csr }" | openssl base64 -d -A | xxd -p | tr -d '\n' |
+refused "two csr lines, from two nodes" "more than one 'csr' line" "$(printf '%s\r\nnode> \r%s\rnode> ' "$good" "$other")" "$A" --eui "$OTHER"
+refused "a subject that is not an EUI-64" "not CN=<EUI-64" "$(node_csr "$N/key" "NodeScale node")" "$A" --eui "$OTHER"
+refused "a subject one digit short" "not CN=<EUI-64" "$(node_csr "$N/key" "0011aabbccddeef")" "$A" --eui "$OTHER"
+refused "a P-384 key" "not P-256" "$(node_csr "$N/p384" "$OTHER" P-384)" "$A" --eui "$OTHER"
+tampered="$(printf '%s' "${other#csr }" | openssl base64 -d -A | xxd -p | tr -d '\n' |
   sed 's/\(..\)$/00/' | xxd -r -p | openssl base64 -A)"
-[ "csr $tampered" != "$good" ] || tampered="$(printf '%s' "${good#csr }" | openssl base64 -d -A | xxd -p | tr -d '\n' | sed 's/\(..\)$/01/' | xxd -r -p | openssl base64 -A)"
-refused "a request whose signature does not verify" "does not verify" "csr $tampered" "$A"
-refused "no csr line" "no 'csr <base64>' line" "node> cred csr" "$A"
-refused "a csr line that is no request" "not a certificate request" "csr AAAA" "$A"
-refused "no CA in the folder" "no site CA readable" "$good" "$TMP/none"
+[ "csr $tampered" != "$other" ] || tampered="$(printf '%s' "${other#csr }" | openssl base64 -d -A | xxd -p | tr -d '\n' | sed 's/\(..\)$/01/' | xxd -r -p | openssl base64 -A)"
+refused "a request whose signature does not verify" "does not verify" "csr $tampered" "$A" --eui "$OTHER"
+refused "no csr line" "no 'csr <base64>' line" "node> cred csr" "$A" --eui "$OTHER"
+refused "a csr line that is no request" "not a certificate request" "csr AAAA" "$A" --eui "$OTHER"
+refused "no CA in the folder" "no site CA readable" "$other" "$TMP/none" --eui "$OTHER"
 check "nothing refused is recorded" '[ "$(wc -l < "$A/issued.txt")" = "$lines_before" ]'
+
+# A CA that once issued the device key every node shared: that key still joins under it.
+S="$TMP/shared"
+cp -Rp "$A" "$S"
+mkdir "$S/node"
+refused "a CA folder holding node/ (the shared device key)" "Rotate the CA first" "$other" "$S" --eui "$OTHER"
 
 # A CA a node cannot take: an intermediate (not self-signed), and one over the 1024 bytes a node
 # stores.
@@ -203,7 +227,7 @@ openssl req -new -key "$I/ca.key" -subj "/CN=intermediate" -out "$I/ca.csr" 2> /
 printf 'basicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign\n' > "$I/ext"
 openssl x509 -req -in "$I/ca.csr" -CA "$A/ca.pem" -CAkey "$A/ca.key" -set_serial 7 -days 1 -extfile "$I/ext" \
   -out "$I/ca.pem" 2> /dev/null
-refused "an intermediate CA" "not a self-signed CA" "$good" "$I"
+refused "an intermediate CA" "not a self-signed CA" "$other" "$I" --eui "$OTHER"
 B="$TMP/big"
 mkdir -p "$B"
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$B/ca.key" 2> /dev/null
@@ -211,40 +235,119 @@ openssl req -x509 -new -key "$B/ca.key" -subj "/CN=big/O=$(printf 'x%.0s' $(seq 
   -days 1 -addext "basicConstraints = critical, CA:TRUE" -addext "nsComment = $(printf 'z%.0s' $(seq 1 900))" \
   -out "$B/ca.pem" 2> /dev/null
 check "(the oversized CA is over 1024 bytes)" '[ "$(openssl x509 -in "$B/ca.pem" -outform DER | wc -c)" -gt 1024 ]'
-refused "a CA over 1024 bytes" "larger than the 1024 bytes" "$good" "$B"
+refused "a CA over 1024 bytes" "larger than the 1024 bytes" "$other" "$B" --eui "$OTHER"
 R="$TMP/ro"
 cp -Rp "$A" "$R"
 chmod 400 "$R/issued.txt"
-out="$(bash "$CA_SH" --sign-node "$R" <<< "$good" 2> /dev/null)"; code=$?
+out="$(bash "$CA_SH" --sign-node "$R" --eui "$OTHER" <<< "$other" 2> /dev/null)"; code=$?
 check "a record that cannot be written: exit 1 and nothing printed" '[ "$code" = 1 ] && [ -z "$out" ]'
-out="$(bash "$CA_SH" --sign-node "$A" --eui 12345 <<< "$good" 2>&1)"; code=$?
+out="$(bash "$CA_SH" --sign-node "$A" --eui 12345 <<< "$other" 2>&1)"; code=$?
 check "--eui that is not 16 hex digits: refused" '[ "$code" = 1 ] && grep -q "16 hex digits" <<< "$out"'
+out="$(bash "$CA_SH" --sign-node "$A" <<< "$other" 2>&1)"; code=$?
+check "--sign-node with no --eui: a usage error, nothing signed" \
+  '[ "$code" = 2 ] && grep -q "usage" <<< "$out" && ! grep -q "^cred" <<< "$out" && [ "$(wc -l < "$A/issued.txt")" = "$lines_before" ]'
+out="$(bash "$CA_SH" --sign-node "$A" --force --eui "$OTHER" <<< "$other" 2>&1)"; code=$?
+check "--force anywhere but last: a usage error" '[ "$code" = 2 ]'
 out="$(bash "$CA_SH" --sign-node 2>&1 < /dev/null)"; code=$?
 check "--sign-node with no folder: a usage error" '[ "$code" = 2 ] && grep -q "usage" <<< "$out"'
 
-# ------------------------------------------------------------------ nodescale-gateway enrol
+# ------------------------------------------------------------------ rotating the site CA
+
+X="$TMP/rot"
+mkdir -p "$X/config"
+bash "$CA_SH" "$X/config" "$X/ca" > /dev/null 2>&1
+bash "$CA_SH" --sign-node "$X/ca" --eui "$EUI" <<< "$good" > "$X/lines" 2> /dev/null
+rebuild cert "$(cat "$X/lines")" "$X/old.der" && openssl x509 -inform DER -in "$X/old.der" -out "$X/old.pem" 2> /dev/null
+mkdir "$X/ca/node" && echo shared > "$X/ca/node/device.pem"
+old_ca="$(cat "$X/ca/ca.pem")" old_br="$(cat "$X/config/br_cert.pem")"
+out="$(bash "$CA_SH" --rotate "$X/config" "$X/ca" 2>&1)"; code=$?
+retired="$(ls -d "$X"/ca.retired-* 2> /dev/null)"
+check "--rotate: exit 0, a new CA, and wsbrd's CA is the new one" \
+  '[ "$code" = 0 ] && [ "$(cat "$X/ca/ca.pem")" != "$old_ca" ] && cmp -s "$X/config/ca_cert.pem" "$X/ca/ca.pem"'
+check "a new border router certificate under the new CA, and not under the old" \
+  '[ "$(cat "$X/config/br_cert.pem")" != "$old_br" ] && openssl verify -CAfile "$X/ca/ca.pem" "$X/config/br_cert.pem" > /dev/null &&
+   ! printf "%s\n" "$old_ca" | openssl verify -CAfile /dev/stdin "$X/config/br_cert.pem" > /dev/null 2>&1'
+check "a node certificate from the old CA does not verify under the new" \
+  'printf "%s\n" "$old_ca" | openssl verify -CAfile /dev/stdin "$X/old.pem" > /dev/null &&
+   ! openssl verify -CAfile "$X/ca/ca.pem" "$X/old.pem" > /dev/null 2>&1'
+check "the old CA, its record, node/ and the border router's old files in one retired folder, 0700" \
+  '[ -n "$retired" ] && [ "$(mode "$retired")" = 700 ] && [ "$(cat "$retired/ca.pem")" = "$old_ca" ] &&
+   [ -e "$retired/ca.key" ] && [ -e "$retired/issued.txt" ] && [ -e "$retired/node/device.pem" ] &&
+   [ "$(cat "$retired/br_cert.pem")" = "$old_br" ] && [ -e "$retired/br_key.pem" ] && [ -e "$retired/ca_cert.pem" ]'
+check "the new CA folder: no node/, no record, 0700, and the keys 0600" \
+  '[ ! -e "$X/ca/node" ] && [ ! -e "$X/ca/issued.txt" ] && [ "$(mode "$X/ca")" = 700 ] &&
+   [ "$(mode "$X/ca/ca.key")" = 600 ] && [ "$(mode "$X/config/br_key.pem")" = 600 ]'
+check "it says where the old CA is, and to restart the border router and enrol every node" \
+  'grep -q "$retired" <<< "$out" && grep -q "restart the Wi-SUN border router" <<< "$out" && ! grep -q "PRIVATE KEY" <<< "$out"'
+out="$(bash "$CA_SH" --sign-node "$X/ca" --eui "$EUI" <<< "$good" 2> /dev/null)"; code=$?
+rebuild cert "$out" "$X/new.der" && openssl x509 -inform DER -in "$X/new.der" -out "$X/new.pem" 2> /dev/null
+check "the node enrols again under the new CA, without --force" \
+  '[ "$code" = 0 ] && openssl verify -CAfile "$X/ca/ca.pem" "$X/new.pem" > /dev/null'
+
+Y="$TMP/own"
+mkdir -p "$Y/config"
+bash "$CA_SH" "$Y/config" "$Y/ca" > /dev/null 2>&1
+cp "$TMP/b/ca/ca.pem" "$Y/config/ca_cert.pem"
+before="$(ls -R "$Y")"
+out="$(bash "$CA_SH" --rotate "$Y/config" "$Y/ca" 2>&1)"; code=$?
+check "--rotate when wsbrd trusts another CA: refused, saying so, nothing moved" \
+  '[ "$code" = 1 ] && grep -q "is not the CA in" <<< "$out" && [ "$(ls -R "$Y")" = "$before" ] && [ -z "$(ls -d "$Y"/ca.retired-* 2> /dev/null)" ]'
+out="$(bash "$CA_SH" --rotate "$TMP/none/config" "$TMP/none/ca" 2>&1)"; code=$?
+check "--rotate with no CA: refused, saying so" '[ "$code" = 1 ] && grep -q "no site CA in" <<< "$out"'
+out="$(bash "$CA_SH" --rotate "$X/config" 2>&1)"; code=$?
+check "--rotate with one folder: a usage error" '[ "$code" = 2 ] && grep -q "usage" <<< "$out"'
+
+# ------------------------------------------------------------------ nodescale-gateway enrol, rotate-ca
 
 GW_CMD="$here/../host/nodescale-gateway"
 G="$TMP/gw"
 mkdir -p "$G/wsbrd"
 cp "$CA_SH" "$G/wsbrd/site-ca.sh"
 cp -Rp "$A" "$G/wsbrd/site-ca"
+rm -f "$G/wsbrd/site-ca/issued.txt"
 mkdir -p "$G/wsbrd/config"
 cp "$TMP/b/ca/ca.pem" "$G/wsbrd/config/ca_cert.pem"
-out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol <<< "$good" 2>&1)"; code=$?
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$EUI" <<< "$good" 2>&1)"; code=$?
 check "nodescale-gateway enrol when the border router trusts another CA: refused, saying so" \
   '[ "$code" = 1 ] && grep -q "not the one the border router trusts" <<< "$out" && ! grep -q "^cred" <<< "$out"'
 cp "$A/ca.pem" "$G/wsbrd/config/ca_cert.pem"
-out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol <<< "$good" 2> /dev/null)"; code=$?
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol <<< "$good" 2>&1)"; code=$?
+check "nodescale-gateway enrol with no --eui: a usage error, nothing signed" \
+  '[ "$code" = 2 ] && ! grep -q "^cred" <<< "$out" && [ ! -e "$G/wsbrd/site-ca/issued.txt" ]'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$EUI" <<< "$good" 2> /dev/null)"; code=$?
 rebuild cert "$out" "$N/gw.der" && openssl x509 -inform DER -in "$N/gw.der" -out "$N/gw.pem" 2> /dev/null
 check "nodescale-gateway enrol: signed under the gateway's site CA, the lines on standard output" \
   '[ "$code" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "cred apply" ] && openssl verify -CAfile "$A/ca.pem" "$N/gw.pem" > /dev/null'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$EUI" <<< "$good" 2>&1)"; code=$?
+check "nodescale-gateway enrol again: refused" '[ "$code" = 1 ] && grep -q "already has a certificate" <<< "$out"'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$EUI" --force <<< "$good" 2> /dev/null)"; code=$?
+check "nodescale-gateway enrol --force: signed again" '[ "$code" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "cred apply" ]'
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui 0011aabbccddee00 <<< "$good" 2>&1)"; code=$?
 check "nodescale-gateway enrol --eui for another node: refused" '[ "$code" = 1 ] && grep -q "not 0011aabbccddee00" <<< "$out"'
-out="$(NODESCALE_DIR="$TMP/none" bash "$GW_CMD" enrol <<< "$good" 2>&1)"; code=$?
+out="$(NODESCALE_DIR="$TMP/none" bash "$GW_CMD" enrol --eui "$EUI" <<< "$good" 2>&1)"; code=$?
 check "nodescale-gateway enrol with no site CA installed: exit 2, saying so" '[ "$code" = 2 ] && grep -q "no Wi-SUN site CA" <<< "$out"'
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui < /dev/null 2>&1)"; code=$?
 check "nodescale-gateway enrol --eui with no value: a usage error" '[ "$code" = 2 ]'
+
+mkdir "$G/wsbrd/site-ca/node"
+lines_before="$(wc -l < "$G/wsbrd/site-ca/issued.txt")"
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2>&1)"; code=$?
+check "nodescale-gateway enrol under a CA that issued the shared device key: refused, naming rotate-ca" \
+  '[ "$code" = 1 ] && grep -q "rotate-ca first" <<< "$out" && ! grep -q "^cred" <<< "$out" &&
+   [ "$(wc -l < "$G/wsbrd/site-ca/issued.txt")" = "$lines_before" ]'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
+check "nodescale-gateway rotate-ca: a new CA wsbrd trusts, the old one retired, and it says to restart wisun-br" \
+  '[ "$code" = 0 ] && ! cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$G/wsbrd/config/ca_cert.pem" &&
+   [ ! -e "$G/wsbrd/site-ca/node" ] && [ -e "$(ls -d "$G"/wsbrd/site-ca.retired-*)/node" ] &&
+   grep -q "docker compose restart wisun-br" <<< "$out"'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2> /dev/null)"; code=$?
+rebuild cert "$out" "$N/gw2.der" && openssl x509 -inform DER -in "$N/gw2.der" -out "$N/gw2.pem" 2> /dev/null
+check "then nodescale-gateway enrol signs under the new CA" \
+  '[ "$code" = 0 ] && openssl verify -CAfile "$G/wsbrd/config/ca_cert.pem" "$N/gw2.pem" > /dev/null'
+out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca extra 2>&1)"; code=$?
+check "nodescale-gateway rotate-ca with an argument: a usage error" '[ "$code" = 2 ]'
+out="$(NODESCALE_DIR="$TMP/none" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
+check "nodescale-gateway rotate-ca with no site CA installed: exit 2, saying so" '[ "$code" = 2 ] && grep -q "no Wi-SUN site CA" <<< "$out"'
 
 echo "test_site_ca: $fails failed"
 [ "$fails" -eq 0 ]

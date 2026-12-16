@@ -6,7 +6,8 @@
 # router's certificate, and signs each node's certificate request.
 #
 #   deploy/wsbrd/site-ca.sh CONFIG_DIR CA_DIR
-#   deploy/wsbrd/site-ca.sh --sign-node CA_DIR [--eui EUI64]
+#   deploy/wsbrd/site-ca.sh --sign-node CA_DIR --eui EUI64 [--force]
+#   deploy/wsbrd/site-ca.sh --rotate CONFIG_DIR CA_DIR
 #
 # The first form gives a network its credentials. CONFIG_DIR is the folder wsbrd's -F file is in
 # (wsbrd/config/ beside compose.yml); the entrypoint passes its br_key.pem, br_cert.pem and
@@ -20,15 +21,28 @@
 #
 # The second form enrols a node. A node makes its own key and never gives it out: its USB
 # console's `cred csr` prints a certificate request, one line `csr <base64 DER>`. This reads that
-# reply on standard input (the whole console output is fine; the last `csr` line counts), checks
+# reply on standard input (the whole console output is fine, with exactly one `csr` line), checks
 # the request (its signature, a P-256 key, and a subject of exactly CN=<the node's EUI-64 as 16
-# hex digits>, which --eui must match when given), signs it under the CA in CA_DIR, and prints on
-# standard output the lines to type at the node's console: the CA and the certificate as
+# hex digits>, which must be --eui's), signs it under the CA in CA_DIR, and prints on standard
+# output the lines to type at the node's console: the CA and the certificate as
 # `cred put ca|cert <offset> <base64>` pieces, then `cred apply`. The CA must be a self-signed CA
 # certificate (the node trusts it as its only anchor), and each certificate at most 1024 bytes,
 # the most a node stores. Each certificate it signs is recorded in issued.txt in CA_DIR (date,
-# EUI-64, serial number) before the lines are printed. Exit 0 with the lines printed, 1 when the
-# request is refused or the CA is missing or unusable, 2 on a usage error.
+# EUI-64, serial number, the SHA-256 of the node's public key) before the lines are printed. An
+# EUI-64 the record already holds is refused without --force, so a second key for one node is
+# never issued unnoticed.
+#
+# It refuses a CA_DIR that holds node/: a CA that once issued the device key every node of the
+# network shared, built into their images. That key stays valid under the CA, so any such image
+# still joins; rotate the CA first (the third form), and enrol the nodes under the new one.
+#
+# The third form rotates the network to a new site CA: it moves CA_DIR, and the border router's
+# three files from CONFIG_DIR, into CA_DIR.retired-<time> (0700), then makes a new CA and border
+# router certificate as the first form does. wsbrd takes them when it restarts; every node is then
+# enrolled again, and the retired folder is deleted once none needs it. It refuses when
+# CONFIG_DIR's ca_cert.pem is not CA_DIR's CA: that authority is someone's own.
+#
+# Exit 0 when done, 1 when refused or the CA is missing or unusable, 2 on a usage error.
 #
 # The certificates follow the Wi-SUN FAN profile wsbrd and the node stack check: P-256 keys,
 # ECDSA with SHA-256, the FAN extended key usage, and a critical hardware module name (RFC 4108)
@@ -41,7 +55,8 @@ set -euo pipefail
 PROG=site-ca.sh
 usage() {
   echo "usage: $PROG CONFIG_DIR CA_DIR" >&2
-  echo "       $PROG --sign-node CA_DIR [--eui EUI64]" >&2
+  echo "       $PROG --sign-node CA_DIR --eui EUI64 [--force]" >&2
+  echo "       $PROG --rotate CONFIG_DIR CA_DIR" >&2
   exit 2
 }
 
@@ -74,6 +89,7 @@ newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "
 sign_leaf() {
   local ca_dir="$1" csr="$2" usage="$3" hwtype="$4" serial="$5" out="$6"
   cat > "$work/ext" <<EOF
+basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature, keyAgreement
 extendedKeyUsage = critical, $FAN_EKU, $usage
 subjectAltName = critical, otherName:1.3.6.1.5.5.7.8.4;SEQUENCE:hmn
@@ -135,13 +151,37 @@ make_network() {
   install -m 644 "$work/br.pem" "$config_dir/br_cert.pem"
   install -m 644 "$ca_dir/ca.pem" "$config_dir/ca_cert.pem"
   say "the border router's credentials: $config_dir/br_key.pem, br_cert.pem, ca_cert.pem"
-  say "nodes enrol under this CA with $PROG --sign-node $ca_dir"
+  say "nodes enrol under this CA with $PROG --sign-node $ca_dir --eui <EUI-64>"
+}
+
+rotate() {
+  local config_dir="$1" ca_dir="$2" retired f
+  [ -r "$ca_dir/ca.pem" ] || die "no site CA in $ca_dir to rotate"
+  [ -e "$config_dir/ca_cert.pem" ] && ! cmp -s "$config_dir/ca_cert.pem" "$ca_dir/ca.pem" &&
+    die "$config_dir/ca_cert.pem is not the CA in $ca_dir: that authority is someone's own; rotate it yourself"
+  retired="$ca_dir.retired-$(date -u +%Y%m%dT%H%M%SZ)"
+  [ ! -e "$retired" ] || die "$retired already exists"
+  mv "$ca_dir" "$retired"
+  chmod 700 "$retired"
+  for f in br_key.pem br_cert.pem ca_cert.pem; do
+    [ ! -e "$config_dir/$f" ] || mv "$config_dir/$f" "$retired/$f"
+  done
+  say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
+  make_network "$config_dir" "$ca_dir"
+  say "restart the Wi-SUN border router to take the new CA, then enrol every node again"
+}
+
+# key_fingerprint CSR: the SHA-256 of the request's public key (DER SubjectPublicKeyInfo).
+key_fingerprint() {
+  openssl req -in "$1" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
 }
 
 sign_node() {
-  local ca_dir="$1" want="$2" line b64 subject eui pub
+  local ca_dir="$1" want="$2" force="$3" lines line b64 subject eui pub fpr
   [ -r "$ca_dir/ca.pem" ] && [ -r "$ca_dir/ca.key" ] || die "no site CA readable in $ca_dir (ca.pem and ca.key)"
-  case "$want" in "" | [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+  [ ! -e "$ca_dir/node" ] ||
+    die "$ca_dir/node holds the device key this CA once gave every node; images built with it still join under this CA. Rotate the CA first ($PROG --rotate CONFIG_DIR $ca_dir), then enrol each node under the new one"
+  case "$want" in [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
     *) die "--eui takes 16 hex digits" ;; esac
   want="$(tr 'A-F' 'a-f' <<< "$want")"
   openssl x509 -in "$ca_dir/ca.pem" -outform DER -out "$work/ca.der" 2> /dev/null || die "$ca_dir/ca.pem is not a certificate"
@@ -150,8 +190,10 @@ sign_node() {
     die "$ca_dir/ca.pem is not a self-signed CA certificate, the only anchor a node takes"
   [ "$(wc -c < "$work/ca.der")" -le "$NODE_DER_MAX" ] || die "$ca_dir/ca.pem is larger than the $NODE_DER_MAX bytes a node stores"
 
-  line="$(tr '\r' '\n' | grep -Eo 'csr [A-Za-z0-9+/]+={0,2}' | tail -n 1 || true)"
-  [ -n "$line" ] || die "no 'csr <base64>' line on standard input (the node's reply to cred csr)"
+  lines="$(tr '\r' '\n' | grep -Eo 'csr [A-Za-z0-9+/]+={0,2}' || true)"
+  [ -n "$lines" ] || die "no 'csr <base64>' line on standard input (the node's reply to cred csr)"
+  [ "$(wc -l <<< "$lines")" = 1 ] || die "more than one 'csr' line on standard input: give only the node's latest reply"
+  line="$lines"
   b64="${line#csr }"
   printf '%s' "$b64" | openssl base64 -d -A -out "$work/csr.der" 2> /dev/null && [ -s "$work/csr.der" ] ||
     die "the csr line is not base64"
@@ -163,14 +205,19 @@ sign_node() {
   subject="${subject#subject=}"
   [[ "$subject" =~ ^CN=[0-9a-fA-F]{16}$ ]] || die "the request's subject is '$subject', not CN=<EUI-64 as 16 hex digits>"
   eui="$(tr 'A-F' 'a-f' <<< "${subject#CN=}")"
-  [ -z "$want" ] || [ "$eui" = "$want" ] || die "the request is for $eui, not $want: refused"
+  [ "$eui" = "$want" ] || die "the request is for $eui, not $want: refused"
+  fpr="$(key_fingerprint "$work/csr.pem")"
+  if [ -f "$ca_dir/issued.txt" ] && awk -v e="$eui" '$2 == e { f = 1 } END { exit !f }' "$ca_dir/issued.txt"; then
+    [ "$force" = 1 ] ||
+      die "$eui already has a certificate under this CA (issued.txt); with --force it gets another, and the old one stays valid"
+  fi
 
   sign_leaf "$ca_dir" "$work/csr.pem" clientAuth "$HW_TYPE_NODE" "$eui" "$work/node.pem" || die "openssl refused to sign the request"
   openssl x509 -in "$work/node.pem" -outform DER -out "$work/node.der"
   [ "$(wc -c < "$work/node.der")" -le "$NODE_DER_MAX" ] || die "the certificate is larger than the $NODE_DER_MAX bytes a node stores"
   # Recorded before it is printed, so no certificate leaves unrecorded.
-  (umask 077 && printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$eui" \
-    "$(openssl x509 -in "$work/node.pem" -noout -serial | sed 's/^serial=//')" >> "$ca_dir/issued.txt") ||
+  (umask 077 && printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$eui" \
+    "$(openssl x509 -in "$work/node.pem" -noout -serial | sed 's/^serial=//')" "$fpr" >> "$ca_dir/issued.txt") ||
     die "could not record the certificate in $ca_dir/issued.txt; nothing printed"
   pieces ca "$work/ca.der"
   pieces cert "$work/node.der"
@@ -180,8 +227,11 @@ sign_node() {
 
 case "${1:-}" in
   --sign-node)
-    [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --eui ]; } || usage
-    sign_node "$2" "${4:-}" ;;
+    { [ $# = 4 ] || { [ $# = 5 ] && [ "$5" = --force ]; }; } && [ "$3" = --eui ] || usage
+    sign_node "$2" "$4" "$([ $# = 5 ] && echo 1 || echo 0)" ;;
+  --rotate)
+    [ $# = 3 ] || usage
+    rotate "$2" "$3" ;;
   -*) usage ;;
   *)
     [ $# = 2 ] || usage

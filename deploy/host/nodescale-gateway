@@ -16,7 +16,8 @@
 #   nodescale-gateway logs [SERVICE]... [--follow] [--since TIME] [--tail N]
 #   nodescale-gateway setup-code [status]
 #   nodescale-gateway zigbee-coordinator
-#   nodescale-gateway enrol [--eui EUI64]
+#   nodescale-gateway enrol --eui EUI64 [--force]
+#   nodescale-gateway rotate-ca
 #
 # status    the gateway at a glance: each service the compose files run, with its container's
 #           state and health; whether the console answers /api/health through caddy; the
@@ -54,10 +55,17 @@
 #           (NODESCALE_DIR/wsbrd/site-ca, which install.sh --radio wisun makes). A node makes its
 #           own key and never gives it out: type `cred csr` at its USB console and give this its
 #           reply on standard input; it checks the request, signs it, and prints the lines to type
-#           back at the console (`cred put` pieces, then `cred apply`). --eui refuses a request
-#           from any other node. It refuses when the site CA is not the CA the border router
-#           trusts (wsbrd/config/ca_cert.pem). It reads the CA's key, so run it as the user that
-#           owns it (root). The work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
+#           back at the console (`cred put` pieces, then `cred apply`). --eui is the node's EUI-64
+#           (`cred` shows it), and a request from any other node is refused; so is a node the CA
+#           already signed for, unless --force. It refuses when the site CA is not the CA the
+#           border router trusts (wsbrd/config/ca_cert.pem), and when the CA once issued the
+#           device key every node shared (wsbrd/site-ca/node/): images built with that key still
+#           join, so rotate-ca first. It reads the CA's key, so run it as the user that owns it
+#           (root). The work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
+# rotate-ca gives the Wi-SUN network a new site CA and border router certificate, keeping the old
+#           ones in wsbrd/site-ca.retired-<time>/ (wsbrd/site-ca.sh --rotate). Restart wisun-br to
+#           take them (`docker compose restart wisun-br` in NODESCALE_DIR; the mesh re-forms),
+#           enrol every node again, then delete the retired folder. Run as root.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
 # service involved. A release is a manifest: a version and, for each image, a digest. It is
@@ -1649,8 +1657,11 @@ cmd_setup_code() {
 # enrol: see the header.
 cmd_enrol() {
     local sh="$DIR/wsbrd/site-ca.sh"
-    [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --eui ]; } || usage
+    { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --force ]; }; } && [ "$1" = --eui ] || usage
     [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    # Images built with the device key every node once shared still join under this CA.
+    [ ! -e "$DIR/wsbrd/site-ca/node" ] ||
+        { say "this site CA once issued the device key every node shared ($DIR/wsbrd/site-ca/node), and images built with it still join: run $PROG rotate-ca first, then enrol each node"; exit 1; }
     # A certificate under any other CA than the border router's would be taken by the node and
     # then never admitted.
     cmp -s "$DIR/wsbrd/site-ca/ca.pem" "$DIR/wsbrd/config/ca_cert.pem" ||
@@ -1658,10 +1669,22 @@ cmd_enrol() {
     bash "$sh" --sign-node "$DIR/wsbrd/site-ca" "$@"
 }
 
+# rotate-ca: see the header.
+cmd_rotate_ca() {
+    local sh="$DIR/wsbrd/site-ca.sh"
+    [ $# = 0 ] || usage
+    [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    bash "$sh" --rotate "$DIR/wsbrd/config" "$DIR/wsbrd/site-ca" || exit $?
+    say "restart the border router to take the new CA (cd $DIR && docker compose restart wisun-br; the mesh re-forms), then enrol every node with $PROG enrol"
+}
+
 main() {
     case "${1:-}" in
         enrol)
             shift; cmd_enrol "$@"
+            exit $? ;;
+        rotate-ca)
+            shift; cmd_rotate_ca "$@"
             exit $? ;;
         setup-code)
             [ -f "$DIR/.env" ] || { say "no $DIR/.env (NODESCALE_DIR is $DIR)"; exit 2; }

@@ -585,6 +585,10 @@ step_radio() {
           fail "the Wi-SUN network's credentials: $DIR/wsbrd/config holds only some of br_key.pem, br_cert.pem and ca_cert.pem"
         changed "the Wi-SUN network's credentials, under a site CA of its own ($DIR/wsbrd/site-ca; nodes enrol under it with nodescale-gateway enrol)"
       fi
+      if [ -e "$R$DIR/wsbrd/site-ca/node" ]; then
+        say "  WARNING: $DIR/wsbrd/site-ca/node holds the device key this site CA once gave every node; node images built with it still join."
+        say "  WARNING: rotate the CA (nodescale-gateway rotate-ca), then enrol each node; nodescale-gateway enrol refuses until then."
+      fi
       env_set COMPOSE_PROFILES radio || ok "COMPOSE_PROFILES=radio"
       env_set BORDER_ROUTER wsbrd || ok "BORDER_ROUTER=wsbrd"
       case "$(env_get COMPOSE_FILE)" in "$THREAD_FILE" | "$ZIGBEE_FILE") env_set COMPOSE_FILE "" ;; esac

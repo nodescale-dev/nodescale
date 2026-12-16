@@ -227,16 +227,39 @@ request. On the gateway, as root:
 nodescale-gateway enrol --eui <the node's EUI-64> < reply.txt
 ```
 
-where `reply.txt` holds the node's reply (the whole console output is fine). It checks the
-request (its signature, a P-256 key, and a subject that is the node's EUI-64, which `--eui`
-must match), signs it, records it in `wsbrd/site-ca/issued.txt`, and prints the lines to type
-back at the node's console: `cred put ca ...` and `cred put cert ...` pieces, then `cred apply`.
+where `reply.txt` holds the node's reply (the whole console output is fine, with one `csr`
+line). `cred` at the node's console shows its EUI-64. It checks the request (its signature, a
+P-256 key, and a subject that is the node's EUI-64, which `--eui` must match), signs it, records
+it in `wsbrd/site-ca/issued.txt` (the date, the EUI-64, the certificate's serial number and the
+SHA-256 of the node's public key), and prints the lines to type back at the node's console:
+`cred put ca ...` and `cred put cert ...` pieces, then `cred apply`. A node the record already
+holds is refused unless `--force` is given: its earlier certificate stays valid, so a second one
+is a choice to make knowingly.
 The node checks that the certificate is for its own key and chains to the CA, stores both, and
 rejoins. `cred` at its console shows `state=enrolled`. The credential stays through restarts and
 firmware updates; `cred wipe` and `nv reset` remove it, and the node is then enrolled again.
 Enrolling again replaces it, under any CA: whoever holds a node's USB cable can do that, as they
 can set its site key, so the cable is the trust boundary. Neither the request nor the lines carry
 a secret: the certificate and the CA are public, and only `ca.key` must stay on the gateway.
+
+**Rotating the site CA.** A certificate the site CA signed stays valid until the CA is replaced:
+there is no revocation. Rotate the CA when its key may have left the gateway, when a node with a
+certificate is lost, or when `wsbrd/site-ca/node/` exists. That folder holds a device
+certificate and key the CA issued for every node of the network to share, built into the node
+images; any image built with it still joins under that CA, so `nodescale-gateway enrol` refuses
+until the CA is rotated (and `install.sh` warns). As root:
+
+```bash
+nodescale-gateway rotate-ca
+cd /opt/nodescale && docker compose restart wisun-br
+```
+
+`rotate-ca` moves the old CA and the border router's credentials to
+`wsbrd/site-ca.retired-<time>/` and makes a new CA and border router certificate. Once
+`wisun-br` restarts, the mesh re-forms under the new CA and no node is admitted until it is
+enrolled again: enrol each node as above. Then delete the retired folder, which holds the old
+CA's key (and the shared device key, if there was one). It refuses when `wsbrd/config/ca_cert.pem`
+is not the CA in `wsbrd/site-ca/`: an authority of your own is yours to rotate.
 
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to
@@ -309,7 +332,8 @@ nodescale-gateway logs gateway-server -f # one service's, following
 nodescale-gateway setup-code             # a new one-time code to claim the gateway, or recover its owner
 nodescale-gateway setup-code status      # whether it has an owner and a code waits to be used
 nodescale-gateway zigbee-coordinator     # start zigbee2mqtt on its coordinator (udev runs it when the coordinator appears)
-nodescale-gateway enrol < reply.txt      # sign a Wi-SUN node's cred csr reply under the site CA (as root)
+nodescale-gateway enrol --eui EUI64 < reply.txt  # sign a Wi-SUN node's cred csr reply under the site CA (as root)
+nodescale-gateway rotate-ca              # a new Wi-SUN site CA; then restart wisun-br and enrol every node (as root)
 ```
 
 `status` exits 0 when every service is running (and healthy, where it has a healthcheck) and the

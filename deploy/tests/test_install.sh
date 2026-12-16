@@ -306,6 +306,12 @@ run --radio wisun
 sed -i.bak 's/^network_name = .*/network_name = north-field/' "$H/root$G/wsbrd/config/wsbrd.conf" && rm -f "$H/root$G/wsbrd/config/wsbrd.conf.bak"
 run --radio wisun
 check "an owner's wsbrd.conf is kept" 'grep -qx "network_name = north-field" "$H/root$G/wsbrd/config/wsbrd.conf"'
+check "a site CA with no shared device key: no warning" '! grep -q "WARNING" <<< "$out"'
+mkdir "$W/site-ca/node"
+run --radio wisun
+check "a site CA that once issued the shared device key: a warning to rotate it, and the install goes on" \
+  '[ "$code" = 0 ] && grep -q "WARNING: .*site-ca/node holds the device key" <<< "$out" && grep -q "WARNING: rotate the CA (nodescale-gateway rotate-ca)" <<< "$out"'
+rmdir "$W/site-ca/node"
 run --radio thread
 check "from wisun to thread: the radio profile is turned off" '[ "$code" = 0 ] && grep -qx COMPOSE_PROFILES= "$H/root$G/.env"'
 
