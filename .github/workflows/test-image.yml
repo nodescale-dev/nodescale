@@ -36,20 +36,20 @@
 #   finish     Commander puts the signatures in; gbl.py verifies every image with the public
 #              key; the signing record; the artifact
 #
-# The build compiles the signer's public key into the core. It reads it from TEST_KEY_PUBLIC_PEM
-# and checks it against TEST_KEY_FINGERPRINT; the sign jobs check the key KMS holds against the
-# same fingerprint before they sign.
+# The build compiles the signer's public key into the core: the tree's own,
+# firmware/python/tests/vectors/test-signer.pub.pem, which scripts/release/check_test_signer.py
+# ties to TEST_KEY_FINGERPRINT first. The sign jobs check the key KMS holds against the same
+# fingerprint before they sign.
 #
 # Every job runs in the `test-key` environment but package and finish, which read only what the
 # jobs before them report. It allows main and v* tags and has no reviewers. Google Cloud admits
 # only this repository, that environment, this file's job_workflow_ref and those refs, so this
-# file keeps its name. The jobs read five environment variables, never secrets, and fail naming
+# file keeps its name. The jobs read four environment variables, never secrets, and fail naming
 # any that is unset:
 #   TEST_GCP_WIF_PROVIDER   the workload identity provider's full resource name
 #   TEST_GCP_SIGNER_SA      the service account allowed to sign with the test key
 #   TEST_KMS_KEY_VERSION    projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<v>
 #   TEST_KEY_FINGERPRINT    the SHA-256 fingerprint of that key version's public key
-#   TEST_KEY_PUBLIC_PEM     that public key, PEM
 # No step prints the first three. Every action is pinned to a commit, and uv and slt are
 # downloaded at pinned versions and checked against their SHA-256 sums.
 name: test-image
@@ -98,17 +98,12 @@ jobs:
       fingerprint: ${{ steps.key.outputs.fingerprint }}
     env:
       TEST_KEY_FINGERPRINT: ${{ vars.TEST_KEY_FINGERPRINT }}
-      TEST_KEY_PUBLIC_PEM: ${{ vars.TEST_KEY_PUBLIC_PEM }}
     steps:
-      - name: The signer's public key, on a ref that may sign
-        id: key
+      - name: A ref that may sign, and the signer's fingerprint
         run: |
           set -euo pipefail
-          missing=""
-          for v in TEST_KEY_FINGERPRINT TEST_KEY_PUBLIC_PEM; do
-            [[ -n "${!v:-}" ]] || missing="$missing $v"
-          done
-          [[ -z "$missing" ]] || { echo "::error::test-key environment variable(s) not set:$missing (Settings, Environments, test-key, Environment variables)"; exit 1; }
+          [[ -n "${TEST_KEY_FINGERPRINT:-}" ]] \
+            || { echo "::error::test-key environment variable not set: TEST_KEY_FINGERPRINT (Settings, Environments, test-key, Environment variables)"; exit 1; }
           [[ "$TEST_KEY_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] \
             || { echo "::error::TEST_KEY_FINGERPRINT is not 64 lowercase hex digits"; exit 1; }
           # The environment's ref rule and Google Cloud refuse any other ref too; this says why.
@@ -116,17 +111,6 @@ jobs:
             refs/heads/main|refs/tags/v*) ;;
             *) echo "::error::the test signer signs only on main or a v* tag; this run is on $GITHUB_REF"; exit 1 ;;
           esac
-          pem="$RUNNER_TEMP/test-key.pub.pem"
-          printf '%s\n' "$TEST_KEY_PUBLIC_PEM" > "$pem"
-          # An uncompressed P-256 public key (91 bytes of DER), as sign.py and gbl.py read one.
-          openssl pkey -pubin -in "$pem" -noout -text 2>/dev/null | grep -q 'ASN1 OID: prime256v1' \
-            && [[ "$(openssl pkey -pubin -in "$pem" -outform DER | wc -c)" -eq 91 ]] \
-            || { echo "::error::TEST_KEY_PUBLIC_PEM is not an uncompressed ECDSA P-256 public key"; exit 1; }
-          fp="$(openssl pkey -pubin -in "$pem" -outform DER | sha256sum | cut -d' ' -f1)"
-          [[ "$fp" == "$TEST_KEY_FINGERPRINT" ]] \
-            || { echo "::error::TEST_KEY_PUBLIC_PEM's fingerprint is $fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
-          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
-          echo "test signer $fp"
 
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -136,6 +120,23 @@ jobs:
         # A key replaced without updating the committed public key, the production profile's
         # denylist and the gateways' refused list fails here.
         run: python3 -I scripts/release/check_test_signer.py "$TEST_KEY_FINGERPRINT"
+
+      - name: The signer's public key, the tree's own
+        id: key
+        run: |
+          set -euo pipefail
+          # The committed key, which the step before tied to TEST_KEY_FINGERPRINT: one source.
+          pem="$RUNNER_TEMP/test-key.pub.pem"
+          cp firmware/python/tests/vectors/test-signer.pub.pem "$pem"
+          # An uncompressed P-256 public key (91 bytes of DER), as sign.py and gbl.py read one.
+          openssl pkey -pubin -in "$pem" -noout -text 2>/dev/null | grep -q 'ASN1 OID: prime256v1' \
+            && [[ "$(openssl pkey -pubin -in "$pem" -outform DER | wc -c)" -eq 91 ]] \
+            || { echo "::error::the committed test signer key is not an uncompressed ECDSA P-256 public key"; exit 1; }
+          fp="$(openssl pkey -pubin -in "$pem" -outform DER | sha256sum | cut -d' ' -f1)"
+          [[ "$fp" == "$TEST_KEY_FINGERPRINT" ]] \
+            || { echo "::error::the committed test signer key's fingerprint is $fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
+          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+          echo "test signer $fp"
 
       - name: Libraries Commander needs
         # Commander is a Qt program; its command line needs these even with no display.

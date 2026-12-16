@@ -277,14 +277,12 @@ workload identity provider admits a token only from the repository `nodescale-de
 (repository id `1458906709`), the environment `test-key`, a `job_workflow_ref` starting
 `nodescale-dev/nodescale/.github/workflows/test-image.yml@`, and the ref `refs/heads/main` or a
 ref starting `refs/tags/v`; the service account may only sign with the test key's one key
-version. The workflow reads five environment variables and fails naming any that is unset:
-`TEST_GCP_WIF_PROVIDER`, `TEST_GCP_SIGNER_SA`, `TEST_KMS_KEY_VERSION`, `TEST_KEY_FINGERPRINT`
-and `TEST_KEY_PUBLIC_PEM`, the public key in PEM. The build checks `TEST_KEY_PUBLIC_PEM`
-against `TEST_KEY_FINGERPRINT`, and each sign job checks the key KMS holds against the same
-fingerprint before it signs, so the key compiled into the core is the key that signs. The public
-key the build compiles in is a variable, beside its fingerprint, and changes with it when the key
-is replaced; the copy in `firmware/python/tests/vectors/test-signer.pub.pem` is for `build`'s check and
-the tests that refuse it. There are no secrets.
+version. The workflow reads four environment variables and fails naming any that is unset:
+`TEST_GCP_WIF_PROVIDER`, `TEST_GCP_SIGNER_SA`, `TEST_KMS_KEY_VERSION` and
+`TEST_KEY_FINGERPRINT`. The public key the build compiles into the core is the tree's own,
+`firmware/python/tests/vectors/test-signer.pub.pem`, which `build` first checks against
+`TEST_KEY_FINGERPRINT`; each sign job checks the key KMS holds against the same fingerprint
+before it signs, so the key compiled into the core is the key that signs. There are no secrets.
 
 Test-key images are for test boards, whose `test-key` bootloader takes its key from an erasable
 flash page. A production bootloader trusts only the key its maker provisioned, never this one,
@@ -299,10 +297,9 @@ which does not hold the key, and `install.sh` keeps an existing set. `build` fai
 `TEST_KEY_FINGERPRINT` is the fingerprint of `firmware/python/tests/vectors/test-signer.pub.pem`
 and on both lists (`scripts/release/check_test_signer.py`), so a replaced key cannot run until the
 tree names it. If the key leaks, only boards given its public half trust it. To replace the key,
-disable the key version in KMS, make a new one, set `TEST_KMS_KEY_VERSION`,
-`TEST_KEY_FINGERPRINT` and `TEST_KEY_PUBLIC_PEM` to it, replace
-`firmware/python/tests/vectors/test-signer.pub.pem`, and add the new fingerprint to both lists;
-keep the old one there.
+disable the key version in KMS, make a new one, set `TEST_KMS_KEY_VERSION` and
+`TEST_KEY_FINGERPRINT` to it, replace `firmware/python/tests/vectors/test-signer.pub.pem` with its
+public key, and add the new fingerprint to both lists; keep the old one there.
 
 ## When a key leaks
 

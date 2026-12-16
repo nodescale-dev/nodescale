@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -103,6 +104,29 @@ class CheckTestSigner(unittest.TestCase):
             text=True,
         )
         self.assertEqual(r.returncode, 2)
+
+
+class WorkflowReadsTheTreesKey(unittest.TestCase):
+    """test-image.yml compiles the committed public key into the core, not one from a variable."""
+
+    WORKFLOW = ROOT / ".github/workflows/test-image.yml"
+
+    def setUp(self) -> None:
+        self.text = self.WORKFLOW.read_text()
+
+    def test_no_public_key_variable(self) -> None:
+        # A second copy of the key in a variable could drift from the tree's; there is one source.
+        self.assertNotIn("TEST_KEY_PUBLIC_PEM", self.text)
+
+    def test_the_build_copies_the_committed_key_after_checking_it(self) -> None:
+        checked = self.text.index("scripts/release/check_test_signer.py")
+        copied = self.text.index(f"cp {PUBLIC} ")
+        self.assertLess(checked, copied)
+
+    def test_the_header_lists_every_variable_it_reads(self) -> None:
+        read = set(re.findall(r"vars\.([A-Z_]+)", self.text))
+        listed = set(re.findall(r"^#   ([A-Z_]+) ", self.text, re.M))
+        self.assertEqual(read, listed)
 
 
 if __name__ == "__main__":
