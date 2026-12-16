@@ -107,13 +107,14 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   A secure build answers only the lines `shared/mesh_commands.py` classes mesh-read (read-only
   status) and refuses everything else with one reply. Every registered command has a class, so a
   new one cannot slip through unclassed; the site key, the network's credentials, renames,
-  reboots and code all stay USB-only. USB is never filtered.
+  reboots and code all stay USB-only. An application's `nodescale.cli.run()` runs the same
+  mesh-read lines and no others. USB is never filtered.
 - **Does not cover:** data-model writes. They ride the `get` and `fget` requests' desired
   properties, not `cmd`, and are gated only by the mesh credential (9). Commands an application
   registers at run time are refused over the mesh, not classed.
 - **Proof:** `firmware/core/tests/test_node_proto.c::test_mesh_classes`,
   `firmware/core/tests/test_node_proto.c::test_dev_answers_every_line`,
-  `firmware/tools/check_mesh_classes.py::self_test`,
+  `firmware/tools/check_mesh_classes.py::self_test`, `firmware/core/tests/test_cli_vm.c`,
   `gateway/gateway-server/tests/unit/simulation/mock/core/test_secure_node.py::test_a_secure_node_answers_mesh_read_lines_and_refuses_the_rest`
 - **Board:** `board:lockdown-radio-path`
 

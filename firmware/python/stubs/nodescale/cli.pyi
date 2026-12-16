@@ -61,5 +61,7 @@ def run(line: str, /) -> str:
     :raises RuntimeError: inside ``dm.batch()``, whose lock the command may
         need.
     :raises OSError: ``EBUSY`` when the core has not yet taken the last
-        request (one that timed out); ``ETIMEDOUT`` when no answer came.
+        request (one that timed out); ``ETIMEDOUT`` when no answer came;
+        ``EPERM`` in a secure build for a line the gateway may not run over
+        the mesh either (``shared/mesh_commands.py``).
     """

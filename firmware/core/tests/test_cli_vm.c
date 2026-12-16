@@ -1,0 +1,191 @@
+// SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// nodescale.cli.run()'s gate in firmware/node/cli.c (cli_vm_post()), against
+// every line of shared/mesh_commands.py's vectors: a secure build
+// (test_cli_vm_secure) takes from the VM exactly the lines it answers over the
+// mesh and refuses the rest with CLI_VM_E_REFUSED; a dev build (test_cli_vm)
+// takes every C command. `py <statement>` waits for the VM in either build,
+// so it is refused as Python first.
+//
+// Every command a vector names is registered as a stub that records it ran
+// (MAX_COMMANDS raised to hold them all); AppMain is the test's one thread,
+// and a posted request runs at once.
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "app.h"
+#include "cli.h"
+#include "cmsis_os2.h"
+#include "console.h"
+#include "coproc_link_client.h"
+#include "reset.h"
+#include "sl_iostream.h"
+#include "sl_memory_manager.h"
+#include "vm.h"
+
+#include "mesh_vectors.h"
+
+static int s_failures;
+static int s_checks;
+
+#define CHECK(cond, ...)                                  \
+  do {                                                    \
+    s_checks++;                                           \
+    if (!(cond)) {                                        \
+      fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+      fprintf(stderr, __VA_ARGS__);                       \
+      fprintf(stderr, "\n");                              \
+      s_failures++;                                       \
+    }                                                     \
+  } while (0)
+
+// ------------------------------------------------------------------ stubs
+
+static int s_ran;
+
+static void stub_command(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+  s_ran++;
+}
+
+bool post_event_handler(AppEventHandler_t handler, void *arg)
+{
+  handler(arg);   // AppMain takes the request at once
+  return true;
+}
+
+uint64_t get_system_time_ms(void) { return 0; }
+
+osMutexId_t osMutexNew(const osMutexAttr_t *attr) { (void)attr; return (osMutexId_t)1; }
+osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; return osOK; }
+osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
+static int s_sem;
+osSemaphoreId_t osSemaphoreNew(uint32_t max, uint32_t initial, const osSemaphoreAttr_t *attr)
+{
+  (void)max;
+  (void)attr;
+  s_sem = (int)initial;
+  return (osSemaphoreId_t)&s_sem;
+}
+osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t)
+{
+  (void)s;
+  (void)t;
+  if (s_sem == 0) {
+    return osErrorResource;
+  }
+  s_sem--;
+  return osOK;
+}
+osStatus_t osSemaphoreRelease(osSemaphoreId_t s) { (void)s; s_sem++; return osOK; }
+
+static sl_iostream_t *s_default;
+sl_iostream_t *sl_iostream_get_default(void) { return s_default; }
+sl_status_t sl_iostream_set_default(sl_iostream_t *stream) { s_default = stream; return SL_STATUS_OK; }
+sl_status_t sl_memory_get_heap_info(sl_memory_heap_info_t *info) { memset(info, 0, sizeof *info); return SL_STATUS_OK; }
+size_t sl_memory_get_heap_high_watermark(void) { return 0; }
+
+// What cli.c reaches for that the gate never calls.
+console_owner_t console_owner(void) { return CONSOLE_CLI; }
+int console_cli_getc(void) { return -1; }
+bool console_cli_handover(uint32_t *dropped) { (void)dropped; return false; }
+void console_give_to_vm(bool raw) { (void)raw; }
+void vm_attach_console(void) {}
+static EventLoopStats_t s_stats;
+const EventLoopStats_t *get_event_loop_stats(void) { return &s_stats; }
+void clear_event_loop_stats(void) {}
+bool coproc_link_client_up(void) { return false; }
+const coproc_link_peer_t *coproc_link_client_peer(void) { return NULL; }
+void coproc_link_client_clear_loop_max(void) {}
+void vm_status(vm_status_t *out) { memset(out, 0, sizeof *out); }
+bool vm_post_cli(uint8_t slot, uint32_t seq, const char *line) { (void)slot; (void)seq; (void)line; return false; }
+
+// ------------------------------------------------------------------ the test
+
+int main(void)
+{
+  // What the commands print (`mem`, `events`) is not the test's: its own
+  // lines go to stderr.
+  if (freopen("/dev/null", "w", stdout) == NULL) {
+    return 2;
+  }
+  cli_init();
+  // Each vector's command, once.
+  static char names[MAX_COMMANDS][CLI_NAME_MAX];
+  int n_names = 0;
+  for (size_t i = 0; i < sizeof MESH_VECTORS / sizeof MESH_VECTORS[0]; i++) {
+    char word[CLI_NAME_MAX] = { 0 };
+    size_t len = strcspn(MESH_VECTORS[i].line, " ");
+    if (len == 0 || len >= sizeof word) {
+      continue;
+    }
+    memcpy(word, MESH_VECTORS[i].line, len);
+    bool seen = strcasecmp(word, "help") == 0 || strcmp(word, "?") == 0 || strcasecmp(word, "mem") == 0
+                || strcasecmp(word, "events") == 0;   // cli_init()'s own
+    for (int k = 0; k < n_names && !seen; k++) {
+      seen = strcmp(names[k], word) == 0;
+    }
+    if (!seen && n_names < MAX_COMMANDS) {
+      strcpy(names[n_names], word);
+      cli_register(names[n_names], stub_command, "a stub");
+      n_names++;
+    }
+  }
+
+  int refused = 0;
+  for (size_t i = 0; i < sizeof MESH_VECTORS / sizeof MESH_VECTORS[0]; i++) {
+    const char *line = MESH_VECTORS[i].line;
+    int32_t got = cli_vm_post(line);
+    bool py = strncmp(line, "py ", 3) == 0;
+#if defined(NODESCALE_SECURE_BUILD)
+    int32_t want_refusal = py ? CLI_VM_E_PYTHON : CLI_VM_E_REFUSED;
+    if (MESH_VECTORS[i].answered) {
+      CHECK(got > 0, "`%s` is answered over the mesh, so the VM runs it (got %ld)", line, (long)got);
+    } else {
+      CHECK(got == want_refusal, "`%s` is refused over the mesh, so the VM refuses it (got %ld)", line,
+            (long)got);
+      refused += got == CLI_VM_E_REFUSED;
+    }
+#else
+    if (py) {
+      CHECK(got == CLI_VM_E_PYTHON, "`%s` waits for the VM (got %ld)", line, (long)got);
+    } else {
+      CHECK(got > 0, "a dev build runs `%s` from the VM (got %ld)", line, (long)got);
+    }
+#endif
+    if (got > 0) {
+      char out[64];
+      CHECK(cli_vm_wait((uint32_t)got, 0, out, sizeof out), "`%s` is answered", line);
+    }
+  }
+  CHECK(cli_vm_post("") == CLI_VM_E_EMPTY, "an empty line");
+  CHECK(cli_vm_post("no-such-command") == CLI_VM_E_UNKNOWN, "an unknown command");
+#if defined(NODESCALE_SECURE_BUILD)
+  CHECK(refused > 10, "the vectors refuse lines (%d)", refused);
+  // Words match exactly, as over the mesh: a case or spacing of a usb-only
+  // line is refused too, and extra spaces do not hide a read.
+  CHECK(cli_vm_post("SITE KEY 00") == CLI_VM_E_REFUSED, "a usb-only line in capitals");
+  CHECK(cli_vm_post("  nv   reset ") == CLI_VM_E_REFUSED, "a usb-only line with extra spaces");
+  CHECK(cli_vm_post("  version  ") > 0, "a read with extra spaces");
+  int ran = s_ran;
+  (void)cli_vm_post("nv reset");
+  CHECK(s_ran == ran, "a refused line never runs");
+#else
+  (void)refused;
+#endif
+  fprintf(stderr, "test_cli_vm%s: %d checks, %d failed\n",
+#if defined(NODESCALE_SECURE_BUILD)
+         " (secure build)",
+#else
+         "",
+#endif
+         s_checks, s_failures);
+  return s_failures ? 1 : 0;
+}

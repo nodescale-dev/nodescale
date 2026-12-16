@@ -189,8 +189,9 @@ declares native code. `_boot.py` learns the profile from `_profile.py`, which
 The gateway runs console commands on a node through the node protocol's `cmd` request. A secure
 build answers that way only the lines `shared/mesh_commands.py` classes mesh-read (read-only
 status), and refuses everything else with one reply; USB is never filtered, and a dev build answers
-every line. The filter is `core/cli_policy.h`, called from `core/node_proto.c`'s `cmd`
-branch and nowhere else.
+every line. An application's `nodescale.cli.run()` is held to the same lines. The filter is
+`core/cli_policy.h`, called from `core/node_proto.c`'s `cmd` branch and from `node/cli.c`'s
+`cli_vm_post()`, and nowhere else.
 
 - A new command or subcommand gets a class in `shared/mesh_commands.py` in the same change, and
   `core/mesh_commands.h` is regenerated (`python3 shared/mesh_commands.py --generate
@@ -199,3 +200,5 @@ branch and nowhere else.
 - Class a line mesh-read only if it changes nothing on the node. Anything that runs code,
   erases, renames, rejoins, reboots or writes is usb-only.
 - Commands an application registers at run time are refused over the mesh on a secure build.
+- `core/tests/test_cli_vm.c` holds `nodescale.cli.run()` to the mesh's answer for every line of
+  the table, in both builds.

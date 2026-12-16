@@ -470,6 +470,10 @@ static mp_obj_t cli_run_line(mp_obj_t line_in)
       mp_raise_ValueError(MP_ERROR_TEXT("a Python command: call it directly"));
     case CLI_VM_E_BUSY:
       mp_raise_OSError(MP_EBUSY);
+#if defined(NODESCALE_SECURE_BUILD)
+    case CLI_VM_E_REFUSED:
+      mp_raise_OSError(MP_EPERM);   // a line a secure build does not answer over the mesh
+#endif
     default:
       break;
   }
