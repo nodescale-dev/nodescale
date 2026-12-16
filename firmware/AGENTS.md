@@ -112,6 +112,10 @@ flow, and `python/tools/gbl.py` (which shares no code with it) checks the result
   of the SDK's Wi-SUN demonstration certificates.
 - A key whose private half has been public goes in `python/tools/signing-denylist.txt`; the
   production profile refuses it.
+- A build need not hold the signer: `secure_build.sh --no-sign --public-key <pem>` builds and
+  checks an image for that public key and signs nothing, and `sign.py`'s split stages (`extsign`,
+  `sign-file`, `extsign-gbl`, `finish`) sign it apart, so whatever holds the signing credential
+  runs `sign-file` and no toolchain. `sign` runs the same stages in one process.
 - A secure main SoC checks a coprocessor image's GBL signature in its slot before any DFU, against the
   key it was itself signed with: `secure_build.sh` writes that key with `sign.py pubkey`, and a
   secure configure without it fails. The check is `core/ota/gbl_verify.c`, behind

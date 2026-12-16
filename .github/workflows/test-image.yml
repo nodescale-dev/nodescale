@@ -9,24 +9,41 @@
 # production bootloader never trusts this key.
 #
 # Anyone with write access starts it by hand (on main or a v* tag), and every v* tag starts it.
-# The job runs in the `test-key` environment, which allows main and v* tags and has no
-# reviewers. Google Cloud admits only this repository, that environment, this file's
-# job_workflow_ref and those refs, so this file keeps its name. The job reads four environment
-# variables, never secrets, and fails naming any that is unset:
+#
+# Only two jobs can reach the key, sign-boot and sign-gbl: they alone get an OIDC token, and
+# they run nothing but firmware/python/tools/sign.py, from a venv installed with
+# --require-hashes from deploy/release/requirements-kms.txt. Each signs the SHA-256 of files a
+# job before it made, after checking every file against the digests that job reported as its
+# outputs. The jobs that build and run the vendor toolchain (build, package, finish) have no
+# token: slt installs the SDK, the compilers and Commander by version and package revision, not
+# by hash, so none of that runs where it could sign. Commander makes the bytes to sign in two
+# rounds (the core's secure boot signature, then the GBL that carries the signed core), so the
+# signing alternates:
+#
+#   build      builds each image for the test signer's public key, unsigned
+#              (secure_build.sh --no-sign), and Commander writes the secure boot bytes to sign
+#   sign-boot  signs them
+#   package    Commander puts the signatures in and writes each GBL's bytes to sign
+#   sign-gbl   signs them
+#   finish     Commander puts the signatures in; gbl.py verifies every image with the public
+#              key; the signing record; the artifact
+#
+# The build compiles the signer's public key into the core. It reads it from TEST_KEY_PUBLIC_PEM
+# and checks it against TEST_KEY_FINGERPRINT; the sign jobs check the key KMS holds against the
+# same fingerprint before they sign.
+#
+# Every job runs in the `test-key` environment but package and finish, which read only what the
+# jobs before them report. It allows main and v* tags and has no reviewers. Google Cloud admits
+# only this repository, that environment, this file's job_workflow_ref and those refs, so this
+# file keeps its name. The jobs read five environment variables, never secrets, and fail naming
+# any that is unset:
 #   TEST_GCP_WIF_PROVIDER   the workload identity provider's full resource name
 #   TEST_GCP_SIGNER_SA      the service account allowed to sign with the test key
 #   TEST_KMS_KEY_VERSION    projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<v>
 #   TEST_KEY_FINGERPRINT    the SHA-256 fingerprint of that key version's public key
-# No step prints them but the fingerprint.
-#
-# Every step of the job runs where it could sign: the build signs as it goes
-# (tools/secure_build.sh compiles the signer's public half into the core), and id-token: write
-# lets any step of the job ask for the OIDC token, before the sign-in step as after it. So the
-# job runs only code from main (which takes a reviewed pull request) or a v* tag (which only a
-# repository admin can create), and only tools pinned and checked: every action pinned to a
-# commit, uv and slt downloaded at pinned versions and checked against their SHA-256 sums, and
-# the toolchain installed fresh by slt from pkg.slt and pkg.lock on every run. That is why it
-# keeps no cache: nothing re-checks a restored cache, and any job on main could write one first.
+#   TEST_KEY_PUBLIC_PEM     that public key, PEM
+# No step prints the first three. Every action is pinned to a commit, and uv and slt are
+# downloaded at pinned versions and checked against their SHA-256 sums.
 name: test-image
 
 on:
@@ -47,39 +64,38 @@ defaults:
 
 env:
   UV_VERSION: 0.6.10
+  UV_SHA256: d58885f055fdb726d12cdd1cc54119432a0e4557c8e8ba04ca1d625058b98832
+  # uv uses the runner's own Python and never downloads one.
+  UV_PYTHON_DOWNLOADS: never
   # The images this workflow makes, by firmware/build.sh project name.
   PROJECTS: wp2_fg25_app wp2_mg24_app
   PROFILE: test-key
 
 jobs:
   build:
-    name: Build and sign the test-key images
+    name: Build the images, unsigned
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # Allowed refs main and v* tags, no reviewers; the variables below are this environment's.
     environment: test-key
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      boot: ${{ steps.stage.outputs.boot }}
+      work: ${{ steps.stage.outputs.work }}
+      fingerprint: ${{ steps.key.outputs.fingerprint }}
     env:
-      TEST_GCP_WIF_PROVIDER: ${{ vars.TEST_GCP_WIF_PROVIDER }}
-      TEST_GCP_SIGNER_SA: ${{ vars.TEST_GCP_SIGNER_SA }}
-      TEST_KMS_KEY_VERSION: ${{ vars.TEST_KMS_KEY_VERSION }}
       TEST_KEY_FINGERPRINT: ${{ vars.TEST_KEY_FINGERPRINT }}
+      TEST_KEY_PUBLIC_PEM: ${{ vars.TEST_KEY_PUBLIC_PEM }}
     steps:
-      - name: The signing configuration is set, on a ref that may sign
+      - name: The signer's public key, on a ref that may sign
+        id: key
         run: |
           set -euo pipefail
-          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION; do
-            [[ -z "${!v:-}" ]] || echo "::add-mask::${!v}"
-          done
           missing=""
-          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION TEST_KEY_FINGERPRINT; do
+          for v in TEST_KEY_FINGERPRINT TEST_KEY_PUBLIC_PEM; do
             [[ -n "${!v:-}" ]] || missing="$missing $v"
           done
           [[ -z "$missing" ]] || { echo "::error::test-key environment variable(s) not set:$missing (Settings, Environments, test-key, Environment variables)"; exit 1; }
-          [[ "$TEST_KMS_KEY_VERSION" =~ ^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+/cryptoKeyVersions/[0-9]+$ ]] \
-            || { echo "::error::TEST_KMS_KEY_VERSION is not a key version's resource name (projects/.../cryptoKeyVersions/<n>)"; exit 1; }
           [[ "$TEST_KEY_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] \
             || { echo "::error::TEST_KEY_FINGERPRINT is not 64 lowercase hex digits"; exit 1; }
           # The environment's ref rule and Google Cloud refuse any other ref too; this says why.
@@ -87,7 +103,17 @@ jobs:
             refs/heads/main|refs/tags/v*) ;;
             *) echo "::error::the test signer signs only on main or a v* tag; this run is on $GITHUB_REF"; exit 1 ;;
           esac
-          echo "signing configuration set; key fingerprint $TEST_KEY_FINGERPRINT"
+          pem="$RUNNER_TEMP/test-key.pub.pem"
+          printf '%s\n' "$TEST_KEY_PUBLIC_PEM" > "$pem"
+          # An uncompressed P-256 public key (91 bytes of DER), as sign.py and gbl.py read one.
+          openssl pkey -pubin -in "$pem" -noout -text 2>/dev/null | grep -q 'ASN1 OID: prime256v1' \
+            && [[ "$(openssl pkey -pubin -in "$pem" -outform DER | wc -c)" -eq 91 ]] \
+            || { echo "::error::TEST_KEY_PUBLIC_PEM is not an uncompressed ECDSA P-256 public key"; exit 1; }
+          fp="$(openssl pkey -pubin -in "$pem" -outform DER | sha256sum | cut -d' ' -f1)"
+          [[ "$fp" == "$TEST_KEY_FINGERPRINT" ]] \
+            || { echo "::error::TEST_KEY_PUBLIC_PEM's fingerprint is $fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
+          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+          echo "test signer $fp"
 
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -95,12 +121,21 @@ jobs:
 
       - name: Libraries Commander needs
         # Commander is a Qt program; its command line needs these even with no display.
-        run: |
+        run: &commander-libraries |
           set -euo pipefail
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             unzip libgl1 libglib2.0-0t64 libdbus-1-3 libfontconfig1 libfreetype6 libx11-6 \
             libx11-xcb1 libxcb1 libxext6 libxkbcommon0 libgssapi-krb5-2 >/dev/null
+
+      - name: uv
+        run: &uv |
+          set -euo pipefail
+          tools=$RUNNER_TEMP/tools; mkdir -p "$tools/bin"; cd "$tools"
+          curl -fsSL --retry 3 -o uv.tgz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tgz" | sha256sum -c -
+          tar -xzf uv.tgz --strip-components=1 -C bin uv-x86_64-unknown-linux-gnu/uv
+          echo "$tools/bin" >> "$GITHUB_PATH"
 
       - name: Toolchain (the SDK and tools firmware/pkg.slt pins)
         run: |
@@ -115,27 +150,142 @@ jobs:
           # slc builds only with an SDK it trusts: the one the pinned slt just installed, at the
           # version pkg.slt pins, the trust build.sh gives an SDK it fetched itself.
           "$SLC_CLI" signature trust --ignore-slt --sdk "$SIMPLICITY_SDK_DIR" </dev/null
-          # Commander, which signs, is used outside build.sh too: the version pkg.slt pins, or none.
+          # Commander, the version pkg.slt pins or none: build.sh uses it, and so do package and
+          # finish, which take this folder from the build's artifact.
           want="commander/$(sdk_pin commander)"
           cdir="$(firmware/.slt/slt where "$want" --non-interactive </dev/null 2>/dev/null | tail -1)" || cdir=""
           [[ -n "$cdir" && -d "$cdir" ]] || { echo "::error::slt has no $want"; exit 1; }
-          for d in "$cdir" "$cdir/bin"; do
-            if [[ -x "$d/commander" ]]; then commander_dir="$d"; break; fi
-          done
-          [[ -n "${commander_dir:-}" ]] || { echo "::error::no commander executable in $cdir"; exit 1; }
+          exe="$(find "$cdir" -maxdepth 2 -type f -name commander -perm -u+x -print -quit)"
+          [[ -n "$exe" ]] || { echo "::error::no commander executable in $cdir"; exit 1; }
           echo "$GITHUB_WORKSPACE/firmware/.slt" >> "$GITHUB_PATH"
-          echo "$commander_dir" >> "$GITHUB_PATH"
+          echo "${exe%/*}" >> "$GITHUB_PATH"
+          { echo "COMMANDER=$exe"; echo "COMMANDER_HOME=$cdir"; } >> "$GITHUB_ENV"
           echo "SDK $SIMPLICITY_SDK_DIR"
           echo "slc $SLC_CLI"
-          "$commander_dir/commander" --version | awk 'NF { print; exit }'
+          "$exe" --version | awk 'NF { print; exit }'
           df -h / | tail -1
 
-      - name: Signer's Python
-        env:
-          UV_SHA256: d58885f055fdb726d12cdd1cc54119432a0e4557c8e8ba04ca1d625058b98832
-          # The runner's own Python 3.12; uv never downloads one.
-          UV_PYTHON_DOWNLOADS: never
+      - name: Build, for the test signer's public key
         run: |
+          set -euo pipefail
+          failed=""
+          for p in $PROJECTS; do
+            echo "::group::$p"
+            firmware/tools/secure_build.sh "$p" --profile "$PROFILE" --no-sign --public-key "$RUNNER_TEMP/test-key.pub.pem" \
+              || failed="$failed $p"
+            echo "::endgroup::"
+          done
+          [[ -z "$failed" ]] || { echo "::error::the secure build failed for:$failed"; exit 1; }
+
+      - name: The secure boot bytes to sign
+        id: stage
+        run: |
+          set -euo pipefail
+          boot="$RUNNER_TEMP/boot"; work="$RUNNER_TEMP/work"; mkdir -p "$boot" "$work"
+          for p in $PROJECTS; do
+            s37="$(find firmware ports -path "*/${p}_cmake/build/release/$p.s37" -print -quit 2>/dev/null || true)"
+            [[ -n "$s37" ]] || { echo "::error::no $p.s37"; exit 1; }
+            uv run --quiet --no-project --with-requirements firmware/python/tools/requirements.txt \
+              python firmware/python/tools/sign.py extsign "$s37" --work "$work/$p"
+            mkdir -p "$boot/$p"
+            cp "$work/$p/image.extsign" "$boot/$p/"
+          done
+          cp "$RUNNER_TEMP/test-key.pub.pem" "$work/"
+          tar -C "${COMMANDER_HOME%/*}" -cf "$work/commander.tar" "${COMMANDER_HOME##*/}"
+          digests() { # <output> <folder>: each file's SHA-256, as a job output
+            local end; end="END_$(openssl rand -hex 8)"
+            { echo "$1<<$end"; (cd "$2" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
+          }
+          digests boot "$boot"
+          digests work "$work"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot
+          path: ${{ runner.temp }}/boot/
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work
+          path: ${{ runner.temp }}/work/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-boot:
+    name: Sign for secure boot
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: test-key
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sigs: ${{ steps.sign.outputs.sigs }}
+    env:
+      TEST_GCP_WIF_PROVIDER: ${{ vars.TEST_GCP_WIF_PROVIDER }}
+      TEST_GCP_SIGNER_SA: ${{ vars.TEST_GCP_SIGNER_SA }}
+      TEST_KMS_KEY_VERSION: ${{ vars.TEST_KMS_KEY_VERSION }}
+      TEST_KEY_FINGERPRINT: ${{ vars.TEST_KEY_FINGERPRINT }}
+      # What this job signs: each project's IN, from the job before's artifact, into its OUT.
+      IN: image.extsign
+      OUT: image.sig
+    steps:
+      - name: The signing configuration is set, on a ref that may sign
+        run: &signing-configuration |
+          set -euo pipefail
+          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION; do
+            [[ -z "${!v:-}" ]] || echo "::add-mask::${!v}"
+          done
+          missing=""
+          for v in TEST_GCP_WIF_PROVIDER TEST_GCP_SIGNER_SA TEST_KMS_KEY_VERSION TEST_KEY_FINGERPRINT; do
+            [[ -n "${!v:-}" ]] || missing="$missing $v"
+          done
+          [[ -z "$missing" ]] || { echo "::error::test-key environment variable(s) not set:$missing (Settings, Environments, test-key, Environment variables)"; exit 1; }
+          [[ "$TEST_KMS_KEY_VERSION" =~ ^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+/cryptoKeyVersions/[0-9]+$ ]] \
+            || { echo "::error::TEST_KMS_KEY_VERSION is not a key version's resource name (projects/.../cryptoKeyVersions/<n>)"; exit 1; }
+          [[ "$TEST_KEY_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] \
+            || { echo "::error::TEST_KEY_FINGERPRINT is not 64 lowercase hex digits"; exit 1; }
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "::error::the test signer signs only on main or a v* tag; this run is on $GITHUB_REF"; exit 1 ;;
+          esac
+          echo "signing configuration set; key fingerprint $TEST_KEY_FINGERPRINT"
+
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: boot
+          path: ${{ runner.temp }}/in
+
+      - name: Each file is the one the job before reported
+        # DIR must hold exactly the files DIGESTS lists, each with its SHA-256.
+        env:
+          DIR: ${{ runner.temp }}/in
+          DIGESTS: ${{ needs.build.outputs.boot }}
+        run: &check-digests |
+          set -euo pipefail
+          [[ -n "$DIGESTS" ]] || { echo "::error::the job before reported no digests for $DIR"; exit 1; }
+          want="$(mktemp)"
+          printf '%s\n' "$DIGESTS" > "$want"
+          listed="$(awk '{ print $2 }' "$want" | LC_ALL=C sort)"
+          held="$(cd "$DIR" && find . -type f | LC_ALL=C sort)"
+          if [[ "$listed" != "$held" ]]; then
+            echo "::error::$DIR does not hold exactly the files the job before reported"
+            diff <(echo "$listed") <(echo "$held") || true
+            exit 1
+          fi
+          (cd "$DIR" && sha256sum --check --strict --quiet "$want") \
+            || { echo "::error::a file in $DIR is not the one the job before reported"; exit 1; }
+          echo "$(wc -l < "$want") file(s) in $DIR match the digests reported"
+
+      - name: Signer's Python
+        run: &signer-python |
           set -euo pipefail
           tools=$RUNNER_TEMP/tools; mkdir -p "$tools/bin"; cd "$tools"
           curl -fsSL --retry 3 -o uv.tgz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
@@ -145,14 +295,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           # Every package the signer needs (cryptography included), each pinned with its hashes.
           "$tools/bin/uv" pip install --quiet --require-hashes --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
-          "$RUNNER_TEMP/venv/bin/python3" -I -c 'import cryptography, google.cloud.kms'
-          # secure_build.sh signs with the python3 on PATH when it has cryptography: this one.
-          # Only python3, through a wrapper, never the venv's bin/: with that whole folder on
-          # PATH, slc generate runs its templates under a Python without jinja2 and fails.
-          mkdir -p "$RUNNER_TEMP/signer-bin"
-          printf '#!/bin/sh\nexec "%s" "$@"\n' "$RUNNER_TEMP/venv/bin/python3" > "$RUNNER_TEMP/signer-bin/python3"
-          chmod +x "$RUNNER_TEMP/signer-bin/python3"
-          echo "$RUNNER_TEMP/signer-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/python" -I -c 'import cryptography, google.cloud.kms'
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -160,57 +303,275 @@ jobs:
           service_account: ${{ vars.TEST_GCP_SIGNER_SA }}
 
       - name: The key that signs
-        run: |
+        run: &signing-key |
           set -euo pipefail
           # The public key KMS holds for this key version (sign.py checks its CRC32C).
-          kms_fp="$(python3 -I - "$RUNNER_TEMP/test-key.pub.pem" <<'PY'
+          kms_fp="$("$RUNNER_TEMP/venv/bin/python" -I - <<'PY'
           import os, sys
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "firmware", "python", "tools"))
-          from cryptography.hazmat.primitives import serialization
           from sign import SignError, fingerprint, make_signer
           try:
-              key = make_signer("gcpkms:" + os.environ["TEST_KMS_KEY_VERSION"]).public_key()
+              print(fingerprint(make_signer("gcpkms:" + os.environ["TEST_KMS_KEY_VERSION"]).public_key()))
           except SignError as e:
               sys.exit(f"cannot read the KMS public key: {e}")
-          with open(sys.argv[1], "wb") as f:
-              f.write(key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-          print(fingerprint(key))
           PY
           )"
           [[ "$kms_fp" == "$TEST_KEY_FINGERPRINT" ]] \
             || { echo "::error::the KMS key's fingerprint is $kms_fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
           echo "test signer $kms_fp"
 
-      - name: Build and sign
+      - name: Sign
+        id: sign
+        run: &sign-files |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sigs"; mkdir -p "$out"
+          for p in $PROJECTS; do
+            mkdir -p "$out/$p"
+            # The SHA-256 of the file and nothing else; sign.py checks the signature with the
+            # key KMS returns before it writes it.
+            "$RUNNER_TEMP/venv/bin/python" -I firmware/python/tools/sign.py sign-file "$RUNNER_TEMP/in/$p/$IN" \
+              --key "gcpkms:$TEST_KMS_KEY_VERSION" --profile "$PROFILE" --out "$out/$p/$OUT"
+          done
+          end="END_$(openssl rand -hex 8)"
+          { echo "sigs<<$end"; (cd "$out" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-sigs
+          path: ${{ runner.temp }}/sigs/
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Put in the secure boot signatures; the GBL bytes to sign
+    needs: [build, sign-boot]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      gbl: ${{ steps.stage.outputs.gbl }}
+      work: ${{ steps.stage.outputs.work }}
+    env:
+      FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: work
+          path: ${{ runner.temp }}/work
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: boot-sigs
+          path: ${{ runner.temp }}/sigs
+
+      - name: The build's files are the ones it reported
+        env:
+          DIR: ${{ runner.temp }}/work
+          DIGESTS: ${{ needs.build.outputs.work }}
+        run: *check-digests
+
+      - name: The signatures are the ones sign-boot reported
+        env:
+          DIR: ${{ runner.temp }}/sigs
+          DIGESTS: ${{ needs.sign-boot.outputs.sigs }}
+        run: *check-digests
+
+      - name: Libraries Commander needs
+        run: *commander-libraries
+
+      - name: uv
+        run: *uv
+
+      - name: Commander, from the build
+        run: &commander-from-build |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/commander"
+          tar -C "$RUNNER_TEMP/commander" -xf "$RUNNER_TEMP/work/commander.tar"
+          exe="$(find "$RUNNER_TEMP/commander" -maxdepth 3 -type f -name commander -perm -u+x -print -quit)"
+          [[ -n "$exe" ]] || { echo "::error::no commander in the build's commander.tar"; exit 1; }
+          echo "COMMANDER=$exe" >> "$GITHUB_ENV"
+          "$exe" --version | awk 'NF { print; exit }'
+          # The public key the build compiled in, the one the signatures must verify with.
+          fp="$(openssl pkey -pubin -in "$RUNNER_TEMP/work/test-key.pub.pem" -outform DER | sha256sum | cut -d' ' -f1)"
+          [[ "$fp" == "$FINGERPRINT" ]] \
+            || { echo "::error::the build's public key is $fp; the build reported $FINGERPRINT"; exit 1; }
+
+      - name: The GBL bytes to sign
+        id: stage
         run: |
           set -euo pipefail
-          failed=""
+          work="$RUNNER_TEMP/work"; gbl="$RUNNER_TEMP/gbl"; mkdir -p "$gbl"
           for p in $PROJECTS; do
-            echo "::group::$p"
-            firmware/tools/secure_build.sh "$p" --profile "$PROFILE" --key "gcpkms:$TEST_KMS_KEY_VERSION" || failed="$failed $p"
-            echo "::endgroup::"
+            cp "$RUNNER_TEMP/sigs/$p/image.sig" "$work/$p/"
+            # Commander checks the signature with the public key as it puts it in.
+            uv run --quiet --no-project --with-requirements firmware/python/tools/requirements.txt \
+              python firmware/python/tools/sign.py extsign-gbl --work "$work/$p" --public "$work/test-key.pub.pem"
+            mkdir -p "$gbl/$p"
+            cp "$work/$p/image.gbl.extsign" "$gbl/$p/"
           done
-          [[ -z "$failed" ]] || { echo "::error::the secure build failed for:$failed"; exit 1; }
+          digests() { # <output> <folder>: each file's SHA-256, as a job output
+            local end; end="END_$(openssl rand -hex 8)"
+            { echo "$1<<$end"; (cd "$2" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
+          }
+          digests gbl "$gbl"
+          digests work "$work"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gbl
+          path: ${{ runner.temp }}/gbl/
+          if-no-files-found: error
+          retention-days: 1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work-gbl
+          path: ${{ runner.temp }}/work/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-gbl:
+    name: Sign the GBLs
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: test-key
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sigs: ${{ steps.sign.outputs.sigs }}
+    env:
+      TEST_GCP_WIF_PROVIDER: ${{ vars.TEST_GCP_WIF_PROVIDER }}
+      TEST_GCP_SIGNER_SA: ${{ vars.TEST_GCP_SIGNER_SA }}
+      TEST_KMS_KEY_VERSION: ${{ vars.TEST_KMS_KEY_VERSION }}
+      TEST_KEY_FINGERPRINT: ${{ vars.TEST_KEY_FINGERPRINT }}
+      IN: image.gbl.extsign
+      OUT: gbl.sig
+    steps:
+      - name: The signing configuration is set, on a ref that may sign
+        run: *signing-configuration
+
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gbl
+          path: ${{ runner.temp }}/in
+
+      - name: Each file is the one the job before reported
+        env:
+          DIR: ${{ runner.temp }}/in
+          DIGESTS: ${{ needs.package.outputs.gbl }}
+        run: *check-digests
+
+      - name: Signer's Python
+        run: *signer-python
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.TEST_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.TEST_GCP_SIGNER_SA }}
+
+      - name: The key that signs
+        run: *signing-key
+
+      - name: Sign
+        id: sign
+        run: *sign-files
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gbl-sigs
+          path: ${{ runner.temp }}/sigs/
+          if-no-files-found: error
+          retention-days: 1
+
+  finish:
+    name: Put in the GBL signatures, verify, and publish the images
+    needs: [build, package, sign-gbl]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: work-gbl
+          path: ${{ runner.temp }}/work
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gbl-sigs
+          path: ${{ runner.temp }}/sigs
+
+      - name: Package's files are the ones it reported
+        env:
+          DIR: ${{ runner.temp }}/work
+          DIGESTS: ${{ needs.package.outputs.work }}
+        run: *check-digests
+
+      - name: The signatures are the ones sign-gbl reported
+        env:
+          DIR: ${{ runner.temp }}/sigs
+          DIGESTS: ${{ needs.sign-gbl.outputs.sigs }}
+        run: *check-digests
+
+      - name: Libraries Commander needs
+        run: *commander-libraries
+
+      - name: uv
+        run: *uv
+
+      - name: Commander, from the build
+        run: *commander-from-build
+
+      - name: The signed images
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/work"; out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          for p in $PROJECTS; do
+            cp "$RUNNER_TEMP/sigs/$p/gbl.sig" "$work/$p/"
+            # Writes <p>-test-key.gbl and <p>-test-key-secureboot.s37; Commander checks the
+            # signature as it puts it in, and gbl.py checks the GBL after.
+            uv run --quiet --no-project --with-requirements firmware/python/tools/requirements.txt \
+              python firmware/python/tools/sign.py finish --work "$work/$p" --public "$work/test-key.pub.pem" \
+              --out "$out/$p-$PROFILE.gbl"
+          done
 
       - name: Verify each image with the test signer's key
         run: |
           set -euo pipefail
-          pem="$RUNNER_TEMP/test-key.pub.pem"
+          pem="$RUNNER_TEMP/work/test-key.pub.pem"
+          out="$RUNNER_TEMP/out"
           # The key file itself, checked apart from sign.py.
           fp="$(openssl pkey -pubin -in "$pem" -outform DER | sha256sum | cut -d' ' -f1)"
-          [[ "$fp" == "$TEST_KEY_FINGERPRINT" ]] \
-            || { echo "::error::the verifying key is $fp; TEST_KEY_FINGERPRINT says $TEST_KEY_FINGERPRINT"; exit 1; }
-          out="$RUNNER_TEMP/out"; rm -rf "$out"; mkdir -p "$out"
+          [[ "$fp" == "$FINGERPRINT" ]] \
+            || { echo "::error::the verifying key is $fp; the build reported $FINGERPRINT"; exit 1; }
+          py() { uv run --quiet --no-project --with-requirements firmware/python/tools/requirements.txt python -I "$@"; }
           for p in $PROJECTS; do
-            gbl="$(find firmware ports -path "*/${p}_cmake/build/release/$p-$PROFILE.gbl" -print -quit 2>/dev/null || true)"
-            [[ -n "$gbl" ]] || { echo "::error::no $p-$PROFILE.gbl"; exit 1; }
-            s37="${gbl%.gbl}-secureboot.s37"
+            gbl="$out/$p-$PROFILE.gbl"
+            s37="$out/$p-$PROFILE-secureboot.s37"
+            [[ -f "$gbl" ]] || { echo "::error::no ${gbl##*/}"; exit 1; }
             [[ -f "$s37" ]] || { echo "::error::no ${s37##*/} beside ${gbl##*/}"; exit 1; }
             # gbl.py shares no code with sign.py: the GBL's signature, and the core's secure
             # boot signature inside it, as a bootloader holding this key checks them.
-            python3 -I firmware/python/tools/gbl.py verify "$gbl" --key "$pem"
+            py firmware/python/tools/gbl.py verify "$gbl" --key "$pem"
             # The signed image for flashing over a debugger: the same secure boot check.
-            python3 -I - "$s37" "$pem" <<'PY'
+            py - "$s37" "$pem" <<'PY'
           import os, sys
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "firmware", "python", "tools"))
           import gbl
@@ -237,7 +598,6 @@ jobs:
               sys.exit(f"{path}: {e}")
           print(f"{path}: ok (secure boot signature verifies)")
           PY
-            cp "$gbl" "$s37" "$out/"
           done
           ls -l "$out"
 
@@ -250,7 +610,7 @@ jobs:
             | jq -R -s -c 'split("\n") | map(select(length > 0) | split("  ") | {name: .[1], sha256: .[0]})')"
           jq -n \
             --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg profile "$PROFILE" \
-            --arg fp "$TEST_KEY_FINGERPRINT" --argjson files "$files" \
+            --arg fp "$FINGERPRINT" --argjson files "$files" \
             --arg run_id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg actor "$GITHUB_ACTOR" --arg triggering "$GITHUB_TRIGGERING_ACTOR" \

@@ -213,11 +213,13 @@ prevented: a second maintainer approves the run before the job starts, and the s
 names who did.
 In a private repository on GitHub's Free, Pro or Team plan, environments have no protection
 rules, variables or branch rules, so a copy of the workflow there reads only repository variables
-and signs without an approval. On the Google Cloud
-side the workload identity provider admits only this repository's workflows, and only on a ref
-that may sign: tags `refs/tags/v*`, and branches under `refs/heads/signing-test/` only while
-`KMS_KEY_VERSION` names the dry-run key version. Once it names the project key, the condition
-admits tags alone. The signing service account may only sign with the one key version.
+and signs without an approval. On the Google Cloud side the workload identity provider admits
+a token only when all of these hold: the repository is `nodescale-dev/nodescale` and its
+repository id is `1458906709`, the environment is `release`, the job's workflow
+(`job_workflow_ref`) starts `nodescale-dev/nodescale/.github/workflows/release.yml@`, and the
+ref starts `refs/tags/v`. The signing service account may only sign with the one key version.
+Another workflow's job that gets an OIDC token, such as the test signer's (below), runs in
+another environment and another workflow file, so the release key's provider refuses it.
 
 ## The test signer
 
@@ -227,36 +229,55 @@ in Google Cloud KMS, made there and never exported.
 
 `.github/workflows/test-image.yml` is the only thing that signs with it. Anyone with write
 access to the repository starts it by hand, on `main` or a `v*` tag, and every `v*` tag starts
-it. It builds the reference node's main SoC and coprocessor images from that commit with
-`firmware/tools/secure_build.sh <project> --profile test-key --key gcpkms:<key version>`,
-verifies each image file's signature, and the secure boot signature of the image it carries,
-with `firmware/python/tools/gbl.py` and the public key KMS returns, and uploads the signed image
-files, the signed images for flashing over a debugger and a `signing-record.json` (the commit,
-the ref, the key's fingerprint, each file's SHA-256, the run and who started it) as one
-artifact, kept 30 days.
+it. It runs in five jobs, and only two of them, `sign-boot` and `sign-gbl`, get an OIDC token:
 
-The job runs in the GitHub environment `test-key`, which allows `main` and `v*` tags and has no
-reviewers, and signs in to Google Cloud with a short-lived token from the run's OIDC identity.
-The workload identity provider admits only this repository, that environment, that workflow
-file and those refs; the service account may only sign with the test key's one key version.
-The job reads four environment variables and fails naming any that is unset:
-`TEST_GCP_WIF_PROVIDER`, `TEST_GCP_SIGNER_SA`, `TEST_KMS_KEY_VERSION` and
-`TEST_KEY_FINGERPRINT`, which it compares with the key KMS returns before it builds. There are
-no secrets.
+1. **build** builds the reference node's main SoC and coprocessor images from that commit with
+   `firmware/tools/secure_build.sh <project> --profile test-key --no-sign --public-key <pem>`,
+   which compiles the test signer's public key into the core and signs nothing, and has
+   Commander write the bytes to sign for secure boot (`sign.py extsign`).
+2. **sign-boot** signs them (`sign.py sign-file`).
+3. **package** puts those signatures in and has Commander write each GBL's bytes to sign
+   (`sign.py extsign-gbl`).
+4. **sign-gbl** signs them.
+5. **finish** puts those signatures in (`sign.py finish`), verifies each image file's signature,
+   and the secure boot signature of the image it carries, with `firmware/python/tools/gbl.py`
+   and the public key, and uploads the signed image files, the signed images for flashing over
+   a debugger and a `signing-record.json` (the commit, the ref, the key's fingerprint, each
+   file's SHA-256, the run and who started it) as one artifact, kept 30 days.
 
-Every step of that job runs where it could sign, the build included, so the signer relies on the
-repository's rules for what reaches those refs: `main` takes a reviewed pull request (only a
-repository admin may bypass it), and a tag ruleset on `refs/tags/v*` lets only a repository
-admin create, move or delete a `v*` tag. Only reviewed code on `main`, or a `v*` tag only an
-admin can create, ever signs. The job keeps no cache, since nothing would check a restored one:
-it installs the toolchain `firmware/pkg.slt` and `firmware/pkg.lock` pin on every run, with the
-pinned, checksummed installer.
+The vendor toolchain (the SDK, the compilers and Commander) is installed by version and package
+revision, not checked against a hash, so it runs only in the jobs with no token. The two sign
+jobs run `sign.py` alone, from a Python environment installed with `--require-hashes` from
+`deploy/release/requirements-kms.txt`. Each job checks every file it takes from the job before
+against the SHA-256 digests that job reported as its outputs, and stops on any difference, a
+missing file or an extra one. A sign job signs the SHA-256 of the bytes it is given, so what
+the build makes is what gets signed: the signer relies on the repository's rules for what
+reaches the refs that may sign. `main` takes a reviewed pull request (only a repository admin
+may bypass it), and a tag ruleset on `refs/tags/v*` lets only a repository admin create, move or
+delete a `v*` tag. Only reviewed code on `main`, or a `v*` tag only an admin can create, ever
+signs. No job keeps a cache.
+
+The jobs run in the GitHub environment `test-key` (all but package and finish, which read only
+what the jobs before them report), which allows `main` and `v*` tags and has no reviewers. The
+sign jobs sign in to Google Cloud with a short-lived token from the run's OIDC identity. The
+workload identity provider admits a token only from the repository `nodescale-dev/nodescale`
+(repository id `1458906709`), the environment `test-key`, a `job_workflow_ref` starting
+`nodescale-dev/nodescale/.github/workflows/test-image.yml@`, and the ref `refs/heads/main` or a
+ref starting `refs/tags/v`; the service account may only sign with the test key's one key
+version. The workflow reads five environment variables and fails naming any that is unset:
+`TEST_GCP_WIF_PROVIDER`, `TEST_GCP_SIGNER_SA`, `TEST_KMS_KEY_VERSION`, `TEST_KEY_FINGERPRINT`
+and `TEST_KEY_PUBLIC_PEM`, the public key in PEM. The build checks `TEST_KEY_PUBLIC_PEM`
+against `TEST_KEY_FINGERPRINT`, and each sign job checks the key KMS holds against the same
+fingerprint before it signs, so the key compiled into the core is the key that signs. The public
+key is a variable rather than a file in the tree because no gateway or production bootloader
+trusts it: it sits beside its fingerprint, and changes with it when the key is replaced. There
+are no secrets.
 
 Test-key images are for test boards, whose `test-key` bootloader takes its key from an erasable
 flash page. A production bootloader trusts only the key its maker provisioned, never this one,
 so it refuses every image the test signer signs. If the key leaks, only boards given its public
-half trust it: disable the key version in KMS, make a new one, and set `TEST_KMS_KEY_VERSION` and
-`TEST_KEY_FINGERPRINT` to it.
+half trust it: disable the key version in KMS, make a new one, and set `TEST_KMS_KEY_VERSION`,
+`TEST_KEY_FINGERPRINT` and `TEST_KEY_PUBLIC_PEM` to it.
 
 ## When a key leaks
 

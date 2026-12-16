@@ -128,6 +128,27 @@ if [[ -e "$fw/python/tools/sign-args" ]]; then
 else
     echo "  ok: a bootloader is not signed"
 fi
+# --no-sign: built for a public key, with no signer anywhere (the key named does not exist).
+printf 'a public key' > "$tmp/signer.pub.pem"
+expect 0 "--no-sign builds for a public key and needs no signer" \
+    env MODE=marker NODESCALE_SIGNING_KEY="$tmp/none.pem" \
+    "$fw/tools/secure_build.sh" demo_app --profile test-key --no-sign --public-key "$tmp/signer.pub.pem"
+hdr="$(cat "$fw/header")"
+if [[ "$(cat "$fw/python/tools/sign-args" 2>/dev/null)" == "pubkey --public $tmp/signer.pub.pem --out $hdr" ]]; then
+    echo "  ok: --no-sign writes the key header from the public key, and signs nothing"
+else
+    echo "  FAIL: with --no-sign, sign.py was called with '$(cat "$fw/python/tools/sign-args" 2>/dev/null)'"
+    fails=$((fails + 1))
+fi
+rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
+expect 2 "--no-sign needs --public-key" \
+    env MODE=marker "$fw/tools/secure_build.sh" demo_app --profile test-key --no-sign
+expect 1 "--no-sign with a missing public key fails" \
+    env MODE=marker "$fw/tools/secure_build.sh" demo_app --profile test-key --no-sign --public-key "$tmp/none.pub.pem"
+if [[ -e "$fw/args" ]]; then
+    echo "  FAIL: build.sh ran with no public key"
+    fails=$((fails + 1))
+fi
 expect 1 "a dev image (no marker) is refused" \
     env MODE=none "$fw/tools/secure_build.sh" demo_app --profile test-key
 expect 1 "a secure image holding the default Thread key is refused" \

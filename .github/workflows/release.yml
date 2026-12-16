@@ -19,9 +19,13 @@
 # - A release (not a dry run) fails in its plan job while deploy/keys/root/ holds fewer root keys
 #   than deploy/keys/threshold asks: install.sh refuses a default install from such a tree.
 #
-# Only the sign job can reach the key: it alone gets an OIDC token, runs in the `release`
-# environment, and holds no write access. Its configuration is in repository variables, never
-# secrets, and it fails naming any that is unset:
+# Only the sign job can reach the key. It is the only job here that gets an OIDC token, it runs
+# in the `release` environment, and it holds no write access. Jobs of another workflow get OIDC
+# tokens too (test-image.yml's sign jobs, for the test signer), but the release key's workload
+# identity provider admits a token only from the `release` environment and this file
+# (job_workflow_ref nodescale-dev/nodescale/.github/workflows/release.yml@) on a v* tag, so theirs
+# cannot reach it. Its configuration is in repository variables, never secrets, and it fails
+# naming any that is unset:
 #   GCP_WIF_PROVIDER         the workload identity provider's full resource name
 #   GCP_SIGNER_SA            the service account allowed to sign with the key
 #   KMS_KEY_VERSION          projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<v>
