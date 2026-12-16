@@ -176,7 +176,9 @@ with `SECURITY.md`, which you read from a source other than the download.
    tag `v<VERSION>-rc.<n>` (n from 1) is a release candidate, the same run made a draft release
    marked prerelease, which proves the release path and its approvers before the release; a
    manual run with `dry_run` (the default) is a dry run. A push to a branch starts no run. A
-   release on any other ref stops here.
+   release on any other ref stops here. A dry run may start on a branch, but its sign job can
+   get a token only on a `v*` tag (see "The gate"), so a dry run started from a branch builds
+   and then stops at the sign job's Google sign-in.
 2. **build**, on amd64 and arm64 runners, runs `scripts/check-release` and then
    `deploy/build-images.sh --arch <arch> --bundle out/<arch>`. It has no access to the key.
 3. **sign** is the only job that can reach the key. It recomputes each `images.tar`'s SHA-256
@@ -217,7 +219,9 @@ and signs without an approval. On the Google Cloud side the workload identity pr
 a token only when all of these hold: the repository is `nodescale-dev/nodescale` and its
 repository id is `1458906709`, the environment is `release`, the job's workflow
 (`job_workflow_ref`) starts `nodescale-dev/nodescale/.github/workflows/release.yml@`, and the
-ref starts `refs/tags/v`. The signing service account may only sign with the one key version.
+ref starts `refs/tags/v`. A run on any other ref, a dry run started from a branch included,
+fails at the sign job's Google sign-in. The signing service account may only sign with the one
+key version.
 Another workflow's job that gets an OIDC token, such as the test signer's (below), runs in
 another environment and another workflow file, so the release key's provider refuses it.
 
@@ -241,21 +245,29 @@ it. It runs in five jobs, and only two of them, `sign-boot` and `sign-gbl`, get 
 4. **sign-gbl** signs them.
 5. **finish** puts those signatures in (`sign.py finish`), verifies each image file's signature,
    and the secure boot signature of the image it carries, with `firmware/python/tools/gbl.py`
-   and the public key, and uploads the signed image files, the signed images for flashing over
-   a debugger and a `signing-record.json` (the commit, the ref, the key's fingerprint, each
-   file's SHA-256, the run and who started it) as one artifact, kept 30 days.
+   and the public key, checks that the main SoC's core holds that key, and uploads the signed
+   image files, the signed images for flashing over a debugger and a `signing-record.json` (the
+   commit, the ref, the key's fingerprint, each file's SHA-256, the run and who started it) as
+   one artifact, kept 30 days.
 
 The vendor toolchain (the SDK, the compilers and Commander) is installed by version and package
-revision, not checked against a hash, so it runs only in the jobs with no token. The two sign
-jobs run `sign.py` alone, from a Python environment installed with `--require-hashes` from
+revision, not checked against a hash, so it runs only in the jobs with no token. The two sign jobs
+run no toolchain: only actions pinned to a commit, uv checked against its SHA-256, and `sign.py`
+from a Python environment of wheels installed with `--require-hashes` and `--no-build` from
 `deploy/release/requirements-kms.txt`. Each job checks every file it takes from the job before
-against the SHA-256 digests that job reported as its outputs, and stops on any difference, a
-missing file or an extra one. A sign job signs the SHA-256 of the bytes it is given, so what
-the build makes is what gets signed: the signer relies on the repository's rules for what
-reaches the refs that may sign. `main` takes a reviewed pull request (only a repository admin
-may bypass it), and a tag ruleset on `refs/tags/v*` lets only a repository admin create, move or
-delete a `v*` tag. Only reviewed code on `main`, or a `v*` tag only an admin can create, ever
-signs. No job keeps a cache.
+against the SHA-256 digests that job reported as its outputs
+(`scripts/release/artifact_digests.py`), and stops on any difference, a missing file or an extra
+one. Those digests prove only that nothing changed between jobs. The bytes to sign and the public
+key compiled into the core both come from the build, whose toolchain is installed by version, not
+by hash, and the repository's rules do not cover the toolchain. So the split limits what a
+compromised toolchain can do with the key, since it never holds a token and can get signed only
+the images of the run it is in, but it does not stop it choosing what gets signed. finish checks
+that the main SoC's core holds the test key's public point, the key it checks coprocessor images
+with. For the code it builds, the signer relies on the repository's rules for what reaches the
+refs that may sign. `main` takes a reviewed pull request (only a repository admin may bypass it),
+and a tag ruleset on `refs/tags/v*` lets only a repository admin create, move or delete a `v*`
+tag. Only a run on reviewed code on `main`, or on a `v*` tag only an admin can create, ever signs.
+No job keeps a cache.
 
 The jobs run in the GitHub environment `test-key` (all but package and finish, which read only
 what the jobs before them report), which allows `main` and `v*` tags and has no reviewers. The

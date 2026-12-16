@@ -29,15 +29,17 @@
 # Any other image is then signed by python/tools/sign.py, for secure boot and
 # as a GBL, beside the .bin: <project>-<profile>.gbl and
 # <project>-<profile>-secureboot.s37. The signer is --key, else
-# NODESCALE_SIGNING_KEY, else
-# ~/.config/nodescale/keys/dev.pem (make one with `sign.py genkey`); a missing
-# key fails before anything is built. With --no-sign, nothing is signed and no
-# signer is read: the build compiles in the public key --public-key names, and
-# whatever holds the signer signs the image later (python/tools/sign.py's
-# extsign, sign-file, extsign-gbl and finish), so the build never holds it.
-# sign.py refuses a denylisted key in the
-# production profile and checks its output with gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
+# NODESCALE_SIGNING_KEY, else ~/.config/nodescale/keys/dev.pem (make one with
+# `sign.py genkey`); a missing key fails before anything is built. sign.py
+# refuses a denylisted key in the production profile and checks its output
+# with gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
 # package, which uv supplies when python3 lacks it.
+#
+# With --no-sign, nothing is signed and no signer is read: the build compiles
+# in the public key --public-key names, and whatever holds the signer signs the
+# image later (python/tools/sign.py's extsign, sign-file, extsign-gbl and
+# finish), so the build never holds it. The production profile refuses a
+# denylisted public key before anything is built, as sign.py refuses the signer.
 # Exits 0 when the image passes, 1 when the build fails or a check does, 2 on
 # a usage error.
 #
@@ -144,6 +146,13 @@ main() {
     if [[ "$no_sign" -eq 1 || -n "$public" ]]; then
         [[ "$no_sign" -eq 1 && -n "$public" ]] || { echo "secure_build: --no-sign and --public-key go together" >&2; usage; }
         [[ -f "$public" ]] || die "no public key at $public"
+        if [[ "$profile" == production ]]; then
+            local listed
+            listed=$(sign_py fingerprint "$public") || die "reading the public key $public failed"
+            case "$listed" in
+                *denylisted*) die "the production profile refuses this key: $listed" ;;
+            esac
+        fi
     elif [[ "$signs" -eq 1 ]]; then
         path=$(key_path "$key")
         if [[ -n "$path" && ! -f "$path" ]]; then

@@ -15,7 +15,9 @@
 #   key is under deploy/keys/release/ or on deploy/keys/refused.txt, so a dry run's manifest never
 #   installs. It verifies with the public key KMS returns, checked against the fingerprint in the
 #   RELEASE_KEY_FINGERPRINT variable. A manual run with dry_run off must run on a v<VERSION> or
-#   v<VERSION>-rc.<n> tag.
+#   v<VERSION>-rc.<n> tag. A dry run's sign job, too, gets a token only on a v* tag (the key's
+#   workload identity provider admits no other ref, below), so a dry run started from a branch
+#   builds and then stops at the sign job's Google sign-in.
 # - A release (not a dry run) fails in its plan job while deploy/keys/root/ holds fewer root keys
 #   than deploy/keys/threshold asks: install.sh refuses a default install from such a tree.
 #
@@ -279,8 +281,9 @@ jobs:
           tar -xzf uv.tgz --strip-components=1 -C bin uv-x86_64-unknown-linux-gnu/uv
           bin/uv venv --quiet --python python3.12 "$RUNNER_TEMP/venv"
           cd "$GITHUB_WORKSPACE"
-          # Every package the signer needs (cryptography included), each pinned with its hashes.
-          "$tools/bin/uv" pip install --quiet --require-hashes --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
+          # Every package the signer needs (cryptography included), each pinned with its hashes,
+          # and each a wheel: --no-build runs no package's build code in the job that can sign.
+          "$tools/bin/uv" pip install --quiet --require-hashes --no-build --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
 
       - name: The key that verifies
         run: |

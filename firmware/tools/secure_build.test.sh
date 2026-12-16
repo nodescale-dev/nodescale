@@ -22,8 +22,11 @@ fails=0
 fw="$tmp/firmware"
 mkdir -p "$fw/tools" "$fw/demo_app/demo_app_cmake" "$fw/demo_boot_app/demo_boot_app_cmake" "$fw/python/tools"
 cp "$here/secure_build.sh" "$here/bootloader_caps.py" "$fw/tools/"
+# Its `fingerprint` calls a key denylisted when the key file says so, as sign.py does for a
+# key on signing-denylist.txt.
 printf '%s\n' 'import sys' \
     'print(" ".join(sys.argv[1:]), file=open(__file__.replace("sign.py", "sign-args"), "a"))' \
+    'if sys.argv[1] == "fingerprint" and "denylisted" in open(sys.argv[2]).read(): print("0123  denylisted: a test key")' \
     > "$fw/python/tools/sign.py"
 # secure_build.sh runs sign.py under python3 when it has the cryptography package, and through
 # `uv run --with-requirements python/tools/requirements.txt` when it does not. The fake signer
@@ -149,6 +152,18 @@ if [[ -e "$fw/args" ]]; then
     echo "  FAIL: build.sh ran with no public key"
     fails=$((fails + 1))
 fi
+printf 'a denylisted public key' > "$tmp/denied.pub.pem"
+expect 1 "--no-sign in the production profile refuses a denylisted public key" \
+    env MODE=marker "$fw/tools/secure_build.sh" demo_app --profile production --no-sign --public-key "$tmp/denied.pub.pem"
+if [[ -e "$fw/args" ]]; then
+    echo "  FAIL: build.sh ran for a denylisted public key"
+    fails=$((fails + 1))
+else
+    echo "  ok: nothing is built for a denylisted public key"
+fi
+expect 0 "--no-sign in the test-key profile takes a denylisted public key" \
+    env MODE=marker "$fw/tools/secure_build.sh" demo_app --profile test-key --no-sign --public-key "$tmp/denied.pub.pem"
+rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
 expect 1 "a dev image (no marker) is refused" \
     env MODE=none "$fw/tools/secure_build.sh" demo_app --profile test-key
 expect 1 "a secure image holding the default Thread key is refused" \

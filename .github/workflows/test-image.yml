@@ -10,15 +10,19 @@
 #
 # Anyone with write access starts it by hand (on main or a v* tag), and every v* tag starts it.
 #
-# Only two jobs can reach the key, sign-boot and sign-gbl: they alone get an OIDC token, and
-# they run nothing but firmware/python/tools/sign.py, from a venv installed with
-# --require-hashes from deploy/release/requirements-kms.txt. Each signs the SHA-256 of files a
-# job before it made, after checking every file against the digests that job reported as its
-# outputs. The jobs that build and run the vendor toolchain (build, package, finish) have no
-# token: slt installs the SDK, the compilers and Commander by version and package revision, not
-# by hash, so none of that runs where it could sign. Commander makes the bytes to sign in two
-# rounds (the core's secure boot signature, then the GBL that carries the signed core), so the
-# signing alternates:
+# Only two jobs can reach the key, sign-boot and sign-gbl: they alone get an OIDC token. They
+# run no toolchain: only actions pinned to a commit, uv checked against its SHA-256, and
+# firmware/python/tools/sign.py from a venv of wheels installed with --require-hashes and
+# --no-build from deploy/release/requirements-kms.txt. Each signs the SHA-256 of files a job
+# before it made, after checking every file against the digests that job reported as its outputs
+# (scripts/release/artifact_digests.py). The jobs that run the vendor toolchain (build, package,
+# finish) have no token: slt installs the SDK, the compilers and Commander by version and package
+# revision, not by hash. That limits what a compromised toolchain can do with the key: it never
+# holds a token, and can get signed only the images of the run it is in. It does not stop it
+# choosing what is signed, since the build makes the bytes to sign and compiles in the public
+# key; the digests prove only that nothing changed between jobs, and finish checks that the core
+# holds the test key's public point. Commander makes the bytes to sign in two rounds (the core's
+# secure boot signature, then the GBL that carries the signed core), so the signing alternates:
 #
 #   build      builds each image for the test signer's public key, unsigned
 #              (secure_build.sh --no-sign), and Commander writes the secure boot bytes to sign
@@ -69,6 +73,9 @@ env:
   UV_PYTHON_DOWNLOADS: never
   # The images this workflow makes, by firmware/build.sh project name.
   PROJECTS: wp2_fg25_app wp2_mg24_app
+  # The ones whose core compiles in the signer's public key, to check coprocessor images with
+  # (firmware/cmake/secure_profile.cmake, secure_profile_radio_check).
+  KEY_IN_CORE: wp2_fg25_app
   PROFILE: test-key
 
 jobs:
@@ -183,7 +190,9 @@ jobs:
           set -euo pipefail
           boot="$RUNNER_TEMP/boot"; work="$RUNNER_TEMP/work"; mkdir -p "$boot" "$work"
           for p in $PROJECTS; do
+            # Where secure_build.sh finds the image: the project's own cmake folder, else any.
             s37="$(find firmware ports -path "*/${p}_cmake/build/release/$p.s37" -print -quit 2>/dev/null || true)"
+            [[ -n "$s37" ]] || s37="$(find firmware ports -path "*_cmake/build/release/$p.s37" -print -quit 2>/dev/null || true)"
             [[ -n "$s37" ]] || { echo "::error::no $p.s37"; exit 1; }
             uv run --quiet --no-project --with-requirements firmware/python/tools/requirements.txt \
               python firmware/python/tools/sign.py extsign "$s37" --work "$work/$p"
@@ -192,10 +201,8 @@ jobs:
           done
           cp "$RUNNER_TEMP/test-key.pub.pem" "$work/"
           tar -C "${COMMANDER_HOME%/*}" -cf "$work/commander.tar" "${COMMANDER_HOME##*/}"
-          digests() { # <output> <folder>: each file's SHA-256, as a job output
-            local end; end="END_$(openssl rand -hex 8)"
-            { echo "$1<<$end"; (cd "$2" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
-          }
+          # Each file's SHA-256, as job outputs the next jobs check what they take against.
+          digests() { echo "$1=$(python3 -I scripts/release/artifact_digests.py list "$2")" >> "$GITHUB_OUTPUT"; }
           digests boot "$boot"
           digests work "$work"
 
@@ -264,25 +271,12 @@ jobs:
           path: ${{ runner.temp }}/in
 
       - name: Each file is the one the job before reported
-        # DIR must hold exactly the files DIGESTS lists, each with its SHA-256.
+        # DIR must hold exactly the files DIGESTS lists, each with its SHA-256
+        # (scripts/release/artifact_digests.py).
         env:
           DIR: ${{ runner.temp }}/in
           DIGESTS: ${{ needs.build.outputs.boot }}
-        run: &check-digests |
-          set -euo pipefail
-          [[ -n "$DIGESTS" ]] || { echo "::error::the job before reported no digests for $DIR"; exit 1; }
-          want="$(mktemp)"
-          printf '%s\n' "$DIGESTS" > "$want"
-          listed="$(awk '{ print $2 }' "$want" | LC_ALL=C sort)"
-          held="$(cd "$DIR" && find . -type f | LC_ALL=C sort)"
-          if [[ "$listed" != "$held" ]]; then
-            echo "::error::$DIR does not hold exactly the files the job before reported"
-            diff <(echo "$listed") <(echo "$held") || true
-            exit 1
-          fi
-          (cd "$DIR" && sha256sum --check --strict --quiet "$want") \
-            || { echo "::error::a file in $DIR is not the one the job before reported"; exit 1; }
-          echo "$(wc -l < "$want") file(s) in $DIR match the digests reported"
+        run: &check-digests python3 -I scripts/release/artifact_digests.py check "$DIR"
 
       - name: Signer's Python
         run: &signer-python |
@@ -293,8 +287,9 @@ jobs:
           tar -xzf uv.tgz --strip-components=1 -C bin uv-x86_64-unknown-linux-gnu/uv
           bin/uv venv --quiet --python /usr/bin/python3.12 "$RUNNER_TEMP/venv"
           cd "$GITHUB_WORKSPACE"
-          # Every package the signer needs (cryptography included), each pinned with its hashes.
-          "$tools/bin/uv" pip install --quiet --require-hashes --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
+          # Every package the signer needs (cryptography included), each pinned with its hashes,
+          # and each a wheel: --no-build runs no package's build code here.
+          "$tools/bin/uv" pip install --quiet --require-hashes --no-build --python "$RUNNER_TEMP/venv/bin/python" -r deploy/release/requirements-kms.txt
           "$RUNNER_TEMP/venv/bin/python" -I -c 'import cryptography, google.cloud.kms'
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -332,8 +327,7 @@ jobs:
             "$RUNNER_TEMP/venv/bin/python" -I firmware/python/tools/sign.py sign-file "$RUNNER_TEMP/in/$p/$IN" \
               --key "gcpkms:$TEST_KMS_KEY_VERSION" --profile "$PROFILE" --out "$out/$p/$OUT"
           done
-          end="END_$(openssl rand -hex 8)"
-          { echo "sigs<<$end"; (cd "$out" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
+          echo "sigs=$(python3 -I scripts/release/artifact_digests.py list "$out")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -414,10 +408,8 @@ jobs:
             mkdir -p "$gbl/$p"
             cp "$work/$p/image.gbl.extsign" "$gbl/$p/"
           done
-          digests() { # <output> <folder>: each file's SHA-256, as a job output
-            local end; end="END_$(openssl rand -hex 8)"
-            { echo "$1<<$end"; (cd "$2" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); echo "$end"; } >> "$GITHUB_OUTPUT"
-          }
+          # Each file's SHA-256, as job outputs the next jobs check what they take against.
+          digests() { echo "$1=$(python3 -I scripts/release/artifact_digests.py list "$2")" >> "$GITHUB_OUTPUT"; }
           digests gbl "$gbl"
           digests work "$work"
 
@@ -570,12 +562,16 @@ jobs:
             # gbl.py shares no code with sign.py: the GBL's signature, and the core's secure
             # boot signature inside it, as a bootloader holding this key checks them.
             py firmware/python/tools/gbl.py verify "$gbl" --key "$pem"
-            # The signed image for flashing over a debugger: the same secure boot check.
-            py - "$s37" "$pem" <<'PY'
+            # The signed image for flashing over a debugger: the same secure boot check, and in
+            # a core that checks coprocessor images, the test key's point (X then Y) among its
+            # bytes, as the key header writes it.
+            key_in_core=false
+            [[ " $KEY_IN_CORE " != *" $p "* ]] || key_in_core=true
+            py - "$s37" "$pem" "$key_in_core" <<'PY'
           import os, sys
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "firmware", "python", "tools"))
           import gbl
-          path, pem = sys.argv[1], sys.argv[2]
+          path, pem, key_in_core = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
           chunks = {}
           with open(path) as f:
               for line in f:
@@ -592,11 +588,17 @@ jobs:
           image = bytearray(b"\xff" * (max(a + len(d) for a, d in chunks.items()) - start))
           for a, d in chunks.items():
               image[a - start : a - start + len(d)] = d
+          key = gbl.load_public_key(open(pem, "rb").read())
           try:
-              gbl.check_secure_boot(start, bytes(image), gbl.load_public_key(open(pem, "rb").read()))
+              gbl.check_secure_boot(start, bytes(image), key)
           except gbl.GblError as e:
               sys.exit(f"{path}: {e}")
           print(f"{path}: ok (secure boot signature verifies)")
+          if key_in_core:
+              n = key.public_numbers()
+              if n.x.to_bytes(32, "big") + n.y.to_bytes(32, "big") not in image:
+                  sys.exit(f"{path}: the test key is not the key compiled into this core")
+              print(f"{path}: ok (the test key is the key compiled in)")
           PY
           done
           ls -l "$out"
