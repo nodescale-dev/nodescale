@@ -30,7 +30,8 @@ KEY_ALGORITHMS: Mapping[str, Literal["ed25519", "p256"]] = {SITE_KEY_PURPOSE: "p
 #: Site keys the gateway refuses to sign with, because their private half is public: anyone
 #: could sign a bundle a node that trusts one installs. The same fingerprints as the firmware
 #: signing tools' denylist (``firmware/python/tools/signing-denylist.txt``), which a test holds
-#: this to; the gateway image does not carry the firmware tools.
+#: this to, but for the test signer's key: its private half never leaves its KMS, so it can
+#: never be a gateway's site key. The gateway image does not carry the firmware tools.
 DENYLISTED_SITE_KEYS: Mapping[str, str] = {
     "1a7056b7ab436f12a439ff81470608281493dc86ff208a0f4d130330cf4dc73c": "the GBL vectors' committed test key",
     "75046b048b694fb62dd491496151ced1907fdd2f6a7748c12cd96caa2f7b20fa": "the bundle vectors' earlier site key",
