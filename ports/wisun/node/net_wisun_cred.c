@@ -40,6 +40,7 @@
 #include "app_log.h"
 #include "cli.h"
 #include "core_port.h"
+#include "em_device.h"
 #include "log_ring.h"
 #include "net_wisun_cred_policy.h"
 #include "nv_keys.h"
@@ -51,6 +52,18 @@
 // (its sli_psa_crypto.h).
 #define WISUN_CRED_KEY_ID      ((psa_key_id_t)0x00100001UL)
 #define WISUN_CRED_KEY_ALG     PSA_ALG_ECDSA(PSA_ALG_SHA_256)
+// Where the key is kept. A part with Secure Vault High keeps it wrapped by its
+// secure engine's device-unique key, so its NVM3 object never holds the key in
+// the clear; any other part keeps it as a plain NVM3 object (Security.md).
+#if defined(_SILICON_LABS_SECURITY_FEATURE) \
+    && (_SILICON_LABS_SECURITY_FEATURE == _SILICON_LABS_SECURITY_FEATURE_VAULT)
+#include "sl_psa_values.h"
+#define WISUN_CRED_KEY_LOCATION SL_PSA_KEY_LOCATION_WRAPPED
+#else
+#define WISUN_CRED_KEY_LOCATION PSA_KEY_LOCATION_LOCAL_STORAGE
+#endif
+#define WISUN_CRED_KEY_LIFETIME \
+  PSA_KEY_LIFETIME_FROM_PERSISTENCE_AND_LOCATION(PSA_KEY_PERSISTENCE_DEFAULT, WISUN_CRED_KEY_LOCATION)
 // A DER of WISUN_CRED_DER_MAX bytes as PEM: 64 base64 characters a line, the
 // armour lines and the NUL.
 #define WISUN_CRED_PEM_MAX     1460u
@@ -98,9 +111,12 @@ static bool s_refusal_told;
 
 // ------------------------------------------------------------------ the key
 
+// The stack checks type, size, algorithm and usage; the location is this
+// node's own rule, so a part that can wrap the key never uses a plain one.
 static bool key_attr_usable(const psa_key_attributes_t *attr)
 {
-  return psa_get_key_type(attr) == PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)
+  return psa_get_key_lifetime(attr) == WISUN_CRED_KEY_LIFETIME
+         && psa_get_key_type(attr) == PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)
          && psa_get_key_bits(attr) == 256
          && psa_get_key_algorithm(attr) == WISUN_CRED_KEY_ALG
          && (psa_get_key_usage_flags(attr) & PSA_KEY_USAGE_SIGN_HASH) != 0;
@@ -120,7 +136,8 @@ static bool key_stored(bool *usable)
   return st == PSA_SUCCESS;
 }
 
-// A key the stack would refuse counts as none: `cred csr` makes it again.
+// A key the stack would refuse, or kept in the other form, counts as none:
+// `cred csr` makes it again.
 static bool key_present(void)
 {
   bool usable = false;
@@ -459,12 +476,12 @@ static const char *make_key(void)
     return NULL;
   }
   if (key_stored(NULL) && psa_destroy_key(WISUN_CRED_KEY_ID) != PSA_SUCCESS) {
-    return "could not remove a device key the stack would refuse";
+    return "could not remove a device key this node does not use";
   }
   psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
   psa_key_id_t id = 0;
   psa_set_key_id(&attr, WISUN_CRED_KEY_ID);
-  psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_PERSISTENT);
+  psa_set_key_lifetime(&attr, WISUN_CRED_KEY_LIFETIME);
   psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
   psa_set_key_bits(&attr, 256);
   psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE

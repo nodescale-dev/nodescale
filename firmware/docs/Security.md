@@ -175,7 +175,8 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   a node's USB, and warns when the network still uses the default key.
 - **Does not cover:** a captured node. Its flash holds the Thread network key, or the Wi-SUN
   node's own key and certificate, readable over a debug cable unless debug is locked; with them,
-  anyone joins the mesh as that node. Wi-SUN nodes also share the mesh's group keys, so one node's
+  anyone joins the mesh as that node. Where the part can wrap the Wi-SUN key (see below), its
+  flash holds the key only wrapped, but the running node still signs with it. Wi-SUN nodes also share the mesh's group keys, so one node's
   credentials read every node's frames. Nothing on a node revokes a certificate: refusing one
   node's certificate is the border router's to do, and without that, recovering from a captured
   Wi-SUN node means a new site CA and enrolling every node again. There is no way to rotate the
@@ -195,8 +196,17 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
 ### On the reference implementation
 
 The node's key is a persistent PSA key that the Wi-SUN stack is given by its id
-(`sl_wisun_set_device_private_key_id`). On the reference node's part PSA keeps it as an NVM3
-object in plain form, so a debug cable reads it unless debug is locked (`board:debug-lock`).
+(`sl_wisun_set_device_private_key_id`). Where PSA keeps it depends on the part's Secure Vault
+level, which the build reads from the part's device header:
+
+- **Secure Vault Mid** (the WP2's part): a plain NVM3 object, so a debug cable reads it unless
+  debug is locked (`board:debug-lock`). Lock debug on every secure node that leaves the owner's
+  hands.
+- **Secure Vault High** (the dev kit's part): an NVM3 object wrapped by the part's secure engine
+  with a key unique to that part, so a debug cable reads only the wrapped form, which no other
+  part can use. The stack's key check reads the key's type, size, algorithm and usage, not its
+  location, and signs through PSA, so it takes a wrapped key by its id as it takes a plain one.
+  The node counts a key stored in the other form as no key, and `cred csr` makes it again.
 
 ## 9. What holds the gateway, or the mesh, can still do
 
@@ -299,7 +309,11 @@ the board it names. None is marked done anywhere until then.
   its site CA refuses a node on the demonstration chain. `cred wipe` takes the node off the mesh,
   `cred` then shows `state=none key=no`, and `nv reset` leaves `state=none` too. A stack that
   refuses the cache clear or the credential keeps the node off the mesh, `cred` shows
-  `stack=cache:` or the refused call, and the install is tried again every minute.
+  `stack=cache:` or the refused call, and the install is tried again every minute. An enrolled
+  node given another CA (`cred put ca` and `cred put cert` for a certificate under that CA, then
+  `cred apply`) does not rejoin the network that trusts only the old CA, and stays off it. On a
+  dev kit (Secure Vault High) the node makes its key wrapped, the stack takes it, and the node
+  enrols and joins as the WP2 does.
 - `board:thread-join-string`: a Thread node joins with the dataset typed at its USB, and a node
   with the default key cannot join.
 - `board:lockdown-radio-path`: on the real radio path, a secure build refuses code-changing
