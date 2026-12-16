@@ -166,7 +166,10 @@ expect 0 "--no-sign in the test-key profile takes a denylisted public key" \
 rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
 # The real sign.py and its denylist: the test signer's public key is refused in production, so
 # no production image is ever built to trust it, and taken in the test-key profile.
+# On a host whose python3 lacks cryptography, secure_build.sh runs it through uv with the
+# requirements beside it: the real ones, for these cases.
 real_sign="$here/../python/tools/sign.py"
+cp "$here/../python/tools/requirements.txt" "$fw/python/tools/requirements.txt"
 signer_pub="$here/../python/tests/vectors/test-signer.pub.pem"
 out=$(env MODE=marker SIGN_PY="$real_sign" "$fw/tools/secure_build.sh" demo_app --profile production \
     --no-sign --public-key "$signer_pub" 2>&1); got=$?
@@ -192,6 +195,7 @@ else
     fails=$((fails + 1))
 fi
 rm -f "$fw/python/tools/sign-args" "$fw/args" "$fw/header"
+printf '# the fake sign.py needs no package\n' > "$fw/python/tools/requirements.txt"
 expect 1 "a dev image (no marker) is refused" \
     env MODE=none "$fw/tools/secure_build.sh" demo_app --profile test-key
 expect 1 "a secure image holding the default Thread key is refused" \
