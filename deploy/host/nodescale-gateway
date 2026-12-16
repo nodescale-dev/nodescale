@@ -64,8 +64,9 @@
 #           (root). The work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
 # rotate-ca gives the Wi-SUN network a new site CA and border router certificate, keeping the old
 #           ones in wsbrd/site-ca.retired-<time>/ (wsbrd/site-ca.sh --rotate). Restart wisun-br to
-#           take them (`docker compose restart wisun-br` in NODESCALE_DIR; the mesh re-forms),
-#           enrol every node again, then delete the retired folder. Run as root.
+#           take them (`docker compose restart wisun-br` in NODESCALE_DIR): it clears the node keys
+#           it stored under the old CA, so the mesh re-forms and admits only nodes enrolled under
+#           the new one. Enrol every node again, then delete the retired folder. Run as root.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
 # service involved. A release is a manifest: a version and, for each image, a digest. It is
@@ -1671,11 +1672,18 @@ cmd_enrol() {
 
 # rotate-ca: see the header.
 cmd_rotate_ca() {
-    local sh="$DIR/wsbrd/site-ca.sh"
+    local sh="$DIR/wsbrd/site-ca.sh" old_sum=""
     [ $# = 0 ] || usage
     [ -f "$sh" ] || { say "no $sh: this gateway has no Wi-SUN site CA (install.sh --radio wisun makes one)"; exit 2; }
+    # The CA wsbrd stored its node keys under, for its entrypoint to see the change at the next
+    # start and clear them, even when the storage was never stamped.
+    if [ -d "$DIR/wsbrd/storage" ] && [ -r "$DIR/wsbrd/config/ca_cert.pem" ]; then
+        old_sum="$(openssl dgst -sha256 -r < "$DIR/wsbrd/config/ca_cert.pem" | cut -d' ' -f1)"
+    fi
     bash "$sh" --rotate "$DIR/wsbrd/config" "$DIR/wsbrd/site-ca" || exit $?
-    say "restart the border router to take the new CA (cd $DIR && docker compose restart wisun-br; the mesh re-forms), then enrol every node with $PROG enrol"
+    [ -z "${old_sum:-}" ] || printf '%s\n' "$old_sum" > "$DIR/wsbrd/storage/ca-cert-sha256" ||
+        { say "could not stamp $DIR/wsbrd/storage with the old CA: clear it by hand before restarting wisun-br"; exit 1; }
+    say "to restart it: cd $DIR && docker compose restart wisun-br (the mesh re-forms); then $PROG enrol each node"
 }
 
 main() {

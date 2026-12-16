@@ -12,6 +12,8 @@
 #     wsbrd is given the config folder's own file when it is there; when one is not, the
 #     entrypoint names the missing ones and idles, starting no wsbrd. One the configuration
 #     names is left alone.
+#   - The storage is stamped with the SHA-256 of the CA wsbrd is given; a different CA clears it
+#     (all but the network name) before wsbrd starts, and storage with no stamp is kept.
 #   - Which value counts: `-o name=value` wins over the -F file, the file's last line wins, and
 #     text after # is a comment.
 #
@@ -137,6 +139,58 @@ if [ -e "$TMP/named/args" ] && ! grep -q '^key=\|^certificate=\|^authority=' "$T
     pass "credentials the configuration names are left to wsbrd"
 else
     fail "named credentials: $(tr '\n' ' ' < "$TMP/named/args" 2> /dev/null) / $(cat "$TMP/named/out")"
+fi
+
+# --- the CA the stored node keys were made under ---
+# run_store <dir>: as run, with the storage in <dir>/storage.
+run_store() {
+    local dir="$1"
+    env PATH="$dir/bin:$PATH" WSBRD_STORAGE="$dir/storage" \
+        "$SCRIPT_DIR/run_timeout.sh" 20 bash "$ENTRYPOINT" -F "$dir/config/wsbrd.conf" > "$dir/out" 2>&1 || true
+}
+fake "$TMP/ca"
+: > "$TMP/ca/dev/ttyRCP"
+own_creds "$TMP/ca"
+echo "CA one" > "$TMP/ca/config/ca_cert.pem"
+mkdir -p "$TMP/ca/storage/sub"
+echo keys > "$TMP/ca/storage/br-info"; echo keys > "$TMP/ca/storage/sub/node"; echo net > "$TMP/ca/storage/network-name"
+sum_one="$(sha256sum < "$TMP/ca/config/ca_cert.pem" | cut -d' ' -f1)"
+run_store "$TMP/ca"
+if [ -e "$TMP/ca/args" ] && [ -f "$TMP/ca/storage/br-info" ] && [ -f "$TMP/ca/storage/sub/node" ] \
+    && [ "$(cat "$TMP/ca/storage/ca-cert-sha256")" = "$sum_one" ]; then
+    pass "storage with no CA stamp: kept, and stamped with the CA's SHA-256"
+else
+    fail "first stamp: $(ls -R "$TMP/ca/storage") / $(cat "$TMP/ca/out")"
+fi
+rm -f "$TMP/ca/args"
+run_store "$TMP/ca"
+if [ -e "$TMP/ca/args" ] && [ -f "$TMP/ca/storage/br-info" ] && ! grep -q "clearing" "$TMP/ca/out"; then
+    pass "the same CA: the storage is kept"
+else
+    fail "same CA: $(ls -R "$TMP/ca/storage") / $(cat "$TMP/ca/out")"
+fi
+echo "CA two" > "$TMP/ca/config/ca_cert.pem"
+rm -f "$TMP/ca/args"
+run_store "$TMP/ca"
+if [ -e "$TMP/ca/args" ] && [ ! -e "$TMP/ca/storage/br-info" ] && [ ! -e "$TMP/ca/storage/sub" ] \
+    && [ "$(cat "$TMP/ca/storage/network-name")" = net ] \
+    && [ "$(cat "$TMP/ca/storage/ca-cert-sha256")" = "$(sha256sum < "$TMP/ca/config/ca_cert.pem" | cut -d' ' -f1)" ] \
+    && grep -q "clearing wsbrd's storage" "$TMP/ca/out"; then
+    pass "a different CA: the stored node keys are cleared before wsbrd starts (the network name kept), and the new CA stamped"
+else
+    fail "new CA: $(ls -R "$TMP/ca/storage") / $(cat "$TMP/ca/out")"
+fi
+fake "$TMP/canamed"
+: > "$TMP/canamed/dev/ttyRCP"
+own_creds "$TMP/canamed"
+echo "site CA" > "$TMP/canamed/site-ca.pem"
+echo "authority = $TMP/canamed/site-ca.pem" >> "$TMP/canamed/config/wsbrd.conf"
+mkdir -p "$TMP/canamed/storage"
+run_store "$TMP/canamed"
+if [ "$(cat "$TMP/canamed/storage/ca-cert-sha256" 2> /dev/null)" = "$(sha256sum < "$TMP/canamed/site-ca.pem" | cut -d' ' -f1)" ]; then
+    pass "a CA the configuration names is the one stamped"
+else
+    fail "named CA stamp: $(cat "$TMP/canamed/storage/ca-cert-sha256" 2> /dev/null) / $(cat "$TMP/canamed/out")"
 fi
 
 echo ""

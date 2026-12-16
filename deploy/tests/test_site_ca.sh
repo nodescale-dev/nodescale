@@ -177,6 +177,9 @@ out="$(node_csr "$N/key" "$EUI" | bash "$CA_SH" --sign-node "$A" --eui 0011AABBC
 check "--eui matching the request (in either case): signed" '[ "$code" = 0 ] && grep -q "^cred apply$" <<< "$out"'
 check "an upper-case EUI-64 subject is signed too" \
   'node_csr "$N/key" 0011AABBCCDDEEFF | bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force > /dev/null 2>&1'
+check "console text naming cred csr (the node's own \"cred csr first\") is not a request" \
+  'printf "error: no device key (cred csr first)\r\nnode> cred csr\r\n%s\r\n" "$good" |
+   bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force 2> /dev/null | grep -q "^cred apply$"'
 check "a reply with bare CR line ends: signed" \
   'printf "node> cred csr\r%s\rnode> " "$good" | bash "$CA_SH" --sign-node "$A" --eui "$EUI" --force 2> /dev/null | grep -q "^cred apply$"'
 asks="csr $(openssl req -new -key "$N/key" -subj "/CN=$EUI" -addext "basicConstraints = critical, CA:TRUE" \
@@ -284,6 +287,20 @@ rebuild cert "$out" "$X/new.der" && openssl x509 -inform DER -in "$X/new.der" -o
 check "the node enrols again under the new CA, without --force" \
   '[ "$code" = 0 ] && openssl verify -CAfile "$X/ca/ca.pem" "$X/new.pem" > /dev/null'
 
+# A rotation that cannot make the new CA changes nothing.
+F="$TMP/fail"
+mkdir -p "$F/config" "$F/bin"
+bash "$CA_SH" "$F/config" "$F/ca" > /dev/null 2>&1
+real_openssl="$(command -v openssl)"
+printf '#!/bin/sh\n[ "$1" = genpkey ] && exit 1\nexec "%s" "$@"\n' "$real_openssl" > "$F/bin/openssl"
+chmod +x "$F/bin/openssl"
+before="$(cd "$F" && find . -type f -exec cksum {} + | sort)"
+out="$(PATH="$F/bin:$PATH" bash "$CA_SH" --rotate "$F/config" "$F/ca" 2>&1)"; code=$?
+check "--rotate when a new key cannot be made: exit 1, saying nothing changed, the CA and config as they were" \
+  '[ "$code" = 1 ] && grep -q "nothing changed" <<< "$out" &&
+   [ "$(cd "$F" && find . -type f ! -path "./bin/*" -exec cksum {} + | sort)" = "$(grep -v "./bin/" <<< "$before")" ] &&
+   [ -z "$(ls -d "$F"/ca.retired-* 2> /dev/null)" ]'
+
 Y="$TMP/own"
 mkdir -p "$Y/config"
 bash "$CA_SH" "$Y/config" "$Y/ca" > /dev/null 2>&1
@@ -335,7 +352,12 @@ out="$(NODESCALE_DIR="$G" bash "$GW_CMD" enrol --eui "$OTHER" <<< "$other" 2>&1)
 check "nodescale-gateway enrol under a CA that issued the shared device key: refused, naming rotate-ca" \
   '[ "$code" = 1 ] && grep -q "rotate-ca first" <<< "$out" && ! grep -q "^cred" <<< "$out" &&
    [ "$(wc -l < "$G/wsbrd/site-ca/issued.txt")" = "$lines_before" ]'
+mkdir -p "$G/wsbrd/storage"
+old_sum="$(openssl dgst -sha256 -r < "$G/wsbrd/config/ca_cert.pem" | cut -d' ' -f1)"
 out="$(NODESCALE_DIR="$G" bash "$GW_CMD" rotate-ca 2>&1)"; code=$?
+check "nodescale-gateway rotate-ca stamps wsbrd's storage with the old CA, so its next start clears the node keys" \
+  '[ "$(cat "$G/wsbrd/storage/ca-cert-sha256")" = "$old_sum" ] &&
+   [ "$old_sum" != "$(openssl dgst -sha256 -r < "$G/wsbrd/config/ca_cert.pem" | cut -d" " -f1)" ]'
 check "nodescale-gateway rotate-ca: a new CA wsbrd trusts, the old one retired, and it says to restart wisun-br" \
   '[ "$code" = 0 ] && ! cmp -s "$G/wsbrd/site-ca/ca.pem" "$A/ca.pem" && cmp -s "$G/wsbrd/site-ca/ca.pem" "$G/wsbrd/config/ca_cert.pem" &&
    [ ! -e "$G/wsbrd/site-ca/node" ] && [ -e "$(ls -d "$G"/wsbrd/site-ca.retired-*)/node" ] &&

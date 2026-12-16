@@ -313,7 +313,8 @@ the board it names. None is marked done anywhere until then.
   node given another CA (`cred put ca` and `cred put cert` for a certificate under that CA, then
   `cred apply`) does not rejoin the network that trusts only the old CA, and stays off it. On a
   dev kit (Secure Vault High) the node makes its key wrapped, the stack takes it, and the node
-  enrols and joins as the WP2 does.
+  enrols and joins as the WP2 does. After `nodescale-gateway rotate-ca` and a restart of `wisun-br`, a node that
+  had joined under the old CA does not rejoin until it is enrolled under the new one.
 - `board:thread-join-string`: a Thread node joins with the dataset typed at its USB, and a node
   with the default key cannot join.
 - `board:lockdown-radio-path`: on the real radio path, a secure build refuses code-changing

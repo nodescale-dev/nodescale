@@ -9,8 +9,8 @@
 # Arguments are wsbrd's own (compose.yml passes `-F /config/wsbrd.conf`); settings given as
 # `-o name=value` win over the file's.
 #
-# Two things happen before wsbrd starts, so a gateway with no radio, or one not yet given its
-# own certificates, still runs:
+# Three things happen before wsbrd starts. The first two let a gateway with no radio, or one not
+# yet given its own certificates, still run:
 #
 #   - No radio. When the serial device wsbrd would open (uart_device) does not exist, the
 #     container logs "no radio device at <path>; idle" and waits for a stop signal, exiting 0,
@@ -22,6 +22,8 @@
 #     container logs which and idles: the image holds no credentials of its own, since any it
 #     shipped would be everyone's. install.sh --radio wisun makes the network's own with
 #     wsbrd/site-ca.sh (README.md). One the configuration names is left to wsbrd.
+#   - A new CA. The storage (WSBRD_STORAGE) is stamped with the CA's SHA-256, and a different CA
+#     clears it, so no node rejoins on keys it got under the old one.
 
 set -euo pipefail
 
@@ -112,6 +114,23 @@ for pair in key:br_key.pem certificate:br_cert.pem authority:ca_cert.pem; do
 done
 if [ -n "$missing" ]; then
     idle "no${missing} in $conf_dir: the network has no credentials of its own (make them with site-ca.sh, README.md)"
+fi
+
+# The storage holds each joined node's keys (PMK, PTK) and the mesh's group keys, so a node in it
+# rejoins without showing a certificate again. Under a new CA that would let in every node the
+# old one admitted, so the storage is stamped with the SHA-256 of the CA file wsbrd is given,
+# and a different one clears it before wsbrd starts; every node then joins again with a
+# certificate the new CA signed. With no stamp yet, the storage is kept and stamped.
+# (nodescale-gateway rotate-ca writes the old CA's stamp, so a rotation clears it either way.)
+CA_STAMP="$WSBRD_STORAGE/ca-cert-sha256"
+ca="$(setting authority "$@")"
+if [ -r "$ca" ] && [ -d "$WSBRD_STORAGE" ]; then
+    ca_sum="$(sha256sum < "$ca" | cut -d' ' -f1)"
+    if [ -f "$CA_STAMP" ] && [ "$(cat "$CA_STAMP")" != "$ca_sum" ]; then
+        log "the CA ($ca) is not the one the stored node keys were made under: clearing wsbrd's storage"
+        find "$WSBRD_STORAGE" -mindepth 1 -maxdepth 1 ! -name network-name -exec rm -rf {} +
+    fi
+    printf '%s\n' "$ca_sum" > "$CA_STAMP"
 fi
 
 echo "Starting wsbrd in background..."

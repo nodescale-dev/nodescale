@@ -161,14 +161,26 @@ rotate() {
     die "$config_dir/ca_cert.pem is not the CA in $ca_dir: that authority is someone's own; rotate it yourself"
   retired="$ca_dir.retired-$(date -u +%Y%m%dT%H%M%SZ)"
   [ ! -e "$retired" ] || die "$retired already exists"
+  # The new CA and border router credentials are made first, so a failure changes nothing.
+  # (Called where set -e does not reach into it, so the result is checked, not the status.)
+  make_network "$work/new-config" "$work/new-ca" > /dev/null || true
+  [ -s "$work/new-ca/ca.key" ] && [ -s "$work/new-config/br_key.pem" ] &&
+    cmp -s "$work/new-config/ca_cert.pem" "$work/new-ca/ca.pem" &&
+    openssl verify -CAfile "$work/new-ca/ca.pem" "$work/new-config/br_cert.pem" > /dev/null 2>&1 ||
+    die "could not make a new CA; nothing changed"
   mv "$ca_dir" "$retired"
   chmod 700 "$retired"
   for f in br_key.pem br_cert.pem ca_cert.pem; do
     [ ! -e "$config_dir/$f" ] || mv "$config_dir/$f" "$retired/$f"
   done
   say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
-  make_network "$config_dir" "$ca_dir"
-  say "restart the Wi-SUN border router to take the new CA, then enrol every node again"
+  mv "$work/new-ca" "$ca_dir" &&
+    install -m 600 "$work/new-config/br_key.pem" "$config_dir/br_key.pem" &&
+    install -m 644 "$work/new-config/br_cert.pem" "$config_dir/br_cert.pem" &&
+    install -m 644 "$work/new-config/ca_cert.pem" "$config_dir/ca_cert.pem" ||
+    die "could not install the new CA in $ca_dir and $config_dir; the old ones are in $retired"
+  say "a new site CA: $ca_dir/ca.pem, and the border router's credentials under it in $config_dir"
+  say "restart the Wi-SUN border router to take the new CA (it clears the node keys it stored under the old one), then enrol every node again"
 }
 
 # key_fingerprint CSR: the SHA-256 of the request's public key (DER SubjectPublicKeyInfo).
@@ -190,9 +202,11 @@ sign_node() {
     die "$ca_dir/ca.pem is not a self-signed CA certificate, the only anchor a node takes"
   [ "$(wc -c < "$work/ca.der")" -le "$NODE_DER_MAX" ] || die "$ca_dir/ca.pem is larger than the $NODE_DER_MAX bytes a node stores"
 
-  lines="$(tr '\r' '\n' | grep -Eo 'csr [A-Za-z0-9+/]+={0,2}' || true)"
+  # A whole line: the node prints its reply on a line of its own, and other console text (its
+  # own "cred csr first", say) is not a request.
+  lines="$(tr '\r' '\n' | sed -En 's/^[[:space:]]*(csr [A-Za-z0-9+\/]+={0,2})[[:space:]]*$/\1/p')"
   [ -n "$lines" ] || die "no 'csr <base64>' line on standard input (the node's reply to cred csr)"
-  [ "$(wc -l <<< "$lines")" = 1 ] || die "more than one 'csr' line on standard input: give only the node's latest reply"
+  [ "$(wc -l <<< "$lines")" -eq 1 ] || die "more than one 'csr' line on standard input: give only the node's latest reply"
   line="$lines"
   b64="${line#csr }"
   printf '%s' "$b64" | openssl base64 -d -A -out "$work/csr.der" 2> /dev/null && [ -s "$work/csr.der" ] ||
