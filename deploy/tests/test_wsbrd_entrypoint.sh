@@ -207,6 +207,13 @@ else
     fail "named CA stamp: $(cat "$TMP/canamed/storage/ca-cert-sha256" 2> /dev/null) / $(cat "$TMP/canamed/out")"
 fi
 
+echo "storage_prefix = $TMP/canamed/storage/br-" >> "$TMP/canamed/config/wsbrd.conf"
+run_store "$TMP/canamed"
+if ! grep -q "WARNING: wsbrd stores node keys under storage_prefix" "$TMP/canamed/out"; then
+    pass "a storage_prefix inside the storage folder: no warning"
+else
+    fail "storage_prefix inside: $(cat "$TMP/canamed/out")"
+fi
 echo "storage_prefix = /srv/elsewhere/" >> "$TMP/canamed/config/wsbrd.conf"
 run_store "$TMP/canamed"
 if grep -q "WARNING: wsbrd stores node keys under storage_prefix /srv/elsewhere/" "$TMP/canamed/out"; then

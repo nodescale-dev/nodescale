@@ -18,14 +18,17 @@
 #     SHA-256 of the node's public key. The certificate is marked no CA.
 #   - It refuses a request that does not verify, a key that is not P-256, a subject that is not an
 #     EUI-64, an EUI-64 other than --eui's, input with no request or two, a CA it cannot read or a
-#     node cannot take, a CA that once issued the device key every node shared (node/), an EUI-64
-#     it already signed for (unless --force), and a certificate it cannot record; --eui is
-#     required; it copies no extension a request asks for.
+#     node cannot take, a CA that once issued the device key every node shared (node/), a CA not
+#     marked for per-node enrolment (per-node-only, holding that CA's SHA-256: missing, or
+#     another CA's), an EUI-64 it already signed for (unless --force), and a certificate it
+#     cannot record; --eui is required; it copies no extension a request asks for. A CA it makes
+#     is marked; one it issues under but did not make is not.
 #   - --rotate retires the CA, its record, node/ and the border router's files into one 0700
-#     folder and makes a new CA and border router certificate; it refuses when wsbrd trusts
-#     another CA.
+#     folder and makes a new, marked CA and border router certificate; a failure on the way puts
+#     the old ones back; it refuses when wsbrd trusts another CA or wsbrd.conf names its own.
 #   - nodescale-gateway enrol signs under the installed site CA, and refuses when the border
-#     router trusts another or the CA once issued the shared device key; rotate-ca rotates it.
+#     router trusts another, wsbrd.conf names its own credentials, or the CA is not marked;
+#     rotate-ca rotates it, refusing as enrol does.
 #   - No key is printed.
 #
 #     bash deploy/tests/test_site_ca.sh
@@ -95,10 +98,12 @@ check "all three present: exit 0, kept unchanged" '[ "$code" = 0 ] && [ "$(cat "
 
 ca="$(cat "$A/ca.pem")"
 rm "$C/br_key.pem" "$C/br_cert.pem" "$C/ca_cert.pem"
+mv "$A/per-node-only" "$TMP/marker" # as an unmarked CA from before the marker
 bash "$CA_SH" "$C" "$A" > /dev/null 2>&1; code=$?
-check "with the CA kept: a new border router certificate under the same CA" \
+check "with the CA kept: a new border router certificate under the same CA, and no marker written" \
   '[ "$code" = 0 ] && [ "$(cat "$A/ca.pem")" = "$ca" ] && [ "$(cat "$C/br_cert.pem")" != "$before" ] &&
-   openssl verify -CAfile "$A/ca.pem" "$C/br_cert.pem" > /dev/null'
+   openssl verify -CAfile "$A/ca.pem" "$C/br_cert.pem" > /dev/null && [ ! -e "$A/per-node-only" ]'
+mv "$TMP/marker" "$A/per-node-only"
 
 rm "$C/br_key.pem"
 key_before="$(cat "$C/br_cert.pem")"
@@ -225,9 +230,14 @@ refused "a CA folder holding node/ (the shared device key)" "Rotate the CA first
 U="$TMP/unmarked"
 cp -Rp "$A" "$U"
 rm "$U/per-node-only"
-refused "a CA not marked for per-node enrolment (no node/ either)" "has no per-node-only" "$other" "$U" --eui "$OTHER"
+refused "a CA not marked for per-node enrolment (no node/ either)" "does not mark this CA" "$other" "$U" --eui "$OTHER"
 echo "an authority of my own that never issued a shared key" > "$U/per-node-only"
-check "the owner's own authority, once they mark it: signed" \
+refused "a marker that does not hold the CA's SHA-256" "does not mark this CA" "$other" "$U" --eui "$OTHER"
+cp -Rp "$A" "$TMP/swapped"
+cp "$TMP/b/ca/ca.pem" "$TMP/swapped/ca.pem"; cp "$TMP/b/ca/ca.key" "$TMP/swapped/ca.key"
+refused "another CA put in a marked folder (the marker is the old CA's)" "does not mark this CA" "$other" "$TMP/swapped" --eui "$OTHER"
+openssl x509 -in "$U/ca.pem" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1 > "$U/per-node-only"
+check "the owner's own authority, once they mark it with its SHA-256 (the README's command): signed" \
   'bash "$CA_SH" --sign-node "$U" --eui "$OTHER" <<< "$other" 2> /dev/null | grep -q "^cred apply$"'
 
 # A CA a node cannot take: an intermediate (not self-signed), and one over the 1024 bytes a node
@@ -340,6 +350,17 @@ check "--rotate when the new files cannot be installed: exit 1, the old CA and b
    [ "$(cd "$L" && find . -type f ! -path "./bin/*" -exec cksum {} + | sort)" = "$before" ] &&
    [ -z "$(ls -d "$L"/ca.retired-* "$L"/.site-ca-new.* 2> /dev/null)" ] &&
    openssl verify -CAfile "$L/ca/ca.pem" "$L/config/br_cert.pem" > /dev/null'
+
+# A stop signal while the new CA goes in waits until it is in place, so the gateway always has one.
+K="$TMP/sig"
+mkdir -p "$K/config" "$K/bin"
+bash "$CA_SH" "$K/config" "$K/ca" > /dev/null 2>&1
+printf '#!/bin/sh\nfor a; do case "$a" in "%s"/config/br_key.pem) kill -HUP "$PPID"; kill -TERM "$PPID" ;; esac; done\nexec "%s" "$@"\n' "$K" "$real_install" > "$K/bin/install"
+chmod +x "$K/bin/install"
+PATH="$K/bin:$PATH" bash "$CA_SH" --rotate "$K/config" "$K/ca" > /dev/null 2>&1
+check "--rotate sent HUP and TERM while installing the new CA: finishes, a CA and border router credentials in place" \
+  '[ -f "$K/ca/ca.pem" ] && [ -f "$K/ca/per-node-only" ] && cmp -s "$K/config/ca_cert.pem" "$K/ca/ca.pem" &&
+   openssl verify -CAfile "$K/ca/ca.pem" "$K/config/br_cert.pem" > /dev/null'
 
 # A configuration that names its own authority: rotating the site CA would change nothing wsbrd checks.
 W="$TMP/named"

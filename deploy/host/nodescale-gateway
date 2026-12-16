@@ -60,11 +60,11 @@
 #           already signed for, unless --force. It refuses when the site CA is not the CA the
 #           border router trusts (wsbrd/config/ca_cert.pem), when wsbrd.conf names its own key,
 #           certificate or authority, and when the CA is not marked for per-node enrolment
-#           (wsbrd/site-ca/per-node-only, which the CAs install.sh and rotate-ca make carry): a CA
-#           made before may have issued the device key every node shared (wsbrd/site-ca/node/),
-#           and images built with that key still join, so rotate-ca first. It reads the CA's key,
-#           so run it as the user that owns it (root). The work is wsbrd/site-ca.sh --sign-node,
-#           installed beside the CA.
+#           (wsbrd/site-ca/per-node-only, holding the CA certificate's SHA-256; install.sh and
+#           rotate-ca mark each CA they make): an unmarked CA may have issued the device key every
+#           node shared (wsbrd/site-ca/node/), and images built with that key still join, so
+#           rotate-ca first. It reads the CA's key, so run it as the user that owns it (root). The
+#           work is wsbrd/site-ca.sh --sign-node, installed beside the CA.
 # rotate-ca gives the Wi-SUN network a new site CA and border router certificate, keeping the old
 #           ones in wsbrd/site-ca.retired-<time>/ (wsbrd/site-ca.sh --rotate); a failure puts the
 #           old ones back. It does not restart wisun-br, since that re-forms the mesh: until it

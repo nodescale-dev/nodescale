@@ -32,12 +32,12 @@
 # EUI-64 the record already holds is refused without --force, so a second key for one node is
 # never issued unnoticed.
 #
-# It signs only under a CA marked for per-node enrolment (per-node-only in CA_DIR), which the
-# first form writes into each CA it makes. A CA without it may be one that issued the device key
-# every node of the network shared, built into their images (node/ in CA_DIR): that key stays
-# valid under the CA, so any such image still joins. Rotate such a CA first (the third form), and
-# enrol the nodes under the new one; an owner marks an authority of their own that never issued
-# a shared key by creating the file.
+# It signs only under a CA marked for per-node enrolment (per-node-only in CA_DIR, holding the
+# CA certificate's SHA-256), which the first form writes into each CA it makes. A CA without it
+# may be one that issued the device key every node of the network shared, built into their
+# images (node/ in CA_DIR): that key stays valid under the CA, so any such image still joins.
+# Rotate such a CA first (the third form), and enrol the nodes under the new one; an owner marks
+# an authority of their own that never issued a shared key by writing its SHA-256 there.
 #
 # The third form rotates the network to a new site CA: it makes a new CA and border router
 # certificate as the first form does, then moves CA_DIR, and the border router's three files
@@ -81,8 +81,13 @@ PIECE_B64=384
 # The largest certificate, and the largest CA certificate, a node stores (DER bytes).
 NODE_DER_MAX=1024
 # The file in CA_DIR that marks a CA as made for per-node enrolment only: one this script made,
-# or an owner's own authority its owner has marked. A CA without it is refused for signing nodes.
+# or an owner's own authority its owner has marked. It holds the SHA-256 of the CA certificate
+# (DER) it marks, so a CA put in its place later is not marked. A CA without it is refused for
+# signing nodes.
 MARKER=per-node-only
+
+# ca_sum CA_PEM: the SHA-256 of the certificate's DER, as the marker holds it.
+ca_sum() { openssl x509 -in "$1" -outform DER 2> /dev/null | openssl dgst -sha256 -r | cut -d' ' -f1; }
 
 say() { echo "$PROG: $*"; }
 die() { echo "$PROG: $*" >&2; exit 1; }
@@ -150,7 +155,7 @@ make_network() {
       -addext "basicConstraints = critical, CA:TRUE, pathlen:0" \
       -addext "keyUsage = critical, keyCertSign, cRLSign" \
       -out "$ca_dir/ca.pem" 2> /dev/null
-    echo "This CA signs only certificates for keys each node made itself (site-ca.sh)." > "$ca_dir/$MARKER"
+    ca_sum "$ca_dir/ca.pem" > "$ca_dir/$MARKER"
     say "a new site CA: $ca_dir/ca.pem (its key, ca.key, stays in $ca_dir)"
   fi
 
@@ -206,21 +211,25 @@ rotate() {
     cmp -s "$stage/config/ca_cert.pem" "$stage/ca/ca.pem" &&
     openssl verify -CAfile "$stage/ca/ca.pem" "$stage/config/br_cert.pem" > /dev/null 2>&1 ||
     die "could not make a new CA; nothing changed"
+  # From the first move until the new CA is in place, a stop would leave neither CA where wsbrd
+  # reads it, so signals wait; every step's failure puts the old ones back.
+  trap '' HUP INT TERM PIPE
   mv "$ca_dir" "$retired" || die "could not move $ca_dir to $retired; nothing changed"
-  chmod 700 "$retired" || say "could not make $retired 0700; it holds the old CA's key" >&2
+  chmod 700 "$retired" || say "could not make $retired 0700; it holds the old CA's key" >&2 || true
   local moved="" installing=0
   for f in br_key.pem br_cert.pem ca_cert.pem; do
     [ ! -e "$config_dir/$f" ] || { mv "$config_dir/$f" "$retired/$f" && moved="$moved $f"; } ||
       put_back "could not move $config_dir/$f to $retired"
   done
-  say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)"
   installing=1
   mv "$stage/ca" "$ca_dir" &&
     install -m 600 "$stage/config/br_key.pem" "$config_dir/br_key.pem" &&
     install -m 644 "$stage/config/br_cert.pem" "$config_dir/br_cert.pem" &&
     install -m 644 "$stage/config/ca_cert.pem" "$config_dir/ca_cert.pem" ||
     put_back "could not install the new CA in $ca_dir and $config_dir"
-  say "a new site CA: $ca_dir/ca.pem, and the border router's credentials under it in $config_dir"
+  trap - HUP INT TERM PIPE
+  say "the old CA and border router credentials: $retired (delete it once every node is enrolled under the new CA)" || true
+  say "a new site CA: $ca_dir/ca.pem, and the border router's credentials under it in $config_dir" || true
   say "WARNING: the running border router still trusts the old CA, and keeps every node it admitted, until it restarts" >&2
   say "restart it when you choose (that re-forms the mesh, and clears the node keys it stored under the old CA), then enrol every node again" >&2
 }
@@ -243,8 +252,8 @@ sign_node() {
     openssl verify -CAfile "$ca_dir/ca.pem" "$ca_dir/ca.pem" > /dev/null 2>&1 ||
     die "$ca_dir/ca.pem is not a self-signed CA certificate, the only anchor a node takes"
   [ "$(wc -c < "$work/ca.der")" -le "$NODE_DER_MAX" ] || die "$ca_dir/ca.pem is larger than the $NODE_DER_MAX bytes a node stores"
-  [ -f "$ca_dir/$MARKER" ] ||
-    die "$ca_dir has no $MARKER: this CA was not made for per-node enrolment, and may validate a device key nodes shared. Rotate it ($PROG --rotate CONFIG_DIR $ca_dir); for an authority of your own that never issued a shared key, create $ca_dir/$MARKER yourself"
+  [ -f "$ca_dir/$MARKER" ] && [ "$(head -n 1 "$ca_dir/$MARKER")" = "$(ca_sum "$ca_dir/ca.pem")" ] ||
+    die "$ca_dir/$MARKER does not mark this CA: it was not made for per-node enrolment, and may validate a device key nodes shared. Rotate it ($PROG --rotate CONFIG_DIR $ca_dir); for an authority of your own that never issued a shared key, write its SHA-256 there yourself (deploy/README.md)"
 
   # A whole line: the node prints its reply on a line of its own, and other console text (its
   # own "cred csr first", say) is not a request.

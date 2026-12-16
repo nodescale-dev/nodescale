@@ -127,9 +127,10 @@ fi
 CA_STAMP="$WSBRD_STORAGE/ca-cert-sha256"
 ca="$(setting authority "$@")"
 prefix="$(setting storage_prefix "$@")"
-if [ -n "$prefix" ] && [ "${prefix%/}" != "${WSBRD_STORAGE%/}" ]; then
-    log "WARNING: wsbrd stores node keys under storage_prefix $prefix, not $WSBRD_STORAGE: they are not cleared when the CA changes"
-fi
+case "$prefix" in
+    "" | "${WSBRD_STORAGE%/}" | "${WSBRD_STORAGE%/}"/*) ;;
+    *) log "WARNING: wsbrd stores node keys under storage_prefix $prefix, not $WSBRD_STORAGE: they are not cleared when the CA changes" ;;
+esac
 if [ ! -r "$ca" ]; then
     log "WARNING: cannot read the CA ($ca): the stored node keys are not checked against it"
 elif [ ! -d "$WSBRD_STORAGE" ]; then

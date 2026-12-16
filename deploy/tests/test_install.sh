@@ -316,7 +316,12 @@ mv "$W/site-ca/per-node-only" "$W/site-ca/marker.bak"
 run --radio wisun
 check "a site CA not marked for per-node enrolment: a warning to rotate it, and the install goes on" \
   '[ "$code" = 0 ] && grep -q "WARNING: the site CA in .* is not marked for per-node enrolment" <<< "$out"'
+echo 0000 > "$W/site-ca/per-node-only"
+run --radio wisun
+check "a marker that is not this CA's: the same warning" '[ "$code" = 0 ] && grep -q "is not marked for per-node enrolment" <<< "$out"'
 mv "$W/site-ca/marker.bak" "$W/site-ca/per-node-only"
+run --radio wisun
+check "the CA's own marker: no warning" '[ "$code" = 0 ] && ! grep -q "WARNING" <<< "$out"'
 run --radio thread
 check "from wisun to thread: the radio profile is turned off" '[ "$code" = 0 ] && grep -qx COMPOSE_PROFILES= "$H/root$G/.env"'
 

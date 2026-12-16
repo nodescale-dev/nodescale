@@ -245,10 +245,10 @@ a secret: the certificate and the CA are public, and only `ca.key` must stay on 
 **Rotating the site CA.** A certificate the site CA signed stays valid until the CA is replaced:
 there is no revocation. Rotate the CA when its key may have left the gateway, when a node with a
 certificate is lost, or when `nodescale-gateway enrol` refuses the CA. It signs nodes only under
-a CA marked for per-node enrolment (`per-node-only` in `wsbrd/site-ca/`), which `install.sh` and
-`rotate-ca` write into each CA they make. A CA without it may be one that issued a device
-certificate and key for every node of the network to share (`wsbrd/site-ca/node/`), built into
-the node images; any image built with it still joins under that CA, so it is rotated before any
+a CA marked for per-node enrolment (`per-node-only` in `wsbrd/site-ca/`, holding the SHA-256 of
+that CA's certificate), which `install.sh` and `rotate-ca` write into each CA they make. A CA
+without it may be one that issued a device certificate and key for every node of the network to
+share (`wsbrd/site-ca/node/`), built into the node images; any image built with it still joins under that CA, so it is rotated before any
 node is enrolled (`install.sh` warns). As root:
 
 ```bash
@@ -271,7 +271,13 @@ key, if there was one).
 `wsbrd/site-ca/`, or when `wsbrd.conf` names its own `key`, `certificate` or `authority`: wsbrd
 then trusts that authority, not the site CA, and it is yours to rotate. To enrol nodes under an
 authority of your own, put its `ca.pem` and `ca.key` in `wsbrd/site-ca/` and, once you are sure
-it never issued a key that nodes share, create `wsbrd/site-ca/per-node-only` yourself.
+it never issued a key that nodes share, mark it with its certificate's SHA-256 (the marker names
+the CA it marks, so a CA put in its place later is not marked):
+
+```bash
+cd /opt/nodescale/wsbrd/site-ca
+openssl x509 -in ca.pem -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1 > per-node-only
+```
 
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to
