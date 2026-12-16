@@ -542,10 +542,10 @@ bit 1 Thread), so the gateway sees one.
   public: the default Thread key (section 12) and the SDK's Wi-SUN demonstration certificates
   and key. So a secure build joins Thread only with the dataset typed at its USB
   (`thread join <hex>`): `thread name` is refused, and the coprocessor has no join by name (it refuses
-  an `ot_start` without a dataset). A secure Wi-SUN build is built with the owner's chain, from
-  the folder `NODESCALE_WISUN_CREDENTIALS` names (`ca.pem`, `device.pem`, `device.key`;
-  `ports/wisun/node/wisun_creds.h`), and its configure fails with no folder or with the demonstration
-  chain in it. `tools/secure_build.sh` scans every secure image and fails on any of those bytes
+  an `ot_start` without a dataset). A secure Wi-SUN image carries no Wi-SUN credential at all:
+  each node makes its own key, which never leaves it, and is enrolled over its USB with a
+  certificate the gateway signs (`cred`, `ports/wisun/node/net_wisun_cred.h`); until then it does
+  not join. `tools/secure_build.sh` scans every secure image and fails on any of those bytes
   or on the join by name's text (`tools/check_no_default_creds.py`). On the gateway,
   `gw-site-join` prints the two lines to type at a node's USB: `thread join` with the network's
   dataset, and `site key` (4.2 of `FirmwareUpdate.md`).
@@ -692,7 +692,7 @@ layout that tool reads:
 | `mem` | the SDK heap with its high watermark (`sl_memory_get_heap_high_watermark()`), the GC heap and the VM stack | tools that parse this layout |
 | `os` | each task's priority, stack size and stack high-water mark | tools that parse this layout |
 | `nv`, `nv user`, `nv sys` | the NV store's state (the space before a repack, objects by owner: data model, core, `nodescale.nv`); its objects by key | tools that parse this layout |
-| `nv reset` | erase all of the NV store and reboot 2 s later (after the reply): the feature mask, the network and its name or Thread dataset, the goal, every NV property and `nodescale.nv` record, the Wi-SUN stack's own. The file system, and with it the application, stays (`fs format`). The node comes back on no network | provisioning |
+| `nv reset` | erase all of the NV store and reboot 2 s later (after the reply): the feature mask, the network and its name or Thread dataset, the goal, every NV property and `nodescale.nv` record, the Wi-SUN stack's own, and a secure Wi-SUN node's key and credential (it must be enrolled again, `cred`). The file system, and with it the application, stays (`fs format`). The node comes back on no network | provisioning |
 | `utc` | the node's UTC (epoch and ISO), or how many of the three consistent samples it has before it syncs; when it last synced; the advertisements that carried a time, the outliers rejected, the resyncs and the catch-ups; and their drift, each sample less the filtered clock (arrival jitter, not the clock's error), its min and max since the clock synced, last resynced or `utc clear`, so a burst queued during a join does not stay on show; `utc clear` starts the statistics again. The rules (`core/utc_sync.h`): no time before three consistent samples, an outlier past 0.5 s rejected, a jump past 5 s taken only after three in a row; three outliers in a row ahead of the filter (an advertisement is never early, so the filter is behind) catch it up to the earliest of them, so a late first advertisement does not leave the clock behind; and the three samples of a resync must span 15 s of the node's time, so a burst of advertisements queued during a join (seconds late, a second apart) never moves the clock; `node.utcSync` reports it | tools that parse this layout |
 | `version` | both chips' firmware versions in the one line tools parse (its text is in On the reference implementation), then the build and MicroPython version | tools that parse this layout |
 | `sys`, `sys reboot` | status: uptime, battery, temperature, UTC, the last reset (and the coprocessor's reset cause); reboot 2 s later, after the reply | the gateway's diagnostics; provisioning reads `Last reset:` |

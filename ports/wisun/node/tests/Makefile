@@ -12,7 +12,7 @@ CC      ?= cc
 CFLAGS  ?= -std=c11 -Wall -Wextra -Werror -pedantic -O1
 BUILD   := build
 
-TESTS := test_net_mon_policy
+TESTS := test_net_mon_policy test_net_wisun_cred_policy
 
 .PHONY: all test clean
 all: test
@@ -20,7 +20,7 @@ all: test
 test: $(TESTS:%=$(BUILD)/%)
 	@set -e; for t in $^; do ./$$t; done
 
-$(BUILD)/%: %.c ../net_mon_policy.h | $(BUILD)
+$(BUILD)/%: %.c ../net_mon_policy.h ../net_wisun_cred_policy.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $<
 
 $(BUILD):
