@@ -10,6 +10,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from src.core import signing
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.unit
 _ROOT = Path(__file__).resolve().parents[6]  # the framework root
 _VECTORS = _ROOT / "shared" / "bundle" / "vectors"
 _DENYLIST = _ROOT / "firmware" / "python" / "tools" / "signing-denylist.txt"
+_TEST_SIGNER = _ROOT / "firmware" / "python" / "tests" / "vectors" / "test-signer.pub.pem"
 
 
 def _store(folder: Path) -> KeyStore:
@@ -86,9 +88,12 @@ def test_a_site_key_whose_private_half_is_public_is_refused(tmp_path: Path, labe
 
 
 def test_the_refused_keys_are_the_signing_tools_denylist() -> None:
+    """All but the test signer's key, whose private half is not public but never leaves its KMS."""
     listed = {
         line.split(" ", 1)[0].lower()
         for line in _DENYLIST.read_text().splitlines()
         if line.strip() and not line.startswith("#")
     }
-    assert set(DENYLISTED_SITE_KEYS) == listed
+    test_signer = signing.fingerprint(serialization.load_pem_public_key(_TEST_SIGNER.read_bytes()))
+    assert test_signer in listed
+    assert set(DENYLISTED_SITE_KEYS) == listed - {test_signer}

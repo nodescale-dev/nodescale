@@ -621,6 +621,15 @@ if case_ project-any-key; then
     expect "and in update trust" '[ "$RC" = 3 ] && grep -q "refused (refused_key)" <<< "$OUT" && [ ! -e "$G/release-key.pub.pem" ]'
 fi
 
+if case_ test-signer-refused; then
+    # The refused list this tree ships, as install.sh copies it into the trust set: the test
+    # signer's key, which signs test-key node images only, is never trusted for a release.
+    project --release p1 p2 --root r1 r2 r3
+    cp "$DEPLOY/keys/refused.txt" "$G/trust/refused.txt"
+    run trust "$DEPLOY/../firmware/python/tests/vectors/test-signer.pub.pem"
+    expect "update trust refuses the test signer's key" '[ "$RC" = 3 ] && grep -q "refused (refused_key)" <<< "$OUT" && [ ! -e "$G/release-key.pub.pem" ]'
+fi
+
 if case_ compressed-keys; then
     # OpenSSL keeps a compressed point compressed, so a key written so has a second fingerprint:
     # no compressed key is ever trusted, wherever it is read.

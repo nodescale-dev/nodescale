@@ -9,6 +9,9 @@
 #       Build <project> with build.sh, always clean and always release, with
 #       NODESCALE_SECURE_BUILD set to the profile, check that the image carries
 #       that profile's marker, and sign it (every project but a bootloader).
+#   secure_build.sh <project> --profile <test-key|production> --no-sign --public-key <pem>
+#       The same build and checks, for the signer whose public key is <pem>,
+#       and no signing: sign it apart with sign.py's split stages.
 #   secure_build.sh --check <image> --profile <test-key|production>
 #       Check an image that was already built: it must carry the marker.
 #
@@ -26,11 +29,17 @@
 # Any other image is then signed by python/tools/sign.py, for secure boot and
 # as a GBL, beside the .bin: <project>-<profile>.gbl and
 # <project>-<profile>-secureboot.s37. The signer is --key, else
-# NODESCALE_SIGNING_KEY, else
-# ~/.config/nodescale/keys/dev.pem (make one with `sign.py genkey`); a missing
-# key fails before anything is built. sign.py refuses a denylisted key in the
-# production profile and checks its output with gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
+# NODESCALE_SIGNING_KEY, else ~/.config/nodescale/keys/dev.pem (make one with
+# `sign.py genkey`); a missing key fails before anything is built, and so does
+# a denylisted key in the production profile. sign.py checks its output with
+# gbl.py. It needs Commander (COMMANDER or PATH) and the cryptography
 # package, which uv supplies when python3 lacks it.
+#
+# With --no-sign, nothing is signed and no signer is read: the build compiles
+# in the public key --public-key names, and whatever holds the signer signs the
+# image later (python/tools/sign.py's extsign, sign-file, extsign-gbl and
+# finish), so the build never holds it. The production profile refuses a
+# denylisted public key before anything is built, as sign.py refuses the signer.
 # Exits 0 when the image passes, 1 when the build fails or a check does, 2 on
 # a usage error.
 #
@@ -45,7 +54,7 @@ CHECK_CREDS_PY="${CHECK_CREDS_PY:-$FIRMWARE/tools/check_no_default_creds.py}"
 MARKER_PREFIX="NODESCALE-SECURE-PROFILE:"
 
 usage() {
-    sed -n '3,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -105,13 +114,15 @@ key_path() {
 }
 
 main() {
-    local project="" image="" profile=""
+    local project="" image="" profile="" no_sign=0 public=""
     local key="${NODESCALE_SIGNING_KEY:-$HOME/.config/nodescale/keys/dev.pem}"
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --profile) [[ $# -ge 2 ]] || usage; profile="$2"; shift 2 ;;
             --check)   [[ $# -ge 2 ]] || usage; image="$2"; shift 2 ;;
             --key)     [[ $# -ge 2 ]] || usage; key="$2"; shift 2 ;;
+            --no-sign) no_sign=1; shift ;;
+            --public-key) [[ $# -ge 2 ]] || usage; public="$2"; shift 2 ;;
             -h|--help) usage ;;
             -*)        echo "secure_build: unknown option $1" >&2; usage ;;
             *)         [[ -z "$project" ]] || usage; project="$1"; shift ;;
@@ -132,7 +143,17 @@ main() {
 
     local signs=1 path
     case "$project" in *_boot_*) signs=0 ;; esac
-    if [[ "$signs" -eq 1 ]]; then
+    if [[ "$no_sign" -eq 1 || -n "$public" ]]; then
+        [[ "$no_sign" -eq 1 && -n "$public" ]] || { echo "secure_build: --no-sign and --public-key go together" >&2; usage; }
+        [[ -f "$public" ]] || die "no public key at $public"
+        if [[ "$profile" == production ]]; then
+            local listed
+            listed=$(sign_py fingerprint "$public") || die "reading the public key $public failed"
+            case "$listed" in
+                *denylisted*) die "the production profile refuses this key: $listed" ;;
+            esac
+        fi
+    elif [[ "$signs" -eq 1 ]]; then
         path=$(key_path "$key")
         if [[ -n "$path" && ! -f "$path" ]]; then
             die "no signing key at $path: make one with python/tools/sign.py genkey, or pass --key"
@@ -147,7 +168,14 @@ main() {
         header_dir=$(mktemp -d)
         trap 'rm -rf "$header_dir"' EXIT
         header="$header_dir/nodescale_signing_key.h"
-        sign_py pubkey --key "$key" --out "$header" >/dev/null || die "reading the signer's public key failed"
+        if [[ -n "$public" ]]; then
+            sign_py pubkey --public "$public" --out "$header" >/dev/null || die "reading the public key $public failed"
+        else
+            # --profile: sign.py refuses a signer the profile refuses (in production, one
+            # on signing-denylist.txt) before anything is built to trust it.
+            sign_py pubkey --key "$key" --profile "$profile" --out "$header" >/dev/null \
+                || die "reading the signer's public key failed, or the $profile profile refuses it"
+        fi
     fi
 
     NODESCALE_SECURE_BUILD="$profile" NODESCALE_SIGNING_KEY_HEADER="$header" "$BUILD_SH" "$project" --clean --release \
@@ -171,7 +199,7 @@ main() {
         *_boot_*) python3 "$FIRMWARE/tools/bootloader_caps.py" "$bin" --profile "$profile" \
                       || die "$bin does not enforce what the $profile profile requires" ;;
     esac
-    [[ "$signs" -eq 1 ]] || return 0
+    [[ "$signs" -eq 1 && "$no_sign" -eq 0 ]] || return 0
 
     local dir="${bin%/*}"
     [[ -f "$dir/$project.s37" ]] || die "no $project.s37 beside $bin to sign"

@@ -118,6 +118,50 @@ def test_production_refuses_before_anything_runs(tmp_path, monkeypatch):
     assert rc == 1 and not out.exists()
 
 
+TEST_SIGNER = os.path.join(HERE, "vectors", "test-signer.pub.pem")
+
+
+class _PublicOnly:
+    """A signer that holds the test signer's public key and refuses to sign: what reaches
+    sign_digest is a profile that should have refused first."""
+
+    def public_key(self):
+        return gbl.load_public_key(Path(TEST_SIGNER).read_bytes())
+
+    def sign_digest(self, digest):
+        raise AssertionError("signed with a key the profile should refuse")
+
+
+def test_production_refuses_the_test_signers_key(tmp_path, monkeypatch, capsys):
+    assert sign.fingerprint(_PublicOnly().public_key()) in sign.denylist()
+    monkeypatch.setattr(sign, "make_signer", lambda spec: _PublicOnly())
+    data = tmp_path / "image.extsign"
+    data.write_bytes(b"bytes to sign")
+    out = tmp_path / "image.sig"
+    rc = sign.main(["sign-file", str(data), "--key", "gcpkms:stand-in", "--profile", "production", "--out", str(out)])
+    assert rc == 1 and not out.exists()
+    assert "production profile refuses this key" in capsys.readouterr().err
+    # The test-key profile, which is what the test signer signs, still takes it.
+    sign.check_profile(_PublicOnly(), "test-key")
+
+
+def test_pubkey_refuses_a_signer_the_profile_refuses(tmp_path, monkeypatch, capsys):
+    # secure_build.sh asks for the header with --profile, so production builds nothing that
+    # trusts a denylisted signer, the test signer's included.
+    out = tmp_path / "nodescale_signing_key.h"
+    assert sign.main(["pubkey", "--key", TEST_KEY, "--profile", "production", "--out", str(out)]) == 1
+    assert not out.exists()
+    monkeypatch.setattr(sign, "make_signer", lambda spec: _PublicOnly())
+    assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "production", "--out", str(out)]) == 1
+    assert not out.exists() and "production profile refuses this key" in capsys.readouterr().err
+    assert sign.main(["pubkey", "--key", "gcpkms:stand-in", "--profile", "test-key", "--out", str(out)]) == 0
+    # --profile holds for a public key given with --public too.
+    capsys.readouterr()
+    assert sign.main(["pubkey", "--public", TEST_SIGNER, "--profile", "production", "--out", str(out)]) == 1
+    assert "production profile refuses this key" in capsys.readouterr().err
+    assert sign.main(["pubkey", "--public", TEST_SIGNER, "--profile", "test-key", "--out", str(out)]) == 0
+
+
 def test_production_accepts_a_fresh_key(tmp_path):
     folder = _key_dir(tmp_path)
     private, _ = sign.genkey("prod", folder)
@@ -142,6 +186,48 @@ def test_pubkey_writes_the_signers_point_as_a_c_header(tmp_path):
     # The core's host tests compile the test key's header; it must be what pubkey writes.
     committed = Path(HERE).parents[1] / "core" / "tests" / "host" / "test_signing_key.h"
     assert committed.read_text() == text
+
+
+def test_pubkey_from_a_public_key_writes_the_same_header(tmp_path):
+    from_signer, from_public = tmp_path / "a.h", tmp_path / "b.h"
+    assert sign.main(["pubkey", "--key", TEST_KEY, "--out", str(from_signer)]) == 0
+    assert sign.main(["pubkey", "--public", os.path.join(VECTORS, "test-key.pub.pem"), "--out", str(from_public)]) == 0
+    assert from_public.read_text() == from_signer.read_text()
+
+
+def test_sign_file_signs_the_files_sha256_and_nothing_else(tmp_path):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    data = tmp_path / "image.extsign"
+    data.write_bytes(b"bytes Commander asks to have signed")
+    out = tmp_path / "image.sig"
+    assert sign.main(["sign-file", str(data), "--key", TEST_KEY, "--profile", "test-key", "--out", str(out)]) == 0
+    key = gbl.load_public_key(Path(TEST_KEY).read_bytes())
+    key.verify(out.read_bytes(), data.read_bytes(), ec.ECDSA(hashes.SHA256()))
+    # The production profile refuses the denylisted key before it signs.
+    refused = tmp_path / "refused.sig"
+    assert sign.main(["sign-file", str(data), "--key", TEST_KEY, "--profile", "production", "--out", str(refused)]) == 1
+    assert not refused.exists()
+
+
+def test_sign_file_refuses_a_signer_whose_signature_does_not_verify(tmp_path):
+    class Liar:
+        def __init__(self):
+            self._real = sign.make_signer(TEST_KEY)
+            self._other = sign.make_signer(str(sign.genkey("other", _key_dir(tmp_path))[0]))
+
+        def public_key(self):
+            return self._real.public_key()
+
+        def sign_digest(self, digest):
+            return self._other.sign_digest(digest)
+
+    data = tmp_path / "f"
+    data.write_bytes(b"x")
+    with pytest.raises(sign.SignError, match="does not verify"):
+        sign._sign_file(Liar(), data, tmp_path / "f.sig")
+    assert not (tmp_path / "f.sig").exists()
 
 
 # ---------------------------------------------------------------- with Commander
@@ -198,3 +284,39 @@ def test_signs_with_the_test_key_in_the_test_key_profile_only(tmp_path):
     with pytest.raises(sign.SignError, match="production"):
         sign.sign_image(image, signer, "production", tmp_path / "p.gbl")
     assert not (tmp_path / "p.gbl").exists()
+
+
+@pytest.mark.commander
+def test_the_split_stages_make_what_sign_makes(tmp_path):
+    """extsign, sign-file, extsign-gbl, sign-file, finish: a GBL gbl.py accepts, with no signer
+    in any stage that runs Commander."""
+    _commander()
+    private, _ = sign.genkey("dev", _key_dir(tmp_path))
+    public = _key_dir(tmp_path) / "dev.pub.pem"
+    work = tmp_path / "work"
+    image = os.path.join(VECTORS, "tiny.s37")
+    run = sign.main
+    assert run(["extsign", image, "--work", str(work)]) == 0
+    assert run(["sign-file", str(work / "image.extsign"), "--key", str(private), "--profile", "test-key",
+                "--out", str(work / "image.sig")]) == 0  # fmt: skip
+    assert run(["extsign-gbl", "--work", str(work), "--public", str(public)]) == 0
+    assert run(["sign-file", str(work / "image.gbl.extsign"), "--key", str(private), "--profile", "test-key",
+                "--out", str(work / "gbl.sig")]) == 0  # fmt: skip
+    out = tmp_path / "out" / "tiny-test-key.gbl"
+    assert run(["finish", "--work", str(work), "--public", str(public), "--out", str(out)]) == 0
+    gbl.verify(out.read_bytes(), gbl.load_public_key(public.read_bytes()))
+    assert (tmp_path / "out" / "tiny-test-key-secureboot.s37").exists()
+
+
+@pytest.mark.commander
+def test_the_split_stages_refuse_a_signature_from_another_key(tmp_path):
+    _commander()
+    sign.genkey("dev", _key_dir(tmp_path))
+    public = _key_dir(tmp_path) / "dev.pub.pem"
+    work = tmp_path / "work"
+    assert sign.main(["extsign", os.path.join(VECTORS, "tiny.s37"), "--work", str(work)]) == 0
+    # The test key signs; the build was given dev's public key: Commander's check refuses it.
+    assert sign.main(["sign-file", str(work / "image.extsign"), "--key", TEST_KEY, "--profile", "test-key",
+                      "--out", str(work / "image.sig")]) == 0  # fmt: skip
+    assert sign.main(["extsign-gbl", "--work", str(work), "--public", str(public)]) == 1
+    assert not (work / "image.gbl.extsign").exists()

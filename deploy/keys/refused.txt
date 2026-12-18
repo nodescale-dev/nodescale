@@ -3,3 +3,5 @@
 #
 # Fingerprints no gateway trusts, one per line: the SHA-256 of the key's DER public key, in
 # lowercase hex, then a reason if you like. Lines that start with "#" are comments.
+# The test signer's key, which signs test-key node images only, never a release.
+54fd3f0e526f557dc9e746672822cccc1cf98634ee73458db0f58d579ebb63a7 test signer

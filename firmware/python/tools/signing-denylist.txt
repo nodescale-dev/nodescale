@@ -1,4 +1,5 @@
-# Signing keys the production profile refuses: keys whose private half is public.
+# Signing keys the production profile refuses: keys whose private half is public, and the test
+# signer's key, which signs test-key images only.
 # One per line: the SHA-256 of the public key's DER SubjectPublicKeyInfo (sign.py fingerprint
 # <key>), a space, and why. A key that has ever been committed, pasted or shared goes here.
 1a7056b7ab436f12a439ff81470608281493dc86ff208a0f4d130330cf4dc73c the test key committed with the GBL vectors (tests/vectors/gbl/test-key.pem)
@@ -6,3 +7,4 @@
 9ace50885fb473b9ba014b51695a9f9d959de3c868a77addba0b73bd8169616a a second test key derived from published fixed text, refused like the bundle vectors' keys
 267fdcc940cd35d9b1309ccee0010ddfe51e93fc6ee1bba1edadff43bb56e54e the bundle vectors' site key, derived from fixed text in shared/bundle/vectors/make_vectors.py
 083342506a8a580e632eaeabc637fd4bc23bc02412a376e96fd744e65746b719 the bundle vectors' other key, derived from fixed text in shared/bundle/vectors/make_vectors.py
+54fd3f0e526f557dc9e746672822cccc1cf98634ee73458db0f58d579ebb63a7 the test signer's key, which signs test-key images only (tests/vectors/test-signer.pub.pem)
