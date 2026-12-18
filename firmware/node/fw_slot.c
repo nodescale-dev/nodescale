@@ -1819,6 +1819,22 @@ static void commit_reboot_later(void)
   }
 }
 
+// A commit refused before its reboot: the running core stays, and the node
+// reports ERROR with @p err until a reboot (which arms the staged image again
+// for the gateway's next commit) or a new goal. A core delta's commit that took
+// the application's place gives it back, so an application can be installed.
+static void commit_refused(fw_ota_err_t err)
+{
+  s_committing = false;
+#if !defined(FW_SLOT_RAW_BASE)
+  if (s_cd.took) {
+    app_area_take_end();
+    s_cd.took = false;
+  }
+#endif
+  report_self(0, FW_OTA_ERROR, err);
+}
+
 static void commit(void *arg)
 {
   (void)arg;
@@ -1828,14 +1844,21 @@ static void commit(void *arg)
   int32_t ret = bootloader_setImageToBootload(SLOT_ID);
 #endif
   if (ret != BOOTLOADER_OK) {
-    s_committing = false;
     core_log(APP_LOG_LEVEL_ERROR, "ERROR: the armed image could not be set to bootload (0x%lx)\n",
                   (unsigned long)ret);
-    report_self(0, FW_OTA_ERROR, FW_OTA_ERR_VERIFY);
+    commit_refused(FW_OTA_ERR_VERIFY);
     return;
   }
   float armed = *self_props().arm;
-  fw_trial_port_committing(armed);
+  if (!fw_trial_port_committing(armed)) {
+    // No reboot into a core with no trial to replace it. Setting the image to
+    // bootload installs nothing by itself: the bootloader installs only at
+    // the reboot below, so the running core stays.
+    core_log(APP_LOG_LEVEL_ERROR, "ERROR: the commit of v%.1f is refused: the core's trial record did not write\n",
+             (double)armed);
+    commit_refused(FW_OTA_ERR_WRITE);
+    return;
+  }
   // The one reboot path that names its cause (runtime/reset.h). The
   // bootloader's install overwrites the marker in RAM, so the next boot claims
   // the same reason from the staged record (fw_slot_claim_commit_reset), and

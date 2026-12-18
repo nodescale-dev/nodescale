@@ -144,6 +144,7 @@
   "ERROR: the armed image could not be set to bootload (0x%lx)\n",
   "ERROR: the bundle manager's lock was not made\n",
   "ERROR: the bundle tick did not start\n",
+  "ERROR: the commit of v%.1f is refused: the core's trial record did not write\n",
   "ERROR: the core delta's record did not write\n",
   "ERROR: the core's trial record did not write (0x%lx)\n",
   "ERROR: the gateway protocol did not start\n",

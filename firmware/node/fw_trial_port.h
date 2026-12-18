@@ -12,8 +12,12 @@
 /** At boot, before the coprocessor link and the network: count the boot of a core on trial. */
 void fw_trial_port_init(void);
 
-/** The slot is about to reboot into @p version: put it on trial, in NVM before the reset. */
-void fw_trial_port_committing(float version);
+/**
+ * The slot is about to reboot into @p version: put it on trial, in NVM before
+ * the reset. False if the record could not be written: the trial is left as it
+ * was, and the slot must not reboot into a core with no trial to replace it.
+ */
+bool fw_trial_port_committing(float version);
 
 /**
  * True while the trial owns the main SoC's update state for the goal @p goal

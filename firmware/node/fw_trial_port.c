@@ -25,7 +25,8 @@
 
 static fw_trial_t s_trial;
 
-static void save(void)
+// True when the record in NVM is the one in RAM.
+static bool save(void)
 {
   Ecode_t err;
   if (s_trial.rec.state == FW_TRIAL_NONE) {
@@ -38,9 +39,10 @@ static void save(void)
   }
   if (err != ECODE_NVM3_OK) {
     core_log(APP_LOG_LEVEL_ERROR, "ERROR: the core's trial record did not write (0x%lx)\n", (unsigned long)err);
-    return;  // still dirty: the next tick tries again
+    return false;  // still dirty: the next tick tries again
   }
   fw_trial_saved(&s_trial);
+  return true;
 }
 
 static uint32_t uptime_ms(void)
@@ -162,12 +164,17 @@ void fw_trial_port_init(void)
   }
 }
 
-void fw_trial_port_committing(float version)
+bool fw_trial_port_committing(float version)
 {
+  fw_trial_t before = s_trial;
   fw_trial_commit(&s_trial, version, FW_MAIN_VERSION);
-  if (s_trial.dirty) {
-    save();  // before the reboot: the new core's first boot must find it
+  if (s_trial.dirty && !save()) {
+    // The new core's first boot must find the record, so there is no reboot.
+    // A failed write leaves the object in NVM as it was: so is the trial.
+    s_trial = before;
+    return false;
   }
+  return true;
 }
 
 void fw_trial_port_show(void)

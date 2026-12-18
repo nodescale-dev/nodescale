@@ -529,9 +529,15 @@ void reset_prepare(const char *reason)
 }
 
 // The core's own trial after a commit (fw_trial_port.c); test_fw_trial.c covers it.
-void fw_trial_port_committing(float version)
+// With s_trial_unsaved, its record does not write.
+static bool s_trial_unsaved;
+static int s_trial_commits;
+
+bool fw_trial_port_committing(float version)
 {
   (void)version;
+  s_trial_commits++;
+  return !s_trial_unsaved;
 }
 
 static int s_lost;
@@ -1471,6 +1477,35 @@ static void committing_refuses_every_writer(void)
   s_set_bootload = -1;
   CHECK(fw_slot_commit_if_armed(2.5f));
   CHECK(fw_slot_begin(FW_IMAGE_APP, PAGE));
+  drain_timer();
+  CHECK(s_reboots == reboots + 1);
+}
+
+// A commit whose trial record does not write is refused: no reboot into a core
+// with no trial to replace it. The running core stays and the node reports
+// why, as for a refused bootload. Once the record writes, the image armed
+// again (at the next boot, from the staged record) commits.
+static void a_commit_whose_trial_does_not_save_is_refused(void)
+{
+  boot(false);
+  download(FW_IMAGE_MAIN, 65, false);
+  CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
+  node_properties_t *w = features_get_node();
+  int reboots = s_reboots;
+  int commits = s_trial_commits;
+  s_trial_unsaved = true;
+  CHECK(fw_slot_commit_if_armed(2.5f));
+  drain_timer();
+  s_trial_unsaved = false;
+  CHECK(s_trial_commits == commits + 1);
+  CHECK(s_reboots == reboots);
+  CHECK(!fw_slot_committing());
+  CHECK(w->fwMainSta == FW_OTA_ERROR && w->fwMainErr == FW_OTA_ERR_WRITE);
+  CHECK(fw_slot_begin(FW_IMAGE_APP, PAGE));   // not committing: the slot is free again
+  boot(false);
+  download(FW_IMAGE_MAIN, 65, false);
+  CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
+  CHECK(fw_slot_commit_if_armed(2.5f));
   drain_timer();
   CHECK(s_reboots == reboots + 1);
 }
@@ -2792,6 +2827,28 @@ static void a_core_delta_commit_that_fails(void)
   CHECK(!s_dl_touched[P - 1]);   // nothing written in the application's place
 }
 
+// A core delta's commit whose trial record does not write, once the rebuilt
+// GBL has taken the application's place: no reboot, the node reports why, and
+// the place is given back, so an application can be installed again.
+static void a_core_delta_commit_whose_trial_does_not_save(void)
+{
+  node_properties_t *w = cd_node(60);
+  CHECK(cd_armed());
+  w->fwMainCmt = CD_GOAL;
+  CHECK(fw_slot_commit_if_armed(CD_GOAL));
+  s_vm.restart_pending = false;
+  s_trial_unsaved = true;
+  run_check(CHECK_IDLE, 0);
+  s_trial_unsaved = false;
+  CHECK(s_bootload_sets == 1 && reboots_posted() == 0);
+  int made = s_reboots;
+  drain_timer();
+  CHECK(s_reboots == made && !fw_slot_committing());
+  CHECK(w->fwMainSta == FW_OTA_ERROR && w->fwMainErr == FW_OTA_ERR_WRITE);
+  CHECK(area().image == 0 && s_lost == 1);   // the application was given up for the GBL
+  CHECK(app_area_place(PAGE, false) != APP_AREA_BUSY);
+}
+
 // The preflight refuses while the application's area is busy (a trial) and
 // while the USB session holds the slot: nothing changes, it stays armed, and
 // a later commit goes ahead.
@@ -3073,6 +3130,7 @@ int main(int argc, char *argv[])
   a_refused_commit_post_keeps_the_arm();
   a_refused_commit_keeps_the_armed_version();
   committing_refuses_every_writer();
+  a_commit_whose_trial_does_not_save_is_refused();
   the_commit_reboot_is_never_lost();
   downloads_never_write_the_area();
   the_usb_session_holds_the_slot();
@@ -3147,6 +3205,7 @@ int main(int argc, char *argv[])
       a_core_delta_that_fails_its_dry_run();
       a_reset_anywhere_in_a_core_delta_commit();
       a_core_delta_commit_that_fails();
+      a_core_delta_commit_whose_trial_does_not_save();
       a_core_delta_commit_that_waits();
       a_core_delta_commit_with_no_heap_gives_up();
       a_core_delta_whose_goal_moves_mid_commit();

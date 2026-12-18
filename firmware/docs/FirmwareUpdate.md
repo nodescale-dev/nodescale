@@ -160,6 +160,10 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
 - **At commit** (`fw_slot.c`, after the bootloader has the image), the port writes a trial record
   to NV (`NV_KEY_FW_TRIAL`): the new version and the running one, the previous core. A core on
   trial that commits another keeps the last confirmed one as the previous.
+- **A record that does not write** refuses the commit: no reboot into a core with no trial to
+  replace it. The running core stays, its trial as it was, and the node reports `FW_OTA_ERROR`
+  with `FW_OTA_ERR_WRITE` until a reboot, which arms the staged image again for the gateway's next
+  commit, or a new goal. A core delta's commit gives back the application's place it took.
 - **At boot**, before the coprocessor link and the network (`app_init.c`), the record counts the
   boot of a core on trial. The fourth boot starts the revert.
 - **The confirm** clears the record. A confirm that comes late, while the revert is still
