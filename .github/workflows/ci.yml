@@ -173,7 +173,7 @@ jobs:
 
       - name: Save the toolchain
         # Under the key read before the fetch: slt rewrites firmware/pkg.lock as it installs.
-        if: github.event_name == 'push' && steps.toolchain.outputs.cache-hit != 'true'
+        if: steps.toolchain.outputs.cache-hit != 'true'   # throwaway: a pull request saves too
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

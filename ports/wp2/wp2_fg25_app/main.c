@@ -17,8 +17,12 @@ void app_init_pre_clock(void)
   fault_init();
 }
 
+// A throwaway: 1 KB more than the debug image has to spare, to see CI fail.
+static volatile const unsigned char s_margin_probe[1024] = { 1 };
+
 int main(void)
 {
+  (void)s_margin_probe[0];
   // Populate usb_serial_str from the EFR32 unique ID before the SDK builds
   // its USB string-descriptor table inside sl_main_second_stage_init().
   usb_serial_init();
