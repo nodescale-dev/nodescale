@@ -17,7 +17,7 @@ import bthome  # noqa: E402
 # A coin-cell temperature tag's whole advertisement: flags, the service data
 # (length 0x0E, type 0x16, UUID D2 FC, then the payload) and its name.
 TAG_ADV = bytes.fromhex("02 01 06 0E 16 D2 FC 40 00 07 01 5A 02 0A 09 0C 86 0B"
-                        " 0B 09 46 69 72 69 61 20 54 65 6D 70")
+                        " 0B 09 42 54 48 6F 6D 65 20 54 61 67")
 TAG = bytes.fromhex("40 00 07 01 5A 02 0A 09 0C 86 0B")
 
 
