@@ -5,7 +5,7 @@
     "db_end_state": "7fb75f90237ee3bd99952fd87a589aa6d182dffc326de5027586ce815fe13b16"
   },
   "captured_at": "2026-11-24T02:17:45.202692+00:00",
-  "features_desc_sha256": "5d5991b156375bf41bfb467c359a6d357f36a6069f2d6107ea9e48573f274bfd",
+  "features_desc_sha256": "78c5889525e52270e6d7523422fcb551e4909e46451ce23fbbeafbaed80cb48c",
   "lineage": [
     {
       "entry": "baseline of the reference application's golden master",

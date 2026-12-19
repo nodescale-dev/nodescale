@@ -921,7 +921,7 @@ APP_FEATURE = FeatureSet(
                       description="Runs the safe hold has given a crash-looping application (err APP_ERR_CRASH_LOOP), one an hour; 0 once it runs 10 minutes, or after an install, `app restart` or a new `set`",
                       init_value=0),
         PropDescriptor("nvBudgetRefused", 17, PropType.UINT32, PropAccess.READ,
-                      description="nodescale.nv writes the write budget refused since power-on (900 B of flash an hour, up to 8 KB; AppGuide 4.3): a pack writing too often for the store's 20-year life; a reset keeps the count",
+                      description="nodescale.nv writes the write budget refused since power-on (900 B of flash an hour, up to 8 KB; AppGuide 4.3): an application writing too often for the store's 20-year life; a reset keeps the count",
                       init_value=0),
     ],
 )

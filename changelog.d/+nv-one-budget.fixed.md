@@ -1,0 +1,1 @@
+`nodescale.nv` has one write budget for the node, 900 B an hour up to 8 KB, which every pack's application shares; the application rules, the firmware docs and `app.nvBudgetRefused`'s description say so.

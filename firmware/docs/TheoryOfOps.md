@@ -1349,18 +1349,18 @@ In [`FirmwareUpdate.md`](FirmwareUpdate.md) §4, its parts under the same names:
   holds it, which is for an NV move at most. Where a call needs the data model too (the adopt's
   purge and commit, an application's sets), it takes the data model's lock inside this one.
 - **`nodescale.nv`'s write budget** (`firmware/node/nv_budget.h`, `core/tests/test_nv_budget.c`):
-  every pack's `put()` and `delete()` spend from a bucket of the flash bytes the NV store writes for them
-  (the data in words and an 8-byte header; a `delete()` 8; nothing for an unchanged `put()` or
-  the `delete()` of a key with no record), staged writes included. It refills at 900 B an hour
-  up to 8 KB. An empty bucket raises `EIO`, as a full store does, with its own line
-  (`over the write budget`, one and then one a minute with the count, shared with the NV store's
-  refusals), and `app.nvBudgetRefused` counts the refusals since power-on. A refusal spends
-  nothing, and a write the NV store refuses is given back. The bucket is in `.noinit` RAM, as the log
-  ring, reckoned on the uptime clock: a reset keeps its level and count with no credit for the
-  time across it, so a crash loop or a restart cannot refill it, and power-on (no valid bucket)
-  starts it full. 50,000 page
-  erases at a store held full last 20.9 years. The core's own writers are not counted; the
-  gateway's `RW_NV` writes are the open item there.
+  `put()` and `delete()` spend from one bucket for the node, which every pack's application
+  shares, of the flash bytes the NV store writes for them (the data in words and an 8-byte header;
+  a `delete()` 8; nothing for an unchanged `put()` or the `delete()` of a key with no record),
+  staged writes included. It refills at 900 B an hour up to 8 KB. An empty bucket raises `EIO`,
+  as a full store does, with its own line (`over the write budget`, one and then one a minute
+  with the count, shared with the NV store's refusals), and `app.nvBudgetRefused` counts the
+  refusals since power-on. A refusal spends nothing, and a write the NV store refuses is given
+  back. The bucket is in `.noinit` RAM, as the log ring, reckoned on the uptime clock: a reset
+  keeps its level and count with no credit for the time across it, so a crash loop or a restart
+  cannot refill it, and power-on (no valid bucket) starts it full. 50,000 page erases at a store
+  held full last 20.9 years. The core's own writers are not counted; the gateway's `RW_NV`
+  writes are the open item there.
 
 ## 7. The coprocessor (`wp2_mg24_app`)
 
