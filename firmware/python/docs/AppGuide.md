@@ -1549,19 +1549,30 @@ point. `TheoryOfOps.md` 5.9 has the detail.
 
 **The core's commands from Python.** `nodescale.cli.run(line)` (API 8) runs one of the core's own
 commands as the gateway's `cmd` does and returns what it printed, so an application can read
-something no `nodescale` call gives yet. On Thread, `cli.run("ot <line>")` reaches the
-OpenThread CLI:
+something no `nodescale` call gives yet:
 
 ```python
 from nodescale import cli
-rloc16 = cli.run("ot rloc16").split()[0]   # the first word OpenThread's CLI printed
+neighbours = cli.run("nb").splitlines()   # the neighbour table, as the console prints it
 ```
+
+A secure build runs only the lines the gateway may run over the mesh (`shared/mesh_commands.py`):
+read-only status such as `nb`, `version`, `sys` or `dm <set> <prop>`, its words matched exactly,
+case included. Any other line of a core command raises `OSError` (`EPERM`): OpenThread's CLI
+(`ot <line>`), `repl`, bare `dfu`, a data-model write, and the commands that restart the
+application or reboot the node. A line it would run cut short (one holding a NUL, or of 528 bytes
+or more) raises `ValueError`, as in either build do an unknown command, a Python command,
+`py <statement>` and a line of more than 16 words. So an application meant for secure nodes uses
+only mesh-read lines, and `Node(secure=True)` in the SDK's tests holds it to them.
+
+A dev build runs every C command. On Thread, `cli.run("ot <line>")` reaches the OpenThread CLI.
+`repl` and `dfu` refuse, and their refusal is the text returned; a command that restarts the
+application or reboots the node does just that.
 
 It is an escape hatch: a command's wording may change with the core, so parse loosely and ask for
 a proper call. The VM waits for the answer (15 s at most) with the application's callbacks held,
 so do not call it in a tight loop. It refuses a Python command and `py` (call the Python
-directly) and is refused inside `dm.batch()`. A command that restarts the application or reboots
-the node does just that.
+directly) and is refused inside `dm.batch()`.
 
 **The REPL.** `repl` hands the USB console to the VM; over the mesh it is refused. If `main.py` is
 running, entering the REPL stops it, as Ctrl-C would. Then:

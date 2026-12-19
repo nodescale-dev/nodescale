@@ -9,14 +9,16 @@
  * shared/mesh_commands.py generates: the same words, as many of them, with
  * "*" matching any one word. Everything else is refused, so a command that
  * runs code, erases or reconfigures the node, and any command no one has
- * classed yet, answers over USB only. USB never comes through here.
+ * classed yet, answers over USB only. USB never comes through here. Its
+ * callers are the mesh's `cmd` (node_proto.c) and an application's
+ * nodescale.cli.run() (node/cli.c's cli_vm_post()), held to the same lines.
  *
  * Words are split on spaces and tabs, as the console splits them, and
  * compared exactly: a line the console would read differently (another
  * case, say) matches nothing and is refused, which fails closed.
  *
  * A pure header: every function is a total function of its arguments, so
- * tests/test_node_proto.c compiles it on the host with no stubs.
+ * tests/test_node_proto.c and tests/test_cli_vm.c compile it on the host.
  */
 
 #ifndef CLI_POLICY_H

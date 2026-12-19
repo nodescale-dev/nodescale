@@ -14,6 +14,9 @@
 #include "sl_memory_manager.h"
 #include "vm.h"
 #include "sl_iostream.h"
+#if defined(NODESCALE_SECURE_BUILD)
+#include "cli_policy.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -515,10 +518,25 @@ uint32_t cli_exec_capture(const char *line, char *out, size_t out_len)
 
 // --------------------------------------------------------- from the VM
 
-// Whether @p line names a command the VM may run: a C command, not `py` with
-// a statement or a Python command, either of which would wait for the VM.
-static int vm_check(const char *line)
+// Whether @p line (@p len bytes) names a command the VM may run: a C command,
+// not `py` with a statement or a Python command, either of which would wait
+// for the VM.
+static int vm_check(const char *line, size_t len)
 {
+#if defined(NODESCALE_SECURE_BUILD)
+  // A secure build runs for the VM only the lines it answers over the mesh
+  // (cli_policy.h), so the policy must judge every byte that runs: a line
+  // that would run cut short, at a NUL or at CLI_LINE_MAX (s_vm_line), is
+  // refused whole. A dev build runs such a line up to the cut.
+  if (memchr(line, '\0', len) != NULL) {
+    return CLI_VM_E_NUL;
+  }
+  if (len >= CLI_LINE_MAX) {
+    return CLI_VM_E_LONG;
+  }
+#else
+  (void)len;
+#endif
   char buf[CLI_LINE_MAX];
   strncpy(buf, line, sizeof buf - 1);
   buf[sizeof buf - 1] = '\0';
@@ -530,6 +548,11 @@ static int vm_check(const char *line)
   if (py_statement(line) != NULL || (lookup(argv[0]) == NULL && py_lookup(argv[0]) >= 0)) {
     return CLI_VM_E_PYTHON;
   }
+#if defined(NODESCALE_SECURE_BUILD)
+  if (lookup(argv[0]) != NULL && !cli_policy_mesh_allowed(line)) {
+    return CLI_VM_E_REFUSED;
+  }
+#endif
   return lookup(argv[0]) != NULL ? 0 : CLI_VM_E_UNKNOWN;
 }
 
@@ -560,9 +583,9 @@ static void vm_exec(void *arg)
   }
 }
 
-int32_t cli_vm_post(const char *line)
+int32_t cli_vm_post(const char *line, size_t len)
 {
-  int check = vm_check(line);
+  int check = vm_check(line, len);
   if (check != 0) {
     return check;
   }

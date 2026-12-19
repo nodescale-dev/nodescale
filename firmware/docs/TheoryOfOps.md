@@ -784,7 +784,10 @@ line to AppMain and waits on a semaphore in 50 ms slices, taking the core's inte
 restart's abort between them, for 15 s at most (`CLI_VM_WAIT_MS`: past `ot`'s 12 s, short of the
 heartbeat's 30 s). It refuses what would wait for the VM itself (`py <statement>`, a Python
 command) and is refused inside `dm.batch()`, whose lock a command may need; `cli_capturing()` is
-true for it as for `cmd`, so `repl` and `dfu` refuse. One request at a time, and a new one only
+true for it as for `cmd`, so `repl` and `dfu` refuse. A secure build runs from it only the lines
+it answers over the mesh (`core/cli_policy.h`), its words compared exactly, and refuses the rest
+with `EPERM`; it refuses whole, with `ValueError`, a line it would run cut short (a NUL, or
+`CLI_LINE_MAX` bytes or more), where a dev build runs the line up to the cut. One request at a time, and a new one only
 once AppMain has taken the last. It is an escape hatch for what has no `nodescale` call yet, not an
 API: a command's output is free to change.
 

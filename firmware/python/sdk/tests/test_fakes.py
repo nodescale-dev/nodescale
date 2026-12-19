@@ -196,6 +196,95 @@ def test_cli_commands(app):
         node.cli("nothing")
 
 
+def _cli_run_probe(app, **kwargs):
+    """A node whose `probe <line>` command answers what cli.run(<line>) gave, or raised, and
+    `probeb <line>` the same for the line as bytes, each character one byte."""
+    node = app("""
+        from nodescale import cli, sys
+        def answer(line):
+            try:
+                return "ok " + cli.run(line)
+            except OSError as e:
+                return "OSError %d" % e.args[0]
+            except ValueError as e:
+                return "ValueError " + str(e)
+        cli.register("probe", lambda line: answer(line.split(" ", 1)[1]))
+        cli.register("probeb", lambda line: answer(line.split(" ", 1)[1].encode("latin-1")))
+        cli.register("env", lambda line: "the application's env")   # a table name this node lacks
+        def taken(name):
+            try:
+                cli.register(name, print)
+            except ValueError as e:
+                return str(e)
+        cli.register("taken", lambda line: taken(line.split()[1]))
+        sys.ready()
+    """, **kwargs)
+    node.core_commands.update({"version": "core 1", "ot": "0x1c00", "dm": "a value", "dfu": "idle",
+                               "nb": lambda line: "%d words" % len(line.split())})
+    return node.start()
+
+
+def test_cli_run_on_a_dev_node(app):
+    node = _cli_run_probe(app)
+    assert node.cli("probe ot rloc16") == "ok 0x1c00"
+    assert node.cli("probe dm node name 5") == "ok a value"
+    assert node.cli("probe Version") == "ok core 1"                       # names match in any case
+    assert node.cli("probe version\0dfu") == "ok core 1"                  # runs up to the NUL
+    assert node.cli("probe dfu" + " " * 600 + "status") == "ok idle"      # runs its first 527 bytes
+    assert node.cli("probe nothing") == "ValueError unknown command nothing"
+    assert node.cli("probe dfu\nstatus") == "ValueError unknown command dfu\nstatus"  # no separator
+    assert node.cli("probe py x=1").startswith("ValueError py <statement>")
+    assert node.cli("probe py" + " " * 600 + "x").startswith("ValueError py <statement>")  # read whole
+    assert node.cli("probe version" + " a" * 16) == "ValueError too many arguments"
+    assert node.cli("probe env").endswith("is a Python command: call it directly")
+    assert node.cli("probe nb" + " " * 525 + "x") == "ok 1 words"         # 528 bytes: cut at 527
+    assert node.cli("probe nb" + " " * 524 + "x") == "ok 2 words"         # 527 bytes run whole
+    assert node.cli("taken Version") == "Version is taken"                # a core reply, any case
+    assert node.cli("taken ENV") == "ENV is taken"
+
+
+def test_cli_run_on_a_secure_node_runs_only_what_the_mesh_may(app):
+    import errno
+
+    node = _cli_run_probe(app, secure=True)
+    eperm = "OSError %d" % errno.EPERM
+    assert node.cli("probe version") == "ok core 1"
+    assert node.cli("probe dfu status") == "ok idle"
+    assert node.cli("probe dm\tnode \tname") == "ok a value"     # tabs split words, as on the node
+    assert node.cli("probe ot rloc16") == eperm                  # OpenThread's console: usb-only
+    assert node.cli("probe dfu") == eperm
+    assert node.cli("probe dm node name 5") == eperm             # a write
+    # A core command the test gave no reply is refused as the node refuses it.
+    assert node.cli("probe nv reset") == eperm
+    assert node.cli("probe site key 00") == eperm
+    # Words match the table exactly: another case of a core command is refused.
+    assert node.cli("probe Version") == eperm
+    assert node.cli("probe Dfu status") == eperm
+    assert node.cli("probe dfu STATUS") == eperm
+    # What the node checks before the policy keeps its answer.
+    assert node.cli("probe dfu\nstatus") == "ValueError unknown command dfu\nstatus"
+    assert node.cli("probe py x=1").startswith("ValueError py <statement>")
+    assert node.cli("probe py\tx=1").startswith("ValueError py <statement>")
+    assert node.cli("probe PY x=1").startswith("ValueError py <statement>")
+    assert node.cli("probe \tpy x=1").startswith("ValueError py <statement>")
+    assert node.cli("probe py") == eperm                                  # bare `py`: a core command
+    assert node.cli("probe py \t ") == eperm                              # still bare
+    assert node.cli("probe version" + " a" * 15) == eperm                 # 16 words: judged
+    assert node.cli("probe version" + " a" * 16) == "ValueError too many arguments"
+    assert node.cli("probe env").endswith("is a Python command: call it directly")
+    assert node.cli("probe nothing") == "ValueError unknown command nothing"
+    # A line the node would run cut short: bytes, not characters, from 528.
+    assert node.cli("probe version" + " " * 520) == "ok core 1"                  # 527 bytes
+    assert node.cli("probe version" + " " * 521) == "ValueError line too long"   # 528 bytes
+    assert node.cli("probe " + "\u00e9" * 264) == "ValueError line too long"     # 264 characters
+    assert node.cli("probe version\0dfu") == "ValueError a NUL in the line"
+    # Bytes that are not UTF-8 stay in their words, as the node compares bytes.
+    assert node.cli("probeb dfu status") == "ok idle"
+    assert node.cli("probeb dfu status\xff") == eperm
+    assert node.cli("probeb vers\xffion") == "ValueError unknown command vers\xffion"
+    assert node.cli("probeb \xffdfu status") == "ValueError unknown command \xffdfu"
+
+
 def test_net_state_and_its_callback(app):
     node = app("""
         from nodescale import net, sys

@@ -72,6 +72,8 @@ class Node:
     :param utc_ms: the gateway's clock at the start, or ``None`` for a node that has not heard
         the gateway yet.
     :param unique_id: the node's EUI-64.
+    :param secure: a secure build: ``nodescale.cli.run()`` runs only the lines a secure node
+        answers over the mesh, as a secure node does.
     """
 
     def __init__(
@@ -82,6 +84,7 @@ class Node:
         network: str | None = None,
         utc_ms: int | None = 1_767_225_600_000,
         unique_id: bytes = bytes.fromhex("0011223344556677"),
+        secure: bool = False,
     ) -> None:
         from ..cli import bundle_tool
 
@@ -109,6 +112,7 @@ class Node:
         self.dm = DataModel(self.call_soon)
         self.utc0_ms = utc_ms
         self.unique_id = unique_id
+        self.secure = secure
         self.versions = {"core": "laptop fakes", "micropython": "CPython"}
         self.reset_cause = "POR"
         self.logs: list[tuple[int, str]] = []

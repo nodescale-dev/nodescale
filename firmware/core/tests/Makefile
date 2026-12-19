@@ -137,7 +137,8 @@
 # The mesh lockdown: mesh_commands.h is what shared/mesh_commands.py generates,
 # and every command the C sources register has a mesh class there and room in
 # the console's table (tools/check_mesh_classes.py, with a planted unclassed
-# command, one in a header, commented-out ones and a table one short).
+# command, one in a header, commented-out ones and a table one short); and
+# test_cli_vm, nodescale.cli.run() held to the same lines in a secure build.
 # The threat model: every test docs/Security.md names exists, and a
 # renamed one fails the check (tools/check_security_claims.py).
 # Optional sets: the C sources use an optional core set (tagctl, thrdnet) only
@@ -177,7 +178,8 @@ PY_CRYPTO     := $(if $(shell command -v uv),uv run --quiet --no-project --with 
 
 TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_model $(BUILD)/test_data_model_small_pool \
          $(BUILD)/test_dm_guard $(BUILD)/test_dm_guard_small_pool \
-         $(BUILD)/test_node_proto $(BUILD)/test_node_proto_secure $(BUILD)/test_tftp_get $(BUILD)/test_port_core \
+         $(BUILD)/test_node_proto $(BUILD)/test_node_proto_secure $(BUILD)/test_cli_vm $(BUILD)/test_cli_vm_secure \
+         $(BUILD)/test_tftp_get $(BUILD)/test_port_core \
          $(BUILD)/test_coproc_core $(BUILD)/test_coproc_dfu $(BUILD)/test_usb_dfu \
          $(BUILD)/test_bundle $(BUILD)/test_bundle_secure $(BUILD)/test_identify $(BUILD)/test_tx_power $(BUILD)/test_fw_trial \
          $(BUILD)/test_gbl_verify $(BUILD)/test_mfota_asm $(BUILD)/test_utc_sync \
@@ -386,6 +388,19 @@ $(GEN)/mesh_vectors.h: $(SHARED)/mesh_commands.py | $(BUILD)
 $(BUILD)/test_node_proto_secure: test_node_proto.c $(NP_SRC) $(DM_DEPS) ../node_proto.h ../cli_policy.h ../mesh_commands.h $(GEN)/mesh_vectors.h
 	$(CC) $(DM_FLAGS) $(DM_INC) $(SAN) -DNODESCALE_SECURE_BUILD=1 -DNODESCALE_SECURE_PROFILE=1 -Wno-unused-function \
 	    -o $@ test_node_proto.c $(NP_SRC) $(DM_SRC) $(QCBOR_SRC) -lm
+
+# nodescale.cli.run()'s gate (firmware/node/cli.c's cli_vm_post()) against the
+# same vectors: a secure build runs from the VM only the mesh-read lines, a dev
+# build every C command (host/cli/ stubs the SDK's stream and heap headers).
+CV_INC := -iquote host/cli -iquote host -iquote host/btl -iquote $(NODE) -iquote $(NODE)/mp -iquote ../../runtime \
+          -iquote .. -iquote ../coproc_link -iquote ../cbor/inc -iquote $(GEN)
+CV_DEPS := test_cli_vm.c $(NODE)/cli.c $(NODE)/cli.h ../cli_policy.h ../mesh_commands.h $(GEN)/mesh_vectors.h \
+           $(wildcard host/cli/*.h) $(LOG_SRC) host/core_log_host.c
+$(BUILD)/test_cli_vm: $(CV_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -DMAX_COMMANDS=64 $(CV_INC) -o $@ test_cli_vm.c $(NODE)/cli.c $(LOG_SRC) host/core_log_host.c
+$(BUILD)/test_cli_vm_secure: $(CV_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -DMAX_COMMANDS=64 -DNODESCALE_SECURE_BUILD=1 -DNODESCALE_SECURE_PROFILE=1 $(CV_INC) \
+	    -o $@ test_cli_vm.c $(NODE)/cli.c $(LOG_SRC) host/core_log_host.c
 
 $(BUILD)/test_tftp_get: test_tftp_get.c ../ota/tftp_get.c ../ota/tftp_get.h ../net_port.h ../core_port.h ../log_ring.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote host -iquote .. -o $@ test_tftp_get.c ../ota/tftp_get.c $(LOG_SRC) host/core_log_host.c

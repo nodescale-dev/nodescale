@@ -48,7 +48,8 @@ def test_a_high_reading_raises_its_alarm(node):
 `node.gateway_silent()` (the gateway unheard, for `nodescale.net.contact()`, until `net_up()`),
 `node.logs` and `node.errors` cover the rest; a write a `dm.validate()` group refused keeps the
 old value and is listed in `node.dm.by_name(set).refusals` with its code; `make_node(network="thread", utc_ms=None, ...)`
-makes a node with other options. The fakes keep the node's rules (the application may not
+makes a node with other options, and `make_node(secure=True)` one whose `nodescale.cli.run()`
+refuses what a secure node's does. The fakes keep the node's rules (the application may not
 write a property the gateway writes, a value out of its type's range raises, an alarm that
 clears waits for its acknowledgement), and offer no name the node's API stubs lack, which a
 test in this package checks. What they cannot show needs a node: the MicroPython VM itself,
