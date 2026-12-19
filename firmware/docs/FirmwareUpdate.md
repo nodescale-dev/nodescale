@@ -125,10 +125,12 @@ same chip, which would run and drive the wrong pins, is never installed.
 A checked image is **armed**: `fwMainArm` names it and `fwMainSta` is ARMED, and the node holds it
 without rebooting. The hold survives a reboot: a staged record in NV (`NV_KEY_FW_STAGED_IMAGE`)
 names the image, and 5 s after boot the slot is checked again and the image re-armed
-(`fw_slot_restore_staged()`).
+(`fw_slot_restore_staged()`). The one exception is a commit cut short on a core that takes its
+trial back (§2.3), whose boot deletes the staged record first.
 
 **Nothing writes the slot while an image is armed or committing**, the next core image included:
-the bootloader installs from it, and finishes from it an install a power cut interrupted.
+the bootloader installs from it, and installs from it again after a power cut mid-install when its
+boot check rejects the half-written application (§2.2).
 `fw_slot_begin()` refuses every writer (`SLOT_BUSY`), and a USB update's `fg_init` is refused
 with `a core image is armed: commit it, or change the goal` (§7). An `fwMainSet` naming another
 version, an install's or a multicast enrollment's, disarms the image (`fw_slot_disarm_for()`, from
@@ -138,14 +140,16 @@ deleted, and the new goal's download may begin. A committing image is never disa
 ### 2.2 Commit
 
 The gateway writes `fwMainCmt = <version>`. `fw_slot_commit_if_armed()` accepts only the armed
-version with no check pending; it reports COMMITTING, sets the image to bootload
-(`bootloader_rebootAndInstall()`) and reboots through the runtime's one reset path 200 ms after
-its log line, which names the cause. The reboot cannot be lost: its timer tries again whenever the
-event queue is full, and where the timer cannot run the node reboots at once. `fwMainCmt` is not
-NV, so it is 0 again in the image that boots. The bootloader installs the image (the bootload flag
-is in flash, so a reset mid-install installs again), and the staged record is deleted once the new
-version runs. The application and `/data` survive in LittleFS, unless the new core took the file
-system's room (§4.5).
+version with no check pending; it reports COMMITTING, sets the image to bootload and reboots
+into the bootloader (`bootloader_rebootAndInstall()`) through the runtime's one reset path 200 ms
+after its log line, which names the cause. The reboot cannot be lost: its timer tries again
+whenever the event queue is full, and where the timer cannot run the node reboots at once.
+`fwMainCmt` is not NV, so it is 0 again in the image that boots. The bootloader installs the image
+only at that reboot: setting it to bootload writes nothing, so any other reset before it boots
+the running core again. A reset mid-install installs again only when the bootloader's boot check
+rejects the half-written application, as a secure build's signature check does. The staged record
+is deleted once the new version runs. The application and `/data` survive in LittleFS, unless the
+new core took the file system's room (§4.5).
 
 ### 2.3 Self-recovery: a new core on trial
 
@@ -157,9 +161,32 @@ core it replaced. The coprocessor's answer is required on every node: one withou
 policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
 `firmware/node/fw_trial_port.c`. Dev and secure builds alike.
 
-- **At commit** (`fw_slot.c`, after the bootloader has the image), the port writes a trial record
-  to NV (`NV_KEY_FW_TRIAL`): the new version and the running one, the previous core. A core on
-  trial that commits another keeps the last confirmed one as the previous.
+- **At commit** (`fw_slot.c`, after the image is set to bootload, before the reboot), the port
+  writes a trial record to NV (`NV_KEY_FW_TRIAL`): the new version and the running one, the
+  previous core. A core on trial that commits another keeps the last confirmed one as the
+  previous, and its own boot count until the new core first runs; so does a core putting the
+  previous one back (reverting or awaiting it), its boot count then the full one, so it reverts
+  again at its next boot if the new core never runs. A reset before the commit's reboot, or an
+  install the bootloader refuses, boots the running core again (§2.2). Its boot drops a record
+  naming a core that never ran or, when the committing core was on trial or putting the previous
+  one back, takes its own trial back and counts this boot after its earlier ones, so it is still
+  replaced if it is bad. Taking it back, the boot deletes the staged record of the commit that
+  never installed, then saves the record, both before the boot's restore (§2.1) would arm that
+  image again: the slot takes no fetch while it holds an armed image, so the revert could not
+  fetch the previous core. In that order a reset between the two takes the trial back again. Both
+  steps are the policy's (`fw_trial_boot_steps()`), which the port runs with its drop and save
+  named in one table. A drop that fails (an NV read or the delete) holds the save, and the tick
+  runs the same steps again; the drop deletes the record only while it is still the commit's (a
+  core image of that version, with nothing staged since the boot), and otherwise gives up and
+  keeps it, as does a commit or a confirm made meanwhile. A drop that lands only after the boot's
+  restore has read the record leaves that image armed, and one that never lands holds the trial
+  before its window: a known limit, which needs NV reads or deletes failing for seconds. A goal that still names that core downloads and arms it again while the
+  core is on trial, and the gateway's commit of it installs it on trial against the last confirmed
+  core. If the revert starts first (the window passes, or a reset takes the bad core past its
+  boots), that image blocks the revert's fetches as any image the gateway armed does, until the
+  gateway commits it: it does while the node reverts, and a commit that never installs then takes
+  the trial back again, but not once the node awaits the previous core and reports its revert
+  pending. The revert then waits behind that image until the goal changes, a known limit.
 - **At boot**, before the coprocessor link and the network (`app_init.c`), the record counts the
   boot of a core on trial. The fourth boot starts the revert.
 - **The confirm** clears the record. A confirm that comes late, while the revert is still
@@ -167,10 +194,15 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
   reboot (200 ms) the trial does nothing but finish writing its record: the tick that runs then is the outgoing core's, whose
   registration and uptime say nothing about the new one, so it neither confirms nor starts a revert.
 - **The revert** fetches the previous core by TFTP (`main-v<M>_<m>.gbl`, §2.1) from the gateway
-  the node knows, and once the slot holds it checked and armed, commits it as in §2.2. Each attempt
-  is counted in NV before it starts, so one a reset cuts short still counts. A boot's first attempt
-  starts at once, so a core that crashes soon after boot still gets a whole fetch in; later
-  attempts in the same boot wait 30 s doubling to an hour.
+  the node knows, and once the slot holds it checked and armed, commits it as in §2.2. The trial
+  drops no image another writer armed but a take-back's own cut-short commit (above): one armed
+  over USB (§7) or by the gateway waits for its commit, unless the goal names another version,
+  whose check disarms it (§2.1; while a node awaits, the goal often still names the core that
+  failed). Once committed, it is that commit's: if a reset in the reboot delay or a refused install
+  cuts it short, the take-back drops it, and it is written again. A revert's fetch tried meanwhile fails
+  and counts as one. Each attempt is counted in NV before it starts, so one a reset cuts short
+  still counts. A boot's first attempt starts at once, so a core that crashes soon after boot
+  still gets a whole fetch in; later attempts in the same boot wait 30 s doubling to an hour.
 - **Awaiting the previous core.** After 3 attempts without success the node stays on the new core
   and reports `ERROR`/`REVERT_PENDING` on `fwMainSta`/`fwMainErr`. It counts no more boots toward a
   revert, so it never boot-loops, and it keeps fetching: within a boot on the backoff, and across
@@ -833,7 +865,8 @@ the rule for who may write which pages:
 - **The staged record** (`NV_KEY_FW_STAGED_IMAGE`: target, version, `image_id`, size, and the
   transit file's CRC for a bundle that arrived in transit) survives a
   reboot, and the slot is checked against it again 5 s after boot. It is cleared once the image it
-  names runs (`fw_slot_retire_coproc_if_running()` for the coprocessor).
+  names runs (`fw_slot_retire_coproc_if_running()` for the coprocessor), or at the boot of a core
+  that takes its trial back from a commit cut short (§2.3).
 
 The slot sits between LittleFS and NV (`TheoryOfOps.md` 6.1). Only a bootloader update moves
 it, and an image built for another layout is refused by its product ID.

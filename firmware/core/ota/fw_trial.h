@@ -26,9 +26,9 @@
  * cable.
  *
  * Pure: no NVM, no clock, no network. The port keeps the record in NVM, reads
- * the uptime, fetches and installs, each when fw_trial_next() asks, and says
- * so; a reset may land between any two of those, which the host test injects
- * at every step (core/tests/test_fw_trial.c).
+ * the uptime, fetches and installs, each when fw_trial_next() asks (at boot,
+ * fw_trial_boot_steps()), and says so; a reset may land between any two of
+ * those, which the host test injects at every step (core/tests/test_fw_trial.c).
  */
 
 #ifndef FW_TRIAL_H
@@ -64,7 +64,9 @@ typedef struct {
   uint8_t state;        /* fw_trial_state_t */
   uint8_t boots;        /* boots of the new core on trial */
   uint8_t fetch_fails;  /* fetches started since the last success, counted before each starts */
-  uint8_t reserved;
+  uint8_t from_boots;   /* ON_TRIAL, committed by a core itself on trial: that core's boots (all of
+                           them for one that was reverting or awaiting), until the new core first
+                           runs (0 otherwise, and in records that predate it) */
   float new_version;    /* the core on trial (or reverted) */
   float prev_version;   /* the core it replaced, the one reinstalled */
 } fw_trial_record_t;
@@ -75,6 +77,8 @@ typedef enum {
   FW_TRIAL_DO_SAVE,     /* write the record (erase it in state NONE), then fw_trial_saved() */
   FW_TRIAL_DO_FETCH,    /* fetch prev_version into the slot, then fw_trial_fetched() */
   FW_TRIAL_DO_INSTALL,  /* install the previous core now held in the slot: commit, reboot */
+  FW_TRIAL_DO_DROP_STAGED,  /* a take-back's drop that failed at boot: run fw_trial_boot_steps()
+                               again */
 } fw_trial_do_t;
 
 typedef struct {
@@ -85,25 +89,56 @@ typedef struct {
   uint32_t next_fetch_ms;  /* uptime before which no fetch starts */
   uint32_t fetches;      /* fetches started this boot */
   bool committed;        /* this boot has committed a core: the trial waits for the reboot */
+  bool drop_staged;      /* this boot took its own trial back, and the image of the commit cut short
+                            is still staged: the port drops it before the boot saves or arms it */
+  float drop_version;    /* that commit's core: the port drops a staged record of it and no other */
 } fw_trial_t;
 
 /**
  * At boot, before anything that could fail: @p saved is the record NVM holds,
  * or NULL; @p running the core's own version. Counts the boot of a core on
- * trial, and starts the revert once it has had its boots.
+ * trial, and starts the revert once it has had its boots. The port then runs
+ * fw_trial_boot_steps().
  */
 void fw_trial_boot(fw_trial_t *t, const fw_trial_record_t *saved, float running);
 
+/** A step the port does for the trial: true once done, false to stop (it failed). */
+typedef bool (*fw_trial_step_fn)(void *ctx);
+
+/** The port's steps, by name, so that one cannot take the other's place unseen. */
+typedef struct {
+  fw_trial_step_fn drop_staged;  /* delete the slot's staged record of drop_version, if it is still
+                                    the one the take-back found; true once nothing of it is left to
+                                    drop, false while a read or the delete fails */
+  fw_trial_step_fn save;         /* write the record and call fw_trial_saved() */
+} fw_trial_steps_t;
+
+/**
+ * The boot's steps, in their one order, before the boot's restore can arm a
+ * staged image: @p steps->drop_staged deletes the slot's staged record of the
+ * commit a take-back cut short, then @p steps->save writes the record. Were the
+ * save first, a reset after it would leave a record that no longer takes the
+ * trial back, with that image still staged. A reset after the drop takes the
+ * trial back again and finds nothing staged. A drop that fails stops the
+ * steps: the record is not saved, and fw_trial_next() asks for the drop again
+ * (FW_TRIAL_DO_DROP_STAGED), which the port answers with this same function.
+ */
+void fw_trial_boot_steps(fw_trial_t *t, const fw_trial_steps_t *steps, void *ctx);
+
 /**
  * The node is about to reboot into @p version, replacing @p running. Puts the
- * new core on trial; the port saves the record before the reboot. The revert's
- * own install keeps the revert's record. Until the reboot, the trial does
+ * new core on trial; the port saves the record before the reboot. A core on
+ * trial, reverting or awaiting keeps the last good core as the previous; the
+ * revert's own install, or a reverting or awaiting core committing itself,
+ * keeps the revert's record. A drop still owed is given up: what
+ * the slot holds now is the image being committed. Until the reboot, the trial does
  * nothing but finish writing its record: the core still running is the one being replaced, so neither its
  * registration nor its uptime says anything about the core the record names.
  */
 void fw_trial_commit(fw_trial_t *t, float version, float running);
 
-/** The coprocessor link answered and the gateway acknowledged registration: the core is good. */
+/** The coprocessor link answered and the gateway acknowledged registration: the core is good.
+ *  A take-back's drop still owed is given up, so the cleared record is saved next. */
 void fw_trial_confirm(fw_trial_t *t);
 
 /**

@@ -64,10 +64,21 @@ void fw_trial_boot(fw_trial_t *t, const fw_trial_record_t *saved, float running)
   bool on_prev = fw_version_eq(running, t->rec.prev_version);
   switch ((fw_trial_state_t)t->rec.state) {
     case FW_TRIAL_ON_TRIAL:
-      if (!on_new) {
-        clear(t);  // the new core never ran (its install failed), or another was flashed
+      if (!on_new && t->rec.from_boots != 0 && !on_prev && running > 0.0f) {
+        // The core on trial that committed the new one, booting again before
+        // the new one ran (a reset before the commit's reboot, or an install
+        // refused): its own trial goes on, this boot counted after its others.
+        // The record does not name the committing core, so a third core
+        // flashed by other means in that moment takes this trial over.
+        t->drop_version = t->rec.new_version;
+        t->rec.new_version = running;
+        t->rec.boots = t->rec.from_boots;
+        t->drop_staged = true;
+      } else if (!on_new) {
+        clear(t);  // the new core never ran (its install failed), or another was flashed over it
         return;
       }
+      t->rec.from_boots = 0;
       if (t->rec.boots < UINT8_MAX) {
         t->rec.boots++;
       }
@@ -111,14 +122,37 @@ void fw_trial_boot(fw_trial_t *t, const fw_trial_record_t *saved, float running)
   }
 }
 
+void fw_trial_boot_steps(fw_trial_t *t, const fw_trial_steps_t *steps, void *ctx)
+{
+  if (t->drop_staged) {
+    if (!steps->drop_staged(ctx)) {
+      return;  // still staged: no save until it is gone (fw_trial_next())
+    }
+    t->drop_staged = false;
+  }
+  if (t->dirty) {
+    (void)steps->save(ctx);  // not written: the tick saves it
+  }
+}
+
 void fw_trial_commit(fw_trial_t *t, float version, float running)
 {
   t->committed = true;
+  t->drop_staged = false;  // the slot's image now is the one committed: nothing of the take-back's to drop
   if (reverting(t) && fw_version_eq(version, t->rec.prev_version)) {
     return;  // the revert's own install: its record stands until the previous core runs
   }
-  if (t->rec.state == FW_TRIAL_ON_TRIAL) {
-    // A core on trial that commits another keeps the last good one as the previous.
+  if (reverting(t) && fw_version_eq(version, running)) {
+    return;  // the same core again: the revert goes on when it boots
+  }
+  if (t->rec.state == FW_TRIAL_ON_TRIAL || reverting(t)) {
+    // A core on trial, or one putting the previous core back, that commits
+    // another keeps the last good one as the previous, and its own boots
+    // until the new one runs: booting again before that, it takes its own
+    // trial back (fw_trial_boot()). A reverting core's are its full count,
+    // so it reverts again at once.
+    t->rec.from_boots = t->rec.state == FW_TRIAL_ON_TRIAL ? t->rec.boots : FW_TRIAL_MAX_BOOTS;
+    set_state(t, FW_TRIAL_ON_TRIAL);
     t->rec.new_version = version;
     t->rec.boots = 0;
     t->rec.fetch_fails = 0;
@@ -146,11 +180,15 @@ void fw_trial_confirm(fw_trial_t *t)
   // A late confirm also cancels a revert: a core that reaches the gateway is good.
   if (t->rec.state == FW_TRIAL_ON_TRIAL || reverting(t)) {
     clear(t);
+    t->drop_staged = false;  // a good core needs no take-back: its cleared record is saved first
   }
 }
 
 fw_trial_do_t fw_trial_next(fw_trial_t *t, uint32_t now_ms, bool can_fetch, bool prev_armed)
 {
+  if (t->drop_staged) {
+    return FW_TRIAL_DO_DROP_STAGED;  // the boot's drop failed: before any save (fw_trial_boot_steps())
+  }
   if (t->dirty) {
     return FW_TRIAL_DO_SAVE;
   }

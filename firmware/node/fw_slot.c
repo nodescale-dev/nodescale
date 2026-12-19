@@ -80,7 +80,8 @@ static const uint8_t s_self_product_id[16] = FW_PRODUCT_ID_MAIN;
  * mirrored to its arm property; 0 for none. Set only by a check that passed. */
 static float s_armed_version;
 /* A commit was accepted: the bootloader installs from the slot at the reboot,
- * and finishes an install a power cut interrupts from it at the next boot. */
+ * and again at the next boot after a power cut mid-install when its boot check
+ * rejects the half-written application. */
 static bool s_committing;
 
 static bool s_check_pending;
@@ -106,6 +107,8 @@ typedef struct {
   uint32_t at;          /* a core delta: its offset in the slot; else 0 */
 } staged_nv_t;
 static staged_nv_t s_staged;
+/* A writer has staged an image this boot (fw_slot_stage_record()). */
+static bool s_staged_since_boot;
 
 /* A core before bundles in transit wrote the record without src_id. */
 #define STAGED_NV_V1_LEN offsetof(staged_nv_t, src_id)
@@ -210,6 +213,32 @@ void fw_slot_forget_staged(void)
   }
   memset(&s_staged, 0, sizeof s_staged);
   (void)nvm3_deleteObject(nvm3_defaultHandle, NV_KEY_FW_STAGED_IMAGE);
+}
+
+bool fw_slot_drop_staged(float version)
+{
+  uint32_t type;
+  size_t len;
+  Ecode_t ec = nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_FW_STAGED_IMAGE, &type, &len);
+  if (s_staged_since_boot || ec == ECODE_NVM3_ERR_KEY_NOT_FOUND) {
+    return true;  // another writer staged since the boot, or nothing is staged: none of the commit's left
+  }
+  staged_nv_t rec;
+  if (ec != ECODE_NVM3_OK) {
+    return false;  // not read: asked again
+  }
+  if (len != sizeof rec && len != STAGED_NV_V2_LEN && len != STAGED_NV_V1_LEN) {
+    return true;  // not a record this core writes, so not its commit's: kept
+  }
+  if (!read_record(&rec)) {
+    return false;
+  }
+  bool core = fw_target_is((fw_image_target_t)rec.target, FW_APPLY_SELF) || rec.target == FW_IMAGE_CORE_D;
+  if (!core || !fw_version_eq(rec.version, version)) {
+    return true;  // another image's record, not the commit's: kept
+  }
+  fw_slot_forget_staged();
+  return nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_FW_STAGED_IMAGE, &type, &len) == ECODE_NVM3_ERR_KEY_NOT_FOUND;
 }
 
 // --------------------------------------------------------------- backend
@@ -1661,6 +1690,7 @@ void fw_slot_stage_record(fw_image_target_t target, float version, uint32_t imag
   }
   // Without a transit file the record keeps its older 16 bytes, so an older
   // core installed from it still reads it (its commit's reset reason).
+  s_staged_since_boot = true;
   Ecode_t ec = nvm3_writeData(nvm3_defaultHandle, NV_KEY_FW_STAGED_IMAGE, &rec, len);
   if (ec != ECODE_NVM3_OK) {
     // Held for this boot; it just will not survive one.

@@ -84,6 +84,7 @@ static int s_nv_writes;
 // fw_slot.c's staged record and its core delta's latch, the other keys.
 static uint8_t s_staged_nv[32];
 static size_t s_staged_len;
+static bool s_staged_delete_fails;
 static float s_fg_delta;
 static bool s_core_delta_set;
 static bool s_fg_delta_write_fails;
@@ -153,6 +154,9 @@ Ecode_t nvm3_deleteObject(nvm3_Handle_t *h, nvm3_ObjectKey_t key)
 {
   (void)h;
   if (key == NV_KEY_FW_STAGED_IMAGE) {
+    if (s_staged_delete_fails) {
+      return ECODE_NVM3_ERR_STORAGE_FULL;
+    }
     s_staged_len = 0;
   }
   if (key == NV_KEY_CORE_DELTA) {
@@ -591,6 +595,8 @@ static void boot(bool keep_nv)
   s_armed_version = 0.0f;
   s_committing = s_check_pending = s_leased = s_held = false;
   memset(&s_staged, 0, sizeof s_staged);
+  s_staged_since_boot = false;
+  s_staged_delete_fails = false;
   memset(s_erased, 0, sizeof s_erased);
   memset(s_node_obj, 0, sizeof s_node_obj);
   s_staged_len = 0;
@@ -2273,6 +2279,54 @@ static void a_record_before_transit_files_is_read(void)
   CHECK(fw_slot_app_staged_size() == 3 * PAGE);
 }
 
+// A boot with the record a staging of @p target and @p version left in NV:
+// the core's commit of it never installed. Returns the record's length.
+static size_t boot_with_record(fw_image_target_t target, float version)
+{
+  boot(false);
+  fw_slot_stage_record(target, version, 1, 65 * PAGE);
+  size_t len = s_staged_len;
+  boot(true);
+  s_staged_len = len;
+  return len;
+}
+
+// A core that took its trial back drops its cut-short commit's staged record
+// (fw_slot_drop_staged()), and nothing else: not a record of another version
+// or another image, nor one a writer staged since the boot. A delete that
+// fails leaves the record and returns false, to be asked again.
+static void a_take_back_drops_only_its_own_commit(void)
+{
+  boot_with_record(FW_IMAGE_MAIN, 2.5f);
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == 0);   // the commit's own: deleted
+
+  size_t len = boot_with_record(FW_IMAGE_MAIN, 2.6f);
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == len);   // another version: kept
+
+  len = boot_with_record(FW_IMAGE_COPROC, 2.5f);
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == len);   // another image of that number: kept
+
+  boot_with_record(FW_IMAGE_CORE_D, 2.5f);
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == 0);   // the commit's core as a delta: deleted
+
+  boot_with_record(FW_IMAGE_MAIN, 2.5f);
+  s_staged_len = STAGED_NV_V1_LEN - 1;   // a length no core writes
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == STAGED_NV_V1_LEN - 1);   // not the commit's: kept, given up
+
+  boot_with_record(FW_IMAGE_MAIN, 2.5f);
+  fw_slot_stage_record(FW_IMAGE_MAIN, 2.5f, 2, 65 * PAGE);   // a writer staged it again this boot
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len != 0);    // kept
+
+  boot(false);
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == 0);   // nothing staged: nothing to drop
+
+  len = boot_with_record(FW_IMAGE_MAIN, 2.5f);
+  s_staged_delete_fails = true;
+  CHECK(!fw_slot_drop_staged(2.5f) && s_staged_len == len);   // not deleted: asked again
+  s_staged_delete_fails = false;
+  CHECK(fw_slot_drop_staged(2.5f) && s_staged_len == 0);
+}
+
 // ----------------------------------------- a core as a delta (core_z.c)
 //
 // Two synthetic cores of about 400 KB and the delta between them, as the
@@ -3204,6 +3258,7 @@ int main(int argc, char *argv[])
   a_data_file_over_usb_is_read_as_fetched();
   a_usb_data_file_is_refused_only_by_others();
   a_record_before_transit_files_is_read();
+  a_take_back_drops_only_its_own_commit();
   if (argc >= 3) {
     s_fpk_len = read_file(argv[1], s_fpk, sizeof s_fpk);
     s_fpz_len = read_file(argv[2], s_fpz, sizeof s_fpz);

@@ -5,26 +5,40 @@
 // injected after every step of every path.
 //
 // The simulation is the node around the policy, modelled after a bootloader
-// simulator: NVM holding the trial record, the slot holding an armed image
-// across resets, the bootloader installing the image set to bootload at the
-// next reset, a core that is good (it confirms once the gateway hears it) or
-// bad (it never does, and may crash), and a gateway whose fetches succeed or
-// fail by the scenario's script. The port's loop is the firmware's
-// (firmware/node/fw_trial_port.c): each second, confirm if the core can, then
-// do what fw_trial_next() asks. As in the port, whichever core runs confirms once
-// it is registered, the old core included, and a commit's reboot waits a moment
-// (fw_slot.c's COMMIT_DELAY_MS) in which the outgoing core's whole tick still runs,
-// at that core's own uptime: the old core commits long after its boot.
+// simulator: NVM holding the trial record; the slot as fw_slot.c keeps it, an
+// image armed with a staged record that a reboot arms again only after the
+// boot's restore and its check (RESTORE_MS, CHECK_MS), no fetch while an image
+// is armed, a check is pending or a USB session holds it; a bootloader that
+// installs only at the commit's own reboot (as the node's single-slot
+// bootloader does: setting an image to bootload writes nothing, so any other
+// reset boots the running core again) and may refuse the image; a core that is
+// good (it confirms once the gateway hears it) or bad (it never does, and may
+// crash); and a gateway whose fetches succeed or fail by the scenario's script.
+// A scenario's new core may itself commit a third, bad core while it is on
+// trial or putting the previous core back, and an operator may arm a good core
+// over USB on a node awaiting the previous one, leaving it for the gateway to
+// commit. The port's loop is the firmware's (firmware/node/fw_trial_port.c): at
+// boot, fw_trial_boot_steps() (drop the staged image of a commit the core took
+// its trial back from, then save), the policy's one copy of that order, a step
+// each, which host/trial_port_order.py holds the port to calling; each second,
+// confirm if the core can, then do what fw_trial_next() asks. As in the port, whichever core runs confirms
+// once it is registered, the old core included, and a commit's reboot waits a
+// moment (fw_slot.c's COMMIT_DELAY_MS) in which the outgoing core's whole tick
+// still runs, at that core's own uptime: the old core commits long after its
+// boot.
 //
-// A step is anything the node does that outlives a reset: a record written,
-// a fetch started or ended, an install. Each scenario runs once to count its
-// steps, then again with a reset after step k for every k, then with resets
-// after every pair of steps. Every run must end with the new core confirmed,
-// the old core reinstalled, or the node awaiting the old core, as the
-// scenario allows; the policy may never reboot the node more than once per
-// revert plus once per injected reset; fetches are spaced by the backoff and
-// name the previous core. Every state and every action of the policy must be
-// reached by some run, so a new one is not left untested.
+// A step is anything the node does that outlives a reset: a record written, a
+// fetch started or ended, an install. A commit has two: the image set to
+// bootload, before the trial's record is saved, and the record saved, before
+// the reboot's delay ends. Each scenario runs once to count its steps, then
+// again with a reset after step k for every k, then with resets after every
+// pair of steps. Every run must end with the new core confirmed, the old core
+// reinstalled, the node awaiting the old core, or the USB core running, as the
+// scenario allows; an image armed over USB is never dropped before its commit; the
+// policy may never reboot the node more than once per revert plus once per
+// injected reset; fetches are spaced by the backoff and name the previous core.
+// Every state and every action of the policy must be reached by some run, so a
+// new one is not left untested.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,11 +48,20 @@
 
 #define OLD 1.1f
 #define NEW 1.2f
+#define THIRD 1.3f                   // a bad core the new one commits while on trial
+#define FIX 1.4f                     // a good core an operator arms over USB
 #define TICK_MS 1000u
 #define SIM_MS (4u * 3600u * 1000u)  // four hours of node time in all
 #define PAIR_STEPS 40                // resets after every pair among the first steps
 #define FETCH_MS 20000u              // a fetch's duration
 #define CONFIRM_MS 45000u            // a good core's join and registration
+#define THIRD_MS 30000u              // the new core's uptime when it commits the third
+#define RESTORE_MS 5000u             // the boot's staged-record restore starts (ota_mgr.c)
+#define CHECK_MS 3000u               // ... and its check, in slices, arms the image again
+#define USB_WRITE_MS 60000u          // a USB session's write and verify, holding the slot
+#define USB_COMMIT_MS 60000u         // after it, the gateway's commit of the armed USB core
+#define RECOMMIT_MS 240000u          // the gateway's rollout commits again a node it finds armed with its goal,
+                                     // this long after its last commit (rollout_state_sync.py, _may_re_arm())
 
 #define FAIL(...)                                                                                                  \
   do {                                                                                                             \
@@ -48,9 +71,16 @@
     exit(1);                                                                                                       \
   } while (0)
 
-static char g_run[160];
+static char g_run[256];
 
-typedef enum { END_CONFIRMED = 1, END_REINSTALLED = 2, END_AWAITING = 4, END_UNCHANGED = 8 } end_t;
+typedef enum {
+  END_CONFIRMED = 1,
+  END_REINSTALLED = 2,
+  END_AWAITING = 4,
+  END_UNCHANGED = 8,
+  END_RESCUED = 16,
+  END_GOAL_ARMED = 32,  // awaiting behind the third the goal armed again: a known limit, where a scenario names it
+} end_t;
 
 typedef struct {
   const char *name;
@@ -58,20 +88,39 @@ typedef struct {
   uint32_t crash_ms;       // the new core resets itself after this uptime (0: never)
   int fetch_fail_first;    // fetches that fail before the gateway serves the file (-1: all)
   uint32_t gateway_down_ms;  // the gateway answers nothing until this node time
-  bool install_refused;    // the bootloader refuses the new image
+  float refused;           // the core whose image the bootloader refuses (0: none)
+  int third;               // the new core's trial state in which it commits THIRD, which never registers
+                           // (FW_TRIAL_ON_TRIAL, FW_TRIAL_REVERTING, FW_TRIAL_AWAITING; 0: never)
   unsigned ends;           // end_t: the end states this scenario may reach
+  bool usb;                // an operator arms FIX over USB once the node awaits, for the gateway to commit
 } scenario_t;
 
 static const scenario_t SCENARIOS[] = {
-    {"a good core confirms", true, 0, 0, 0, false, END_CONFIRMED},
-    {"a core that never registers is replaced", false, 0, 0, 0, false, END_REINSTALLED},
-    {"a crash-looping core is replaced", false, 50000, 0, 0, false, END_REINSTALLED},
-    {"a fetch that keeps failing awaits", false, 0, -1, 0, false, END_AWAITING},
-    {"a crash-looping core whose fetch keeps failing awaits", false, 50000, -1, 0, false, END_AWAITING},
-    {"the old core comes back when the gateway does", false, 0, 5, 0, false, END_REINSTALLED},
-    {"a TFTP failure is retried", false, 0, 1, 0, false, END_REINSTALLED},
-    {"a good core behind a gateway outage", true, 0, 0, 20u * 60u * 1000u, false, END_CONFIRMED | END_REINSTALLED},
-    {"a refused install leaves the old core", true, 0, 0, 0, true, END_UNCHANGED},
+    {"a good core confirms", true, 0, 0, 0, 0.0f, 0, END_CONFIRMED, false},
+    {"a core that never registers is replaced", false, 0, 0, 0, 0.0f, 0, END_REINSTALLED, false},
+    {"a crash-looping core is replaced", false, 50000, 0, 0, 0.0f, 0, END_REINSTALLED, false},
+    {"a fetch that keeps failing awaits", false, 0, -1, 0, 0.0f, 0, END_AWAITING, false},
+    {"a crash-looping core whose fetch keeps failing awaits", false, 50000, -1, 0, 0.0f, 0, END_AWAITING, false},
+    {"the old core comes back when the gateway does", false, 0, 5, 0, 0.0f, 0, END_REINSTALLED, false},
+    {"a TFTP failure is retried", false, 0, 1, 0, 0.0f, 0, END_REINSTALLED, false},
+    {"a good core behind a gateway outage", true, 0, 0, 20u * 60u * 1000u, 0.0f, 0,
+     END_CONFIRMED | END_REINSTALLED, false},
+    {"a refused install leaves the old core", true, 0, 0, 0, NEW, 0, END_UNCHANGED, false},
+    {"a bad core on trial that commits a bad third is replaced", false, 0, 0, 0, 0.0f, FW_TRIAL_ON_TRIAL, END_REINSTALLED, false},
+    // A known limit (FirmwareUpdate.md §2.3): the goal arms the dropped third
+    // again, and once the node awaits, the gateway no longer commits it.
+    {"a bad core on trial whose third is refused is replaced, or awaits behind the third the goal arms again", false,
+     0, 0, 0, THIRD, FW_TRIAL_ON_TRIAL, END_REINSTALLED | END_GOAL_ARMED, false},
+    {"a good core on trial that commits a bad third", true, 0, 0, 0, 0.0f, FW_TRIAL_ON_TRIAL, END_CONFIRMED | END_REINSTALLED, false},
+    {"a reverting core that commits a bad third is replaced", false, 0, 2, 0, 0.0f, FW_TRIAL_REVERTING,
+     END_REINSTALLED, false},
+    {"an awaiting core that commits a bad third is replaced", false, 0, 5, 0, 0.0f, FW_TRIAL_AWAITING,
+     END_REINSTALLED, false},
+    {"a reverting core whose third is refused is replaced", false, 0, 2, 0, THIRD, FW_TRIAL_REVERTING,
+     END_REINSTALLED, false},
+    {"a bad third behind a failing gateway awaits", false, 0, -1, 0, 0.0f, FW_TRIAL_ON_TRIAL, END_AWAITING, false},
+    {"an awaiting node keeps a core armed over USB for its commit", false, 0, -1, 0, 0.0f, 0, END_RESCUED,
+     true},
 };
 
 // ------------------------------------------------------------------ the node
@@ -81,10 +130,19 @@ typedef struct {
   bool nv_present;
   fw_trial_record_t nv;
   float running;
-  float slot_armed;        // re-armed after a reset by the staged record
-  float to_bootload;       // installed at the next reset
+  float slot_staged;       // the slot's image with its staged record: armed again after a reboot's restore
+  float to_bootload;       // installed at the commit's reboot (cleared by any reset)
+  bool goal_third;         // the goal names the third, until the running core changes (the stale goal dropped)
+  bool third_from_goal;    // the staged third is the goal's download, not a commit's
   // This boot's.
   fw_trial_t t;
+  float slot_armed;        // armed this boot: by a check that passed, or the restore's
+  bool slot_checking;      // the restore's check is pending: no writer, no fetch
+  bool staged_since_boot;  // a writer staged an image this boot (arm())
+  bool usb_held;           // a USB session holds the slot
+  uint32_t usb_end_ms;     // ... until this uptime, when its write and verify end
+  bool goal_fetching;      // the update manager downloads the goal's core into the slot
+  uint32_t goal_end_ms;    // ... until this uptime
   uint32_t uptime_ms;
   bool fetch_running;
   uint32_t fetch_end_ms;
@@ -98,25 +156,86 @@ typedef struct {
   int resets;              // resets of any kind
   int new_boots;           // boots of the new core before the first revert install
   bool installed_old;
+  bool third_committed;    // the new core's commit of the third recorded its trial (the gateway sends it till then)
+  uint32_t usb_armed_ms;   // node time the USB core was armed (0: not yet); the gateway commits it later
+  uint32_t gw_commit_ms;   // node time of the gateway's last commit of the third
+  float confirmed;         // the core running when a confirm last cleared a record (0: none)
+  bool drop_failed;        // this boot's drop of a staged commit failed once (g_drop_fails)
   int steps;
   int reset_after[2];      // inject a reset after these steps (-1: none)
   int injected;
 } node_t;
 
 static unsigned g_states_seen, g_actions_seen;
+static long g_known_limit_runs;  // runs that ended behind the third the goal armed again (run())
 
 static void see_state(const node_t *n)
 {
   g_states_seen |= 1u << n->t.rec.state;
 }
 
+static bool step(node_t *n, const scenario_t *sc);
+static void save(node_t *n);
+
+static bool g_drop_fails;  // the runs in which each boot's first drop of a staged commit fails
+
+// The port's drop (fw_slot_drop_staged()): the staged image gone, as NV keeps
+// it, if it is still the take-back's, of its version and nothing staged since
+// the boot; another writer's is kept. In the drop-fails runs the boot's first
+// attempt leaves it, and the tick asks again.
+static bool drop(node_t *n)
+{
+  if (g_drop_fails && !n->drop_failed) {
+    n->drop_failed = true;
+    return false;
+  }
+  if (n->staged_since_boot || n->slot_staged != n->t.drop_version) {
+    return true;  // none of the take-back's commit is staged
+  }
+  // An operator's core committed over USB is dropped too: once the node awaits
+  // again, the operator writes it again.
+  if (n->slot_staged == FIX) {
+    n->usb_armed_ms = 0;
+  }
+  n->slot_staged = 0.0f;
+  n->slot_checking = false;  // the restore then finds nothing staged
+  return true;
+}
+
+typedef struct {
+  node_t *n;
+  const scenario_t *sc;
+  bool reset;  // a reset came after a step: the node booted again
+} boot_ctx_t;
+
+static bool boot_drop(void *p)
+{
+  boot_ctx_t *c = p;
+  g_actions_seen |= 1u << FW_TRIAL_DO_DROP_STAGED;
+  if (!drop(c->n)) {
+    return false;
+  }
+  c->reset = step(c->n, c->sc);
+  return !c->reset;
+}
+
+static bool boot_save(void *p)
+{
+  boot_ctx_t *c = p;
+  save(c->n);
+  c->reset = step(c->n, c->sc);
+  return !c->reset;
+}
+
+static const fw_trial_steps_t BOOT_STEPS = {.drop_staged = boot_drop, .save = boot_save};
+
 static void boot(node_t *n, const scenario_t *sc)
 {
   n->resets++;
   if (n->to_bootload > 0.0f) {
-    if (!sc->install_refused || n->to_bootload != NEW) {
+    if (n->to_bootload != sc->refused) {
       n->running = n->to_bootload;
-      n->slot_armed = 0.0f;  // the installed image's staged record retires
+      n->slot_staged = 0.0f;  // the installed image's staged record retires
     }
     n->to_bootload = 0.0f;
   }
@@ -126,8 +245,38 @@ static void boot(node_t *n, const scenario_t *sc)
   n->uptime_ms = 0;
   n->fetch_running = false;
   n->started_this_boot = false;
+  n->slot_armed = 0.0f;
+  n->staged_since_boot = false;
+  n->usb_held = false;  // a session a reset cuts short wrote nothing that stays staged
+  n->goal_fetching = false;
+  if (n->running != NEW) {
+    n->goal_third = false;  // the running core changed: the goal is dropped (ota_mgr.c)
+  }
   fw_trial_boot(&n->t, n->nv_present ? &n->nv : NULL, n->running);
   see_state(n);
+  n->drop_failed = false;
+  // The port's boot steps, run by the policy in its order (as the port's init
+  // does), a reset possible after each; the restore comes after them.
+  boot_ctx_t ctx = {n, sc, false};
+  fw_trial_boot_steps(&n->t, &BOOT_STEPS, &ctx);
+  if (ctx.reset) {
+    return;  // the node has booted again
+  }
+  n->slot_checking = n->slot_staged > 0.0f;
+}
+
+// Whether the slot takes a writer: nothing armed, no check pending, no session holding it.
+static bool slot_free(const node_t *n)
+{
+  return n->slot_armed == 0.0f && !n->slot_checking && !n->usb_held && !n->fetch_running && !n->goal_fetching;
+}
+
+// A writer arms @p version with its staged record (a check that passed).
+static void arm(node_t *n, float version)
+{
+  n->slot_armed = version;
+  n->slot_staged = version;
+  n->staged_since_boot = true;
 }
 
 // One step done: inject a reset after it if the run asks. True if it did.
@@ -156,9 +305,16 @@ static bool gateway_up(const node_t *n, const scenario_t *sc)
 
 // The running core has heard the coprocessor link and the gateway has acknowledged its
 // registration: the port's confirm condition, which says nothing of which core runs.
+// The core a revert must put back: the last one a confirm proved, or the one
+// the run starts on.
+static float last_good(const node_t *n)
+{
+  return n->confirmed != 0.0f ? n->confirmed : OLD;
+}
+
 static bool registered(const node_t *n, const scenario_t *sc)
 {
-  bool good = n->running == OLD || sc->good;
+  bool good = n->running == OLD || n->running == FIX || (n->running == NEW && sc->good);
   return good && gateway_up(n, sc) && (n->running == OLD || n->uptime_ms >= CONFIRM_MS);
 }
 
@@ -166,8 +322,12 @@ static bool registered(const node_t *n, const scenario_t *sc)
 static void confirm_if_registered(node_t *n, const scenario_t *sc)
 {
   if (registered(n, sc)) {
+    bool had = n->t.rec.state != FW_TRIAL_NONE;
     fw_trial_confirm(&n->t);
     see_state(n);
+    if (had && n->t.rec.state == FW_TRIAL_NONE) {
+      n->confirmed = n->running;
+    }
   }
 }
 
@@ -189,19 +349,29 @@ static void delay_tick(node_t *n, const scenario_t *sc)
   }
 }
 
-// The node's commit of @p version: the port records the trial, the slot sets
-// it to bootload, and the node reboots after a moment in which the outgoing
-// core's tick may still run. One step.
+// The node's commit of @p version (fw_slot.c's commit()): the slot sets it to
+// bootload, the port records the trial, and the node reboots into the
+// bootloader after a moment in which the outgoing core's tick may still run.
+// The bootloader installs only at that reboot: a reset before it (after either
+// step) boots the running core again. Two steps. True if the reboot was reached.
 static bool commit(node_t *n, const scenario_t *sc, float version)
 {
+  if (step(n, sc)) {
+    return false;  // set to bootload, which writes nothing: the running core again, its record as it was
+  }
   fw_trial_commit(&n->t, version, n->running);
   see_state(n);
   if (n->t.dirty) {
     save(n);
   }
+  if (version == THIRD) {
+    n->third_committed = true;
+  }
   delay_tick(n, sc);  // the reboot's delay: the outgoing core's tick still runs
+  if (step(n, sc)) {
+    return false;  // a reset in the reboot's delay: the running core again, with the commit's record
+  }
   n->to_bootload = version;
-  n->steps++;  // the record and the bootload flag are written before the reset either way
   boot(n, sc);
   return true;
 }
@@ -217,13 +387,18 @@ static bool tick(node_t *n, const scenario_t *sc)
     boot(n, sc);  // the bad core's crash
     return true;
   }
+  // The boot's restore: the staged image armed again once its check passes.
+  if (n->slot_checking && n->uptime_ms >= RESTORE_MS + CHECK_MS) {
+    n->slot_checking = false;
+    n->slot_armed = n->slot_staged;
+  }
   if (n->fetch_running && n->uptime_ms >= n->fetch_end_ms) {
     n->fetch_running = false;
     n->last_fetch_end_ms = n->uptime_ms;
     int attempt = n->fetches;  // 1-based count of the attempt that ended
     bool ok = gateway_up(n, sc) && (sc->fetch_fail_first < 0 ? false : attempt > sc->fetch_fail_first);
     if (ok) {
-      n->slot_armed = n->fetch_version;
+      arm(n, n->fetch_version);
     }
     fw_trial_fetched(&n->t, ok, n->uptime_ms);
     see_state(n);
@@ -233,9 +408,74 @@ static bool tick(node_t *n, const scenario_t *sc)
   }
   confirm_if_registered(n, sc);
 
-  // The node knows a gateway's address whether or not it answers; only a running fetch stops another.
-  fw_trial_do_t act = fw_trial_next(&n->t, n->uptime_ms, !n->fetch_running,
-                                    n->slot_armed > 0.0f && n->slot_armed == n->t.rec.prev_version);
+  // The gateway's next rollout reaches the new core in the scenario's trial
+  // state (sc->third): it stages the third (or finds it armed still) and commits it.
+  if (sc->third != 0 && !n->third_committed && n->running == NEW && n->uptime_ms >= THIRD_MS &&
+      n->t.rec.state == sc->third && (slot_free(n) || n->slot_armed == THIRD)) {
+    n->goal_third = true;
+    n->third_from_goal = false;
+    arm(n, THIRD);
+    n->gw_commit_ms = n->now_ms;
+    (void)commit(n, sc, THIRD);
+    return true;
+  }
+
+  // The goal still names the third once a take-back has dropped it: the update
+  // manager (ota_mgr.c) downloads it again whenever the trial does not own the
+  // goal, and the gateway's rollout commits again a node that reports it armed
+  // (on trial or reverting; an awaiting node reports its revert pending) once
+  // its last commit is RECOMMIT_MS old, with no cap.
+  if (n->goal_fetching && n->uptime_ms >= n->goal_end_ms) {
+    n->goal_fetching = false;
+    arm(n, THIRD);
+    n->third_from_goal = true;
+    if (step(n, sc)) {
+      return true;
+    }
+  }
+  if (n->goal_third && n->third_committed && n->running == NEW && gateway_up(n, sc) && slot_free(n) &&
+      !fw_trial_owns_goal(&n->t, THIRD)) {
+    see_state(n);
+    n->goal_fetching = true;
+    n->goal_end_ms = n->uptime_ms + FETCH_MS;
+  }
+  if (n->goal_third && n->third_committed && n->running == NEW && n->slot_armed == THIRD && gateway_up(n, sc) &&
+      n->t.rec.state != FW_TRIAL_AWAITING && n->now_ms - n->gw_commit_ms >= RECOMMIT_MS) {
+    n->gw_commit_ms = n->now_ms;
+    (void)commit(n, sc, THIRD);
+    return true;
+  }
+
+  // An operator's USB session on a node awaiting the previous core: it writes
+  // and verifies FIX, holding the slot, and leaves it armed for the gateway to
+  // commit a minute later. Nothing may drop it meanwhile.
+  if (sc->usb && n->usb_armed_ms == 0 && !n->usb_held && n->t.rec.state == FW_TRIAL_AWAITING && slot_free(n)) {
+    n->usb_held = true;
+    n->usb_end_ms = n->uptime_ms + USB_WRITE_MS;
+  }
+  if (n->usb_held && n->uptime_ms >= n->usb_end_ms) {
+    n->usb_held = false;
+    arm(n, FIX);
+    n->usb_armed_ms = n->now_ms;
+    if (step(n, sc)) {
+      return true;
+    }
+  }
+  if (n->usb_armed_ms != 0 && n->running != FIX) {
+    if (n->slot_armed != FIX && !n->slot_checking) {
+      FAIL("the core armed over USB was dropped (v%.1f armed)", (double)n->slot_armed);
+    }
+    if (n->slot_armed == FIX && n->now_ms - n->usb_armed_ms >= USB_COMMIT_MS) {
+      (void)commit(n, sc, FIX);
+      return true;
+    }
+  }
+
+  // The port's can_fetch: a gateway known (whether or not it answers), no
+  // fetch running, no session holding the slot, no check pending.
+  bool can_fetch = !n->fetch_running && !n->goal_fetching && !n->usb_held && !n->slot_checking;
+  bool prev_armed = n->slot_armed > 0.0f && n->slot_armed == n->t.rec.prev_version;
+  fw_trial_do_t act = fw_trial_next(&n->t, n->uptime_ms, can_fetch, prev_armed);
   g_actions_seen |= 1u << act;
   see_state(n);
   switch (act) {
@@ -245,8 +485,9 @@ static bool tick(node_t *n, const scenario_t *sc)
       save(n);
       return step(n, sc);
     case FW_TRIAL_DO_FETCH:
-      if (n->t.rec.prev_version != OLD) {
-        FAIL("the fetch names v%.1f, not the previous core v%.1f", (double)n->t.rec.prev_version, (double)OLD);
+      if (n->t.rec.prev_version != last_good(n)) {
+        FAIL("the fetch names v%.1f, not the previous core v%.1f", (double)n->t.rec.prev_version,
+             (double)last_good(n));
       }
       // Within a boot, fetches are spaced by at least the first backoff after the last one's end.
       if (n->started_this_boot && n->uptime_ms - n->last_fetch_end_ms < FW_TRIAL_BACKOFF_MS) {
@@ -254,31 +495,63 @@ static bool tick(node_t *n, const scenario_t *sc)
       }
       n->started_this_boot = true;
       n->fetches++;
+      if (n->slot_armed > 0.0f || n->slot_checking || n->usb_held || n->goal_fetching) {
+        // The slot takes no writer while an image is armed, a check is pending or a
+        // session holds it (fw_slot.c's begin()): the fetch fails to start, as the port
+        // reports it.
+        n->last_fetch_end_ms = n->uptime_ms;
+        fw_trial_fetched(&n->t, false, n->uptime_ms);
+        see_state(n);
+        return false;
+      }
       n->fetch_running = true;
       n->fetch_end_ms = n->uptime_ms + FETCH_MS;
       n->fetch_version = n->t.rec.prev_version;
       return step(n, sc);
     case FW_TRIAL_DO_INSTALL:
+      if (n->slot_armed != n->t.rec.prev_version) {
+        FAIL("an install with v%.1f armed, not the previous core", (double)n->slot_armed);
+      }
       n->policy_reboots++;
       n->installed_old = true;
-      return commit(n, sc, n->t.rec.prev_version);
+      (void)commit(n, sc, n->t.rec.prev_version);
+      return true;
+    case FW_TRIAL_DO_DROP_STAGED: {  // the boot's drop failed: the port's tick runs the steps again
+      boot_ctx_t ctx = {n, sc, false};
+      fw_trial_boot_steps(&n->t, &BOOT_STEPS, &ctx);
+      if (!ctx.reset && n->t.drop_staged) {
+        FAIL("the drop failed twice in one boot");
+      }
+      return ctx.reset;
+    }
   }
   FAIL("unknown action %d", (int)act);
 }
 
+// A core running with no record ended its trial only if a confirm cleared it:
+// one whose record was dropped runs with no trial at all.
 static end_t end_of(const node_t *n)
 {
-  if (n->running == NEW && !n->nv_present) {
+  if (n->running == NEW && !n->nv_present && n->confirmed == NEW) {
     return END_CONFIRMED;
   }
-  if (n->running == OLD && n->nv_present && n->nv.state == FW_TRIAL_REVERTED) {
+  if (n->running == last_good(n) && n->nv_present && n->nv.state == FW_TRIAL_REVERTED) {
     return END_REINSTALLED;
   }
-  if (n->running == NEW && n->nv_present && n->nv.state == FW_TRIAL_AWAITING) {
+  if (n->nv_present && n->nv.state == FW_TRIAL_AWAITING && n->running == NEW && n->slot_staged == THIRD &&
+      n->third_from_goal) {
+    return END_GOAL_ARMED;
+  }
+  // Awaiting on the core whose trial failed: the new one, or the third it committed.
+  if (n->nv_present && n->nv.state == FW_TRIAL_AWAITING && n->running == n->nv.new_version &&
+      (n->running == NEW || n->running == THIRD)) {
     return END_AWAITING;
   }
   if (n->running == OLD && !n->nv_present) {
     return END_UNCHANGED;
+  }
+  if (n->running == FIX && !n->nv_present && n->confirmed == FIX) {
+    return END_RESCUED;
   }
   return 0;
 }
@@ -287,9 +560,11 @@ static const char *end_name(end_t e)
 {
   switch (e) {
     case END_CONFIRMED: return "confirmed-new";
-    case END_REINSTALLED: return "reinstalled-old";
+    case END_REINSTALLED: return "reinstalled-previous";
     case END_AWAITING: return "awaiting-previous";
     case END_UNCHANGED: return "unchanged";
+    case END_RESCUED: return "rescued-over-usb";
+    case END_GOAL_ARMED: return "awaiting-behind-the-goal's-third";
     default: return "none";
   }
 }
@@ -301,26 +576,36 @@ static int run(const scenario_t *sc, int r0, int r1)
   memset(&n, 0, sizeof n);
   n.reset_after[0] = r0;
   n.reset_after[1] = r1;
-  snprintf(g_run, sizeof g_run, "%s, resets after steps %d and %d", sc->name, r0, r1);
+  snprintf(g_run, sizeof g_run, "%s, resets after steps %d and %d%s", sc->name, r0, r1,
+           g_drop_fails ? ", each boot's first drop failing" : "");
   n.running = OLD;
   boot(&n, sc);
   n.resets = 0;
   n.uptime_ms = 2u * FW_TRIAL_WINDOW_MS;  // the old core has run a while before the rollout reaches it
   // The gateway's rollout: the new core staged, armed, committed.
-  n.slot_armed = NEW;
-  commit(&n, sc, NEW);
+  arm(&n, NEW);
+  while (!commit(&n, sc, NEW)) {
+    // a reset before the commit's reboot: the rollout commits again
+  }
   n.resets = 0;
 
   while (n.now_ms < SIM_MS) {
     (void)tick(&n, sc);
     // A trial that has settled stays settled: stop once the end state holds and nothing runs.
     end_t e = end_of(&n);
-    if ((e == END_CONFIRMED || e == END_REINSTALLED || e == END_UNCHANGED) && !n.fetch_running && !n.t.dirty &&
+    if ((e == END_CONFIRMED || e == END_REINSTALLED || e == END_UNCHANGED || e == END_RESCUED) && !n.fetch_running &&
+        !n.t.dirty &&
         n.now_ms > 2u * FW_TRIAL_WINDOW_MS) {
       break;
     }
   }
   end_t e = end_of(&n);
+  // A third-core scenario tests the third core only if the commit of it happened.
+  if (sc->third && !n.third_committed) {
+    FAIL("the new core never committed the third");
+  }
+  // The known limit a scenario names in its ends (END_GOAL_ARMED): counted.
+  g_known_limit_runs += e == END_GOAL_ARMED;
   if ((sc->ends & e) == 0) {
     FAIL("ended %s (running v%.1f, record %s)", end_name(e), (double)n.running,
          n.nv_present ? fw_trial_state_name((fw_trial_state_t)n.nv.state) : "none");
@@ -411,6 +696,198 @@ static void test_records(void)
   printf("  ok: torn and foreign records are dropped; a second commit keeps the last good core\n");
 }
 
+// The boot steps fw_trial_boot_steps() asks for, in order: 'd' a drop, 's' a save.
+typedef struct {
+  fw_trial_t *t;
+  char order[4];
+  int n;
+  bool drop_ok;
+} steps_log_t;
+
+static bool log_drop(void *p)
+{
+  steps_log_t *l = p;
+  if (l->n < 3) {
+    l->order[l->n++] = 'd';
+  }
+  return l->drop_ok;
+}
+
+static bool log_save(void *p)
+{
+  steps_log_t *l = p;
+  if (l->n < 3) {
+    l->order[l->n++] = 's';
+  }
+  fw_trial_saved(l->t);
+  return true;
+}
+
+static const fw_trial_steps_t LOG_STEPS = {.drop_staged = log_drop, .save = log_save};
+
+// A commit's reboot is not the install: the bootloader installs only at the
+// reset the commit asks for, and may refuse the image then. A reset before it
+// (in the reboot's delay), or a refused install, boots the running core again
+// with the record the commit saved. That core drops a record naming a core
+// that never ran, or, if it was itself on trial, takes its own trial back.
+static void test_reset_before_install(void)
+{
+  snprintf(g_run, sizeof g_run, "a reset before the install");
+  fw_trial_t t;
+
+  // From no trial: the old core boots again and drops the record.
+  fw_trial_boot(&t, NULL, OLD);
+  fw_trial_commit(&t, NEW, OLD);
+  fw_trial_saved(&t);
+  fw_trial_record_t saved = t.rec;
+  fw_trial_boot(&t, &saved, OLD);
+  if (t.rec.state != FW_TRIAL_NONE) {
+    FAIL("the old core kept a trial for a core that never ran");
+  }
+
+  // A core itself on trial that commits a third: it boots again and takes its
+  // own trial back, its boots as they were plus this one, and the last
+  // confirmed core still the previous.
+  fw_trial_record_t first = {FW_TRIAL_MAGIC, FW_TRIAL_ON_TRIAL, 0, 0, 0, NEW, OLD};
+  fw_trial_boot(&t, &first, NEW);   // NEW on trial, its first boot
+  fw_trial_saved(&t);
+  fw_trial_commit(&t, THIRD, NEW);
+  fw_trial_saved(&t);
+  saved = t.rec;
+  fw_trial_boot(&t, &saved, NEW);
+  if (t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.new_version != NEW || t.rec.prev_version != OLD ||
+      t.rec.boots != 2 || !t.dirty) {
+    FAIL("a core on trial lost its own trial to a reset before the third core's install");
+  }
+  if (!t.drop_staged || t.drop_version != THIRD) {
+    FAIL("a take-back did not ask for the drop of the third core's staged image (v%.1f)", (double)t.drop_version);
+  }
+  // The boot drops the third core's staged image, then saves the record.
+  steps_log_t l = {&t, "", 0, true};
+  fw_trial_boot_steps(&t, &LOG_STEPS, &l);
+  if (strcmp(l.order, "ds") != 0 || t.drop_staged || t.dirty) {
+    FAIL("a take-back's boot steps were \"%s\", not the drop, then the save", l.order);
+  }
+  // Its own trial runs on: past its window it reverts to the last confirmed core.
+  if (fw_trial_next(&t, FW_TRIAL_WINDOW_MS, true, false) != FW_TRIAL_DO_SAVE || t.rec.state != FW_TRIAL_REVERTING ||
+      t.rec.prev_version != OLD) {
+    FAIL("a core on trial that took its trial back did not revert past its window");
+  }
+  // A drop that fails: no save, and the tick asks for the drop before anything else.
+  fw_trial_boot(&t, &saved, NEW);
+  steps_log_t f = {&t, "", 0, false};
+  fw_trial_boot_steps(&t, &LOG_STEPS, &f);
+  if (strcmp(f.order, "d") != 0 || !t.drop_staged || !t.dirty ||
+      fw_trial_next(&t, FW_TRIAL_WINDOW_MS, true, false) != FW_TRIAL_DO_DROP_STAGED) {
+    FAIL("a take-back whose drop failed did \"%s\", or its tick did not ask for the drop first", f.order);
+  }
+  // The tick runs the same steps again: the drop, then the save.
+  steps_log_t r = {&t, "", 0, true};
+  fw_trial_boot_steps(&t, &LOG_STEPS, &r);
+  if (strcmp(r.order, "ds") != 0 || t.drop_staged || t.dirty) {
+    FAIL("a take-back whose drop landed on the tick did \"%s\", not the drop, then the save", r.order);
+  }
+  // A commit while the drop is still owed gives it up: the slot's image is the one committed.
+  fw_trial_boot(&t, &saved, NEW);
+  steps_log_t c = {&t, "", 0, false};
+  fw_trial_boot_steps(&t, &LOG_STEPS, &c);
+  fw_trial_commit(&t, FIX, NEW);
+  if (t.drop_staged || fw_trial_next(&t, 0, true, false) != FW_TRIAL_DO_SAVE || t.rec.new_version != FIX) {
+    FAIL("a commit while a take-back's drop was owed left the drop owed");
+  }
+  // A confirm while the drop is still owed gives it up too: the core is good,
+  // and its cleared record is saved at once, so a reset takes nothing back.
+  fw_trial_boot(&t, &saved, NEW);
+  steps_log_t k = {&t, "", 0, false};
+  fw_trial_boot_steps(&t, &LOG_STEPS, &k);
+  fw_trial_confirm(&t);
+  if (t.drop_staged || t.rec.state != FW_TRIAL_NONE || fw_trial_next(&t, 0, true, false) != FW_TRIAL_DO_SAVE) {
+    FAIL("a confirm while a take-back's drop was owed left the drop owed ahead of its save");
+  }
+  // ... and on its last boot, a reset before the install takes it past its boots.
+  fw_trial_record_t last = {FW_TRIAL_MAGIC, FW_TRIAL_ON_TRIAL, FW_TRIAL_MAX_BOOTS - 1, 0, 0, NEW, OLD};
+  fw_trial_boot(&t, &last, NEW);
+  fw_trial_saved(&t);
+  fw_trial_commit(&t, THIRD, NEW);
+  fw_trial_saved(&t);
+  saved = t.rec;
+  fw_trial_boot(&t, &saved, NEW);
+  if (t.rec.state != FW_TRIAL_REVERTING || t.rec.new_version != NEW || t.rec.prev_version != OLD) {
+    FAIL("a core on trial that took its trial back did not revert past its boots");
+  }
+  // The previous core booting before the third ran (flashed by other means) is
+  // not the committing core: no trial to take back, nothing to drop.
+  fw_trial_boot(&t, &saved, OLD);
+  if (t.rec.state != FW_TRIAL_NONE || t.drop_staged) {
+    FAIL("the previous core, booting before the third core ran, took a trial back");
+  }
+
+  // Once the third core runs, its trial is its own: the committing core's
+  // boots are dropped, and a later boot of another core does not revive them.
+  fw_trial_record_t on = {FW_TRIAL_MAGIC, FW_TRIAL_ON_TRIAL, 2, 0, 0, NEW, OLD};
+  fw_trial_boot(&t, &on, NEW);
+  fw_trial_saved(&t);
+  fw_trial_commit(&t, THIRD, NEW);
+  fw_trial_saved(&t);
+  saved = t.rec;
+  fw_trial_boot(&t, &saved, THIRD);
+  if (t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.new_version != THIRD || t.rec.boots != 1 || t.drop_staged) {
+    FAIL("the third core did not boot on its own trial");
+  }
+  fw_trial_saved(&t);
+  saved = t.rec;
+  fw_trial_boot(&t, &saved, NEW);
+  if (t.rec.state != FW_TRIAL_NONE) {
+    FAIL("a core flashed over the third core's trial kept a trial");
+  }
+  printf("  ok: a reset before the install drops a trial for a core that never ran, or gives back a core's "
+         "own trial\n");
+}
+
+// The tick's retry of a take-back's drop that failed at boot deletes the staged
+// record only while it is still the take-back's: a record of another core, or
+// an image another writer staged since the boot, even of the same core, is
+// kept, and the drop is given up.
+static void test_drop_retry(void)
+{
+  snprintf(g_run, sizeof g_run, "a take-back's drop retried on the tick");
+  const scenario_t sc = {0};
+  const struct {
+    float at_boot;  // staged when NEW boots again: the cut-short commit's THIRD, or another core's
+    float since;    // staged since the boot (0: nothing)
+    float kept;     // staged after the retry
+  } cases[] = {{THIRD, 0.0f, 0.0f}, {FIX, 0.0f, FIX}, {THIRD, FIX, FIX}, {THIRD, THIRD, THIRD}};
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    node_t n = {0};
+    n.reset_after[0] = n.reset_after[1] = -1;
+    n.running = NEW;
+    n.nv_present = true;
+    n.nv = (fw_trial_record_t){FW_TRIAL_MAGIC, FW_TRIAL_ON_TRIAL, 0, 0, 1, THIRD, OLD};  // NEW committed THIRD
+    n.slot_staged = cases[i].at_boot;  // ... whose install was cut short
+    g_drop_fails = true;
+    boot(&n, &sc);  // NEW takes its trial back; the boot's drop fails
+    g_drop_fails = false;
+    if (!n.t.drop_staged || n.slot_staged != cases[i].at_boot || n.nv.new_version != THIRD) {
+      FAIL("the boot's failed drop did not leave the drop owed and the record unsaved");
+    }
+    n.slot_checking = false;
+    if (cases[i].since != 0.0f) {
+      arm(&n, cases[i].since);
+    }
+    if (fw_trial_next(&n.t, TICK_MS, false, false) != FW_TRIAL_DO_DROP_STAGED) {
+      FAIL("the tick did not ask for the drop again");
+    }
+    boot_ctx_t ctx = {&n, &sc, false};
+    fw_trial_boot_steps(&n.t, &BOOT_STEPS, &ctx);
+    if (n.t.drop_staged || n.slot_staged != cases[i].kept || n.nv.new_version != NEW || n.t.dirty) {
+      FAIL("with v%.1f staged at the boot and v%.1f since, the retry left v%.1f (want v%.1f), drop %s, record v%.1f",
+           (double)cases[i].at_boot, (double)cases[i].since, (double)n.slot_staged, (double)cases[i].kept,
+           n.t.drop_staged ? "owed" : "done", (double)n.nv.new_version);
+    }
+  }
+  printf("  ok: a take-back's drop retried on the tick deletes only its own staged commit\n");
+}
+
 // A commit's reboot waits a moment, and the trial's tick that runs in it is the outgoing
 // core's: registered, and up longer than the trial's window. The record must reach the new
 // core's first boot as the commit wrote it: not confirmed, not reverting. So must a revert's.
@@ -458,42 +935,93 @@ static void test_outgoing_core(void)
   printf("  ok: in a commit's reboot delay, the outgoing core's tick leaves the trial as committed\n");
 }
 
+// A core putting the previous core back that commits a third keeps the last
+// good core as the previous: the third goes on trial against it, and the
+// committing core, booting again before the third runs, reverts at once.
+static void test_commit_while_reverting(void)
+{
+  snprintf(g_run, sizeof g_run, "a commit while reverting");
+  const uint8_t states[] = {FW_TRIAL_REVERTING, FW_TRIAL_AWAITING};
+  for (size_t i = 0; i < sizeof states; i++) {
+    fw_trial_t t;
+    fw_trial_record_t rec = {FW_TRIAL_MAGIC, states[i], 1, 2, 0, NEW, OLD};
+    fw_trial_boot(&t, &rec, NEW);
+    fw_trial_saved(&t);
+    fw_trial_commit(&t, THIRD, NEW);
+    if (t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.new_version != THIRD || t.rec.prev_version != OLD ||
+        t.rec.boots != 0 || !t.dirty) {
+      FAIL("a %s core's commit of a third lost the last good core", fw_trial_state_name((fw_trial_state_t)states[i]));
+    }
+    fw_trial_saved(&t);
+    fw_trial_record_t saved = t.rec;
+    fw_trial_boot(&t, &saved, THIRD);
+    if (t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.new_version != THIRD || t.rec.prev_version != OLD ||
+        t.rec.boots != 1) {
+      FAIL("the third core committed while reverting did not boot on trial against the last good core");
+    }
+    fw_trial_boot(&t, &saved, NEW);
+    if (t.rec.state != FW_TRIAL_REVERTING || t.rec.new_version != NEW || t.rec.prev_version != OLD ||
+        !t.drop_staged || fw_trial_next(&t, 0, true, false) != FW_TRIAL_DO_DROP_STAGED) {
+      FAIL("a %s core booting again before its third ran did not take its trial back and revert",
+           fw_trial_state_name((fw_trial_state_t)states[i]));
+    }
+    // Committing the running core again changes nothing: the revert goes on.
+    fw_trial_boot(&t, &rec, NEW);
+    fw_trial_saved(&t);
+    fw_trial_record_t before = t.rec;
+    fw_trial_commit(&t, NEW, NEW);
+    if (memcmp(&t.rec, &before, sizeof before) != 0 || t.dirty) {
+      FAIL("a %s core's commit of itself changed its record", fw_trial_state_name((fw_trial_state_t)states[i]));
+    }
+  }
+  printf("  ok: a commit while reverting keeps the last good core as the previous\n");
+}
+
 int main(void)
 {
   printf("fw_trial:\n");
   long runs = 0;
-  for (size_t s = 0; s < sizeof SCENARIOS / sizeof SCENARIOS[0]; s++) {
-    const scenario_t *sc = &SCENARIOS[s];
-    int steps = run(sc, -1, -1);
-    runs++;
-    for (int k = 0; k < steps + 2; k++) {
-      run(sc, k, -1);
+  for (int fails = 0; fails < 2; fails++) {
+    g_drop_fails = fails != 0;
+    for (size_t s = 0; s < sizeof SCENARIOS / sizeof SCENARIOS[0]; s++) {
+      const scenario_t *sc = &SCENARIOS[s];
+      int steps = run(sc, -1, -1);
       runs++;
-    }
-    int pairs = steps + 3 < PAIR_STEPS ? steps + 3 : PAIR_STEPS;
-    for (int k = 0; k < pairs - 1; k++) {
-      for (int j = k + 1; j < pairs; j++) {
-        run(sc, k, j);
+      for (int k = 0; k < steps + 2; k++) {
+        run(sc, k, -1);
         runs++;
       }
+      int pairs = steps + 3 < PAIR_STEPS ? steps + 3 : PAIR_STEPS;
+      for (int k = 0; k < pairs - 1; k++) {
+        for (int j = k + 1; j < pairs; j++) {
+          run(sc, k, j);
+          runs++;
+        }
+      }
+      printf("  ok: %s (%d steps; a reset after each, and after each pair of the first %d)%s\n", sc->name, steps,
+             pairs, g_drop_fails ? ", each boot's first drop failing" : "");
     }
-    printf("  ok: %s (%d steps; a reset after each, and after each pair of the first %d)\n", sc->name, steps, pairs);
   }
   test_goal_after_revert();
   test_records();
   test_outgoing_core();
+  test_reset_before_install();
+  test_drop_retry();
+  test_commit_while_reverting();
   for (unsigned st = 0; st < FW_TRIAL_STATE_COUNT; st++) {
     if ((g_states_seen & (1u << st)) == 0) {
       snprintf(g_run, sizeof g_run, "coverage");
       FAIL("no run reached state %s", fw_trial_state_name((fw_trial_state_t)st));
     }
   }
-  for (unsigned a = FW_TRIAL_DO_NOTHING; a <= FW_TRIAL_DO_INSTALL; a++) {
+  for (unsigned a = FW_TRIAL_DO_NOTHING; a <= FW_TRIAL_DO_DROP_STAGED; a++) {
     if ((g_actions_seen & (1u << a)) == 0) {
       snprintf(g_run, sizeof g_run, "coverage");
       FAIL("no run asked for action %u", a);
     }
   }
-  printf("  ok: %ld runs reached every state and every action\n", runs);
+  printf("  ok: %ld runs reached every state and every action; %ld ended behind the third the goal armed again, "
+         "a known limit\n",
+         runs, g_known_limit_runs);
   return 0;
 }

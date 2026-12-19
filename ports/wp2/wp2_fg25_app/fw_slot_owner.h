@@ -100,8 +100,19 @@ bool fw_slot_held(void);
 bool fw_slot_begin_held(fw_image_target_t target, uint32_t image_size);
 
 /** Forget the staged record (the MG24 bootloader rejected the image, or the
- *  slot could not be read): the next campaign stages it again. */
+ *  slot could not be read): the next campaign stages it again. Safe at boot,
+ *  before fw_slot_restore_staged(). */
 void fw_slot_forget_staged(void);
+
+/** fw_slot_forget_staged() for a core that took its trial back from a commit
+ *  of @p version that never installed: at boot, before fw_slot_restore_staged(),
+ *  or on the trial's tick if that failed. It deletes the staged record only
+ *  while it is still that commit's: a core image of @p version, and nothing
+ *  staged since the boot. True once there is nothing of that commit's to drop:
+ *  deleted, never there, or a record that is not its (another image, version
+ *  or length, or anything staged since the boot, which is kept); false while
+ *  it may still be there, a read or the delete having failed (asked again). */
+bool fw_slot_drop_staged(float version);
 
 /** Delete the staged MG24 record once the MG24 runs its version, unless still
  *  enrolled (a negative goal), so a node enrolled for the version it runs does
