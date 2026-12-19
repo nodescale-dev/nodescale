@@ -419,8 +419,12 @@ static void tick(void *arg)
   }
 
   // A goal that no longer names the armed image disarms it: nothing writes
-  // the slot while an image is armed.
-  fw_slot_disarm_for(*self.goal);
+  // the slot while an image is armed. The previous core a revert fetched is
+  // the trial's, held for its install whatever the goal names (often still
+  // the core that failed).
+  if (!fw_trial_port_keeps_armed(fw_slot_armed_version())) {
+    fw_slot_disarm_for(*self.goal);
+  }
 
   // The core's own commit first: it wins over anything else pending. Its
   // commit property is not NV, so it is 0 again in the image it boots.

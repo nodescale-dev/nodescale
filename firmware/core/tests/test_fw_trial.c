@@ -11,7 +11,9 @@
 // bad (it never does, and may crash), and a gateway whose fetches succeed or
 // fail by the scenario's script. The port's loop is the firmware's
 // (firmware/node/fw_trial_port.c): each second, confirm if the core can, then
-// do what fw_trial_next() asks. As in the port, whichever core runs confirms once
+// do what fw_trial_next() asks. Where a scenario's goal still names the new core,
+// the OTA manager's tick disarms an armed image the goal does not name, unless
+// fw_trial_keeps_armed() holds it. As in the port, whichever core runs confirms once
 // it is registered, the old core included, and a commit's reboot waits a moment
 // (fw_slot.c's COMMIT_DELAY_MS) in which the outgoing core's whole tick still runs,
 // at that core's own uptime: the old core commits long after its boot.
@@ -60,18 +62,22 @@ typedef struct {
   uint32_t gateway_down_ms;  // the gateway answers nothing until this node time
   bool install_refused;    // the bootloader refuses the new image
   unsigned ends;           // end_t: the end states this scenario may reach
+  bool goal_new;           // the goal still names the new core through the revert
 } scenario_t;
 
 static const scenario_t SCENARIOS[] = {
-    {"a good core confirms", true, 0, 0, 0, false, END_CONFIRMED},
-    {"a core that never registers is replaced", false, 0, 0, 0, false, END_REINSTALLED},
-    {"a crash-looping core is replaced", false, 50000, 0, 0, false, END_REINSTALLED},
-    {"a fetch that keeps failing awaits", false, 0, -1, 0, false, END_AWAITING},
-    {"a crash-looping core whose fetch keeps failing awaits", false, 50000, -1, 0, false, END_AWAITING},
-    {"the old core comes back when the gateway does", false, 0, 5, 0, false, END_REINSTALLED},
-    {"a TFTP failure is retried", false, 0, 1, 0, false, END_REINSTALLED},
-    {"a good core behind a gateway outage", true, 0, 0, 20u * 60u * 1000u, false, END_CONFIRMED | END_REINSTALLED},
-    {"a refused install leaves the old core", true, 0, 0, 0, true, END_UNCHANGED},
+    {"a good core confirms", true, 0, 0, 0, false, END_CONFIRMED, false},
+    {"a core that never registers is replaced", false, 0, 0, 0, false, END_REINSTALLED, false},
+    {"a crash-looping core is replaced", false, 50000, 0, 0, false, END_REINSTALLED, false},
+    {"a fetch that keeps failing awaits", false, 0, -1, 0, false, END_AWAITING, false},
+    {"a crash-looping core whose fetch keeps failing awaits", false, 50000, -1, 0, false, END_AWAITING, false},
+    {"the old core comes back when the gateway does", false, 0, 5, 0, false, END_REINSTALLED, false},
+    {"a TFTP failure is retried", false, 0, 1, 0, false, END_REINSTALLED, false},
+    {"a good core behind a gateway outage", true, 0, 0, 20u * 60u * 1000u, false, END_CONFIRMED | END_REINSTALLED,
+     false},
+    {"a refused install leaves the old core", true, 0, 0, 0, true, END_UNCHANGED, false},
+    {"a core whose goal still names it is replaced", false, 0, 0, 0, false, END_REINSTALLED, true},
+    {"a crash-looping core whose goal still names it is replaced", false, 50000, 0, 0, false, END_REINSTALLED, true},
 };
 
 // ------------------------------------------------------------------ the node
@@ -231,6 +237,13 @@ static bool tick(node_t *n, const scenario_t *sc)
       return true;
     }
   }
+  // The OTA manager's tick (firmware/node/ota_mgr.c), ahead of the trial's: a
+  // goal that does not name the armed image disarms it, unless the trial keeps
+  // it, the previous core held for the revert's install.
+  if (sc->goal_new && n->running == NEW && n->slot_armed > 0.0f && n->slot_armed != NEW &&
+      !fw_trial_keeps_armed(&n->t, n->slot_armed)) {
+    n->slot_armed = 0.0f;
+  }
   confirm_if_registered(n, sc);
 
   // The node knows a gateway's address whether or not it answers; only a running fetch stops another.
@@ -373,6 +386,32 @@ static void test_goal_after_revert(void)
   printf("  ok: the reverted version is refused until the goal names another\n");
 }
 
+// The previous core a revert holds armed is the trial's: kept while reverting
+// or awaiting, and only that image; with no revert, nothing is.
+static void test_keeps_armed(void)
+{
+  snprintf(g_run, sizeof g_run, "the image a revert keeps armed");
+  const struct {
+    uint8_t state;
+    float armed;
+    bool kept;
+  } cases[] = {
+      {FW_TRIAL_REVERTING, OLD, true},   {FW_TRIAL_AWAITING, OLD, true},  {FW_TRIAL_REVERTING, NEW, false},
+      {FW_TRIAL_AWAITING, 1.3f, false},  {FW_TRIAL_REVERTING, 0.0f, false}, {FW_TRIAL_ON_TRIAL, OLD, false},
+      {FW_TRIAL_REVERTED, OLD, false},   {FW_TRIAL_NONE, OLD, false},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    fw_trial_t t;
+    memset(&t, 0, sizeof t);
+    t.rec = (fw_trial_record_t){FW_TRIAL_MAGIC, cases[i].state, 0, 0, 0, NEW, OLD};
+    if (fw_trial_keeps_armed(&t, cases[i].armed) != cases[i].kept) {
+      FAIL("%s with v%.1f armed: kept %d, not %d", fw_trial_state_name((fw_trial_state_t)cases[i].state),
+           (double)cases[i].armed, !cases[i].kept, cases[i].kept);
+    }
+  }
+  printf("  ok: a revert keeps the previous core armed, and nothing else\n");
+}
+
 static void test_records(void)
 {
   snprintf(g_run, sizeof g_run, "records");
@@ -480,6 +519,7 @@ int main(void)
     printf("  ok: %s (%d steps; a reset after each, and after each pair of the first %d)\n", sc->name, steps, pairs);
   }
   test_goal_after_revert();
+  test_keeps_armed();
   test_records();
   test_outgoing_core();
   for (unsigned st = 0; st < FW_TRIAL_STATE_COUNT; st++) {

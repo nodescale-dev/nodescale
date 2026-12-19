@@ -15,6 +15,9 @@
 # held to the node's bounds, and the coprocessor's sent each session and change.
 # test_fw_trial: the self-recovery policy (ota/fw_trial.h) in a simulated node,
 # with a reset injected after every step and every pair of steps.
+# test_ota_mgr: the OTA manager's tick (node/ota_mgr.c) with the trial's port
+# and policy, and the slot stubbed: a goal disarms an armed image it does not
+# name, but not the previous core a revert holds for its install.
 # test_data_model: the data model engine against the reference node's generated
 # data model and the generator's schema blobs (tests/host/), with only
 # core_port's lock and log line and device_config stubbed. Needs python3.
@@ -180,6 +183,7 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
          $(BUILD)/test_node_proto $(BUILD)/test_node_proto_secure $(BUILD)/test_tftp_get $(BUILD)/test_port_core \
          $(BUILD)/test_coproc_core $(BUILD)/test_coproc_dfu $(BUILD)/test_usb_dfu \
          $(BUILD)/test_bundle $(BUILD)/test_bundle_secure $(BUILD)/test_identify $(BUILD)/test_tx_power $(BUILD)/test_fw_trial \
+         $(BUILD)/test_ota_mgr \
          $(BUILD)/test_gbl_verify $(BUILD)/test_mfota_asm $(BUILD)/test_utc_sync \
          $(BUILD)/test_qstr_pool \
          $(BUILD)/test_float_text $(BUILD)/test_float_text_novm $(BUILD)/test_slot_plan $(BUILD)/test_hold_plan $(BUILD)/test_trial_plan \
@@ -326,6 +330,13 @@ $(BUILD)/test_tx_power: test_tx_power.c $(NODE)/tx_power.h $(GEN)/features.h | $
 
 $(BUILD)/test_fw_trial: test_fw_trial.c ../ota/fw_trial.c ../ota/fw_trial.h ../ota/fw_slot.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote .. -iquote ../ota -o $@ test_fw_trial.c ../ota/fw_trial.c -lm
+
+$(BUILD)/test_ota_mgr: test_ota_mgr.c $(NODE)/ota_mgr.c $(NODE)/ota_mgr.h $(NODE)/fw_trial_port.c $(NODE)/fw_trial_port.h \
+                       ../ota/fw_trial.c ../ota/fw_trial.h $(BOARD)/fw_slot_owner.h $(BOARD)/fw_targets.c \
+                       ../ota/fw_target.h ../ota/fw_fetch.h $(GEN)/features.h $(GEN)/features.c \
+                       $(LOG_SRC) host/core_log_host.c | $(BUILD)
+	$(CC) $(DM_FLAGS) $(SAN) $(APP_AREA_INC) -o $@ test_ota_mgr.c $(NODE)/fw_trial_port.c ../ota/fw_trial.c \
+	    $(BOARD)/fw_targets.c $(GEN)/features.c host/core_log_host.c $(LOG_SRC) -lm
 
 # The reference node's data model, as wp2_fg25_app generates it.
 $(GEN)/features.c $(GEN)/features.h: $(wildcard $(SHARED)/*.py) | $(BUILD)

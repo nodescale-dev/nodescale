@@ -47,7 +47,8 @@ commits), but a node in it that did not complete TFTPs within the same Rollout.
 **Un-enrolling** is `fwMainSet = 0`. The receiver closes its socket and forgets the image in progress;
 the update manager reconciles a DOWNLOADING or ERROR state back to IDLE as it does for any cleared goal. A
 staged image stays armed; a later goal (positive or negative) for another version disarms it and
-deletes the staged record on the next tick, before any download begins.
+deletes the staged record on the next tick, before any download begins, unless it is the previous
+core a revert holds for its install (FirmwareUpdate.md §2.3).
 
 **A node without the receiver** treats a negative goal as none. `drop_stale_goal` still retires a
 negative goal when the running version changes outside an OTA.

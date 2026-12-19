@@ -231,6 +231,11 @@ bool fw_trial_owns_goal(fw_trial_t *t, float goal)
   return false;
 }
 
+bool fw_trial_keeps_armed(const fw_trial_t *t, float armed)
+{
+  return reverting(t) && armed > 0.0f && fw_version_eq(armed, t->rec.prev_version);
+}
+
 fw_trial_report_t fw_trial_report(const fw_trial_t *t)
 {
   switch ((fw_trial_state_t)t->rec.state) {

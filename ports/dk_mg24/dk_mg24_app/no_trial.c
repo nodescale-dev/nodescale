@@ -30,6 +30,12 @@ bool fw_trial_port_owns_goal(float goal)
   return false;
 }
 
+bool fw_trial_port_keeps_armed(float armed)
+{
+  (void)armed;
+  return false;
+}
+
 void fw_trial_port_show(void)
 {
   printf("\r\ntrial: none (this kit applies no core)");

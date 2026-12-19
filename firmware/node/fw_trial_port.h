@@ -22,6 +22,13 @@ void fw_trial_port_committing(float version);
  */
 bool fw_trial_port_owns_goal(float goal);
 
+/**
+ * True when @p armed, the version of the core image the slot holds armed, is
+ * the previous core's while a revert fetches it for its install: the OTA
+ * manager's goal leaves it armed. It matches by version only.
+ */
+bool fw_trial_port_keeps_armed(float armed);
+
 /** mfota's line: "trial: <state>, v<new> (previous v<prev>), boot <n>, <n> fetches". */
 void fw_trial_port_show(void);
 

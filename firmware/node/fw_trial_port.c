@@ -187,3 +187,8 @@ bool fw_trial_port_owns_goal(float goal)
 {
   return fw_trial_owns_goal(&s_trial, goal);
 }
+
+bool fw_trial_port_keeps_armed(float armed)
+{
+  return fw_trial_keeps_armed(&s_trial, armed);
+}

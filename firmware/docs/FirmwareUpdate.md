@@ -133,7 +133,8 @@ the bootloader installs from it, and finishes from it an install a power cut int
 with `a core image is armed: commit it, or change the goal` (§7). An `fwMainSet` naming another
 version, an install's or a multicast enrollment's, disarms the image (`fw_slot_disarm_for()`, from
 `ota_mgr.c`, before anything else the goal starts): `fwMainArm` returns to 0, the staged record is
-deleted, and the new goal's download may begin. A committing image is never disarmed.
+deleted, and the new goal's download may begin. A committing image is never disarmed, nor the
+previous core a revert holds armed for its install (§2.3), whatever the goal names.
 
 ### 2.2 Commit
 
@@ -167,7 +168,9 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
   reboot (200 ms) the trial does nothing but finish writing its record: the tick that runs then is the outgoing core's, whose
   registration and uptime say nothing about the new one, so it neither confirms nor starts a revert.
 - **The revert** fetches the previous core by TFTP (`main-v<M>_<m>.gbl`, §2.1) from the gateway
-  the node knows, and once the slot holds it checked and armed, commits it as in §2.2. Each attempt
+  the node knows, and once the slot holds it checked and armed, commits it as in §2.2. The goal
+  often still names the core that failed; it does not disarm the previous core the revert holds
+  (`fw_trial_keeps_armed()`), so the install follows the fetch. Each attempt
   is counted in NV before it starts, so one a reset cuts short still counts. A boot's first attempt
   starts at once, so a core that crashes soon after boot still gets a whole fetch in; later
   attempts in the same boot wait 30 s doubling to an hour.
@@ -817,7 +820,7 @@ the rule for who may write which pages:
   writer.
 - **An armed or committing core image holds the slot** (§2.1). Every writer is refused
   (`SLOT_BUSY`), the next core image included, until a changed goal disarms it or the commit's
-  reboot installs it.
+  reboot installs it. The previous core a revert holds armed is not disarmed by any goal (§2.3).
 - **Otherwise the newest write wins.** The first write of anything (`fw_slot_begin()`) forgets
   what the slot staged, so a staged coprocessor image or bundle is displaced by the next image or
   bundle to arrive. The goal that wanted the displaced one downloads it again when its turn comes.
