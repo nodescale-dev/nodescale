@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import queue
 import re
 import socket
 import threading
@@ -442,40 +443,45 @@ def test_at_every_moment_of_a_rotate_exactly_one_key_is_on_record(gateway: FastA
 
 
 def test_rotate_exchanges_one_key_at_a_time_while_a_reader_tries_both(gateway: FastAPI) -> None:
-    """While rotates run, a reader exchanges the previous and the latest key: exactly one succeeds per read."""
+    """After each rotate, exactly one of the previous and the latest key exchanges: the latest.
+
+    A reader on a thread of its own, as an agent's host would be, makes the exchanges. It takes
+    turns with the rotates: each rotate hands it the two keys and waits for its answer, so the test
+    makes one read per rotate whatever the machine's load. An exchange that raises hands its error
+    back, and the test raises it.
+    """
     riley = browser(gateway, "riley.park")
     keys = [_create(gateway, "riley.park")]
-    results: list[tuple[int, int]] = []
-    done = threading.Event()
-    lock = threading.Lock()
+    to_read: queue.Queue[tuple[str, str] | None] = queue.Queue()
+    answers: queue.Queue[tuple[int, int] | BaseException] = queue.Queue()
 
     def read() -> None:
-        while not done.is_set():
-            with lock:
-                if len(keys) >= 2:
-                    previous, latest = keys[-2]["token"], keys[-1]["token"]
-                    pair = (_exchange(gateway, previous).status_code, _exchange(gateway, latest).status_code)
-                    results.append(pair)
-            # A pause outside the lock lets a rotate take it. A reader that takes
-            # it again at once can keep every rotate out on a loaded machine, and
-            # each exchange starts and stops an event loop of its own.
-            done.wait(0.005)
+        while (pair := to_read.get()) is not None:
+            previous, latest = pair
+            try:
+                answers.put((_exchange(gateway, previous).status_code, _exchange(gateway, latest).status_code))
+            except BaseException as error:  # noqa: BLE001 - handed to the test's thread, which raises it
+                answers.put(error)
+                return
 
-    reader = threading.Thread(target=read)
+    reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    results: list[tuple[int, int]] = []
     try:
         for _ in range(5):
-            with lock:
-                resp = riley.post(f"{MY_KEY}/rotate", json={"jti": keys[-1]["jti"]})
-                assert resp.status_code == 200, resp.text
-                keys.append(resp.json()["data"])
-            # Between rotates the reader sees the previous key refused and the latest one taken.
-            threading.Event().wait(0.01)
+            resp = riley.post(f"{MY_KEY}/rotate", json={"jti": keys[-1]["jti"]})
+            assert resp.status_code == 200, resp.text
+            keys.append(resp.json()["data"])
+            to_read.put((keys[-2]["token"], keys[-1]["token"]))
+            answer = answers.get(timeout=30)
+            if isinstance(answer, BaseException):
+                raise answer
+            results.append(answer)
     finally:
-        done.set()
-        reader.join()
-    assert results
-    assert all(pair == (401, 200) for pair in results), results
+        to_read.put(None)
+        reader.join(timeout=30)
+    assert not reader.is_alive()
+    assert results == [(401, 200)] * 5, results
 
 
 def test_turn_off_stops_the_key_and_its_sessions_and_leaves_no_key(gateway: FastAPI) -> None:
