@@ -106,14 +106,47 @@ _sdk_fetch() {
     [[ -z "${_SDK_FETCHED:-}" ]] || return 0
     command -v "$SDK_FETCH_SLT" >/dev/null 2>&1 || _sdk_get_slt || return 1
     echo "sdk_fetch: installing what pkg.slt pins (slt install in $SDK_FETCH_DIR)" >&2
-    local log rc
+    local log rc lock="$SDK_FETCH_DIR/pkg.lock" before=""
+    [[ ! -f "$lock" ]] || { before=$(cat "$lock"; printf x); before=${before%x}; }
     log=$(cd "$SDK_FETCH_DIR" && "$SDK_FETCH_SLT" install --non-interactive </dev/null 2>&1); rc=$?
+    _sdk_keep_lock "$lock" "$before"
     if [[ $rc -ne 0 ]]; then
         sdk_fetch_err "slt install failed (exit $rc):"
         printf '%s\n' "$log" | tail -20 >&2
         return 1
     fi
     _SDK_FETCHED=1
+}
+
+# _sdk_keep_lock <pkg.lock> <its text before the install>: slt rewrites pkg.lock
+# as it installs, at times with only the lines of its [dependency] table in
+# another order. That rewrite is undone, so a build that changes no pin leaves
+# the tree as it was: an image built from a tree with changes names itself
+# -dirty (build_id.cmake, MicroPython's os.uname()), and its size, which the
+# flash margin is held to, would vary with slt's order. Blank lines and trailing
+# spaces are not compared. Any other change is kept, an order elsewhere included
+# (conan-repos lists its repositories by priority), and the build then says so.
+_sdk_keep_lock() {
+    local lock="$1" before="$2" after
+    [[ -n "$before" && -f "$lock" ]] || return 0
+    after=$(cat "$lock"; printf x); after=${after%x}
+    [[ "$after" != "$before" ]] || return 0
+    [[ "$(_sdk_lock_fixed <<<"$after")" == "$(_sdk_lock_fixed <<<"$before")" ]] || return 0
+    [[ "$(_sdk_lock_deps <<<"$after")" == "$(_sdk_lock_deps <<<"$before")" ]] || return 0
+    # Written beside it and moved over it, so pkg.lock is never half written; a
+    # restore that fails leaves slt's rewrite, and the build goes on.
+    { printf '%s' "$before" > "$lock.restore.$$" && mv -f "$lock.restore.$$" "$lock"; } 2>/dev/null || true
+}
+
+# pkg.lock's lines on stdin, trailing spaces dropped and blank lines skipped:
+# _sdk_lock_fixed prints every line outside the [dependency] table's entries, in
+# order; _sdk_lock_deps prints that table's entries, sorted.
+_sdk_lock_fixed() {
+    awk '{ sub(/[ \t\r]+$/, "") } /^\[/ { deps = ($0 == "[dependency]") } $0 == "" { next } !deps || /^\[/ { print }'
+}
+_sdk_lock_deps() {
+    awk '{ sub(/[ \t\r]+$/, "") } /^\[/ { deps = ($0 == "[dependency]"); next } $0 == "" { next } deps { print }' |
+        LC_ALL=C sort
 }
 
 # The root holds simplicity_sdk.slcs. Not platform/: the SDK slt installs splits

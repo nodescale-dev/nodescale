@@ -1,0 +1,1 @@
+A firmware build leaves `firmware/pkg.lock` as it was when the toolchain's installer only reorders its `[dependency]` table, so an image built from an unchanged checkout is not marked `-dirty`, and its size is the same from build to build.

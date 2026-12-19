@@ -120,9 +120,11 @@ jobs:
     # power matching the node's, and the main SoC's flash margin (firmware/AGENTS.md, "Flash
     # margin"), which fails its debug build when less than 2 KB of its flash region is left.
     # firmware/build.sh fetches the toolchain firmware/pkg.slt pins, with the installer checked
-    # against firmware/tools/slt-installers.txt. The fetch (about 8.5 GB) is kept in the Actions
-    # cache, keyed on those pins; only a push to main saves it, so a pull request, a fork's
-    # included, reads main's copy and never writes one. Nothing it fetches is published.
+    # against firmware/tools/slt-installers.txt. The fetch (about 8.5 GB uncompressed) is kept in
+    # the Actions cache, keyed on those pins; only a push to main saves it, so a pull request, a
+    # fork's included, reads main's copy and never writes one. Nothing it fetches is published.
+    # A newer push to main can cancel a run still saving it (concurrency, above), which leaves
+    # main without a copy until a later push to main saves one.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
@@ -187,7 +189,9 @@ jobs:
         run: firmware/build.sh wp2_mg24_app
 
       - name: Build the main SoC's application (debug, held to its flash margin)
-        run: firmware/build.sh wp2_fg25_app
+        # --require-margin: the step fails unless the build measured the image and held its
+        # margin, so neither FLASH_MARGIN_MIN=0 nor a lost margin entry passes it quietly.
+        run: firmware/build.sh wp2_fg25_app --require-margin
 
       - name: Build the main SoC's application (release, and its GBL)
         # build.sh warns and goes on when it cannot write the GBL; here a missing one fails.

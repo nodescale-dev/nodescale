@@ -61,7 +61,14 @@ out what is stored in flash and copied to RAM at boot (`.data`, 5.7 KB on wp2_fg
 next line, `flash region (all loaded)`, is the one to read: the bytes left in the project's FLASH
 region. A project with a stated margin (`flash_margin_min` in `build.sh`: wp2_fg25_app, 2 KB)
 fails the build when less is left, and when the figure cannot be measured (no objdump, `.out`,
-`.map` or FLASH region, or nothing loaded into it).
+`.map` or FLASH region, or nothing loaded into it). `FLASH_MARGIN_MIN` is decimal digits, or the
+build fails. With `--require-margin`, as CI's debug build runs it, a build that did not hold the
+project's own margin fails too: a project with no margin or a lower `FLASH_MARGIN_MIN` (0
+included) fails before it builds, and a build that never reached the check fails after. The
+figure is the same for every build of one commit: an image built from a tree with changes names
+itself `-dirty` (the build ID and MicroPython's `os.uname()`), a few bytes longer, and the fetch
+puts back `pkg.lock` when slt's install only reorders its `[dependency]` table
+(`tools/sdk_fetch.sh`), so a build that changes no pin leaves its tree as it was.
 The debug wp2_fg25_app image runs closest to full: MicroPython
 (the interpreter, extmod and its libraries), the SDK, the VM's port (`mp/*.c`), QCBOR, the
 portable OTA modules (`core/ota/`, stepped through on the host under their tests), the shared
