@@ -238,5 +238,5 @@ bool vm_post_cli(uint8_t slot, uint32_t seq, const char *line)
 void vm_wake(void) {}
 void vm_interrupt(void) {}
 void vm_restart(void) {}
-void vm_post_beacons(void) {}   // no tag scan, so no window ever waits
+void vm_post_ble(void) {}   // no tag scan or listen, so no window ever waits
 void vm_post_net(bool rejoined) { (void)rejoined; }   // no nodescale.net to tell

@@ -29,7 +29,7 @@
 # - VM: the MicroPython VM and what the core runs it with (the application
 #   supervisor and area, bundles, the port, `sys`, the VM's own sources);
 # - debug builds at -Os for what is not stepped through (QCBOR, the portable
-#   OTA modules, the shared core's and the node's own C but the port glue, the generated
+#   OTA modules, the shared core's and the node's own C, the generated
 #   data model, the generated project's output, the SDK, MicroPython),
 #   so the debug image fits (TheoryOfOps.md 6.1);
 # - the checkout's path mapped out of assert() strings.
@@ -285,20 +285,20 @@ macro(nodescale_core _nc_target)
     # stepped through on the host, under its test in core/tests), the
     # generated project sources and data model, the shared core's own C (the
     # data model, the gateway protocol, the coprocessor link and its RPC), the
-    # node's own C but its port glue (port_core.c), the runtime's services
+    # node's own C (the header port's port_core.c among it, stepped through on
+    # the host under core/tests/test_port_core.c), the runtime's services
     # (the RTOS setup, LEDs, NV, reset and the core port's lock) and network
     # port selection. The VM's port is below. What stays at -Og is the glue,
     # where a debugger is most wanted: each mesh's node code (ports/<mesh>/node;
     # wp2_fg25_app builds both meshes' at -Os, in its own CMakeLists.txt),
-    # the node's port glue, the runtime's app loop, core port and UART driver,
-    # and the project's target and mesh tables; to step through one of the
+    # the runtime's app loop, core port and UART driver, and the project's
+    # target and mesh tables; to step through one of the
     # others, drop it from this list locally.
     sisdk_sources(_nc_slc_sdk_src slc)
     file(GLOB _nc_qcbor_src ${_fw}/core/cbor/src/*.c)
     file(GLOB _nc_core_ota_src ${_fw}/core/ota/*.c)
     file(GLOB _nc_autogen_src ${CMAKE_CURRENT_LIST_DIR}/../autogen/*.c)
     file(GLOB _nc_node_os_src ${_node}/*.c ${_fw}/core/*.c ${_fw}/core/coproc_link/*.c ${_fw}/core/uart_rpc/*.c)
-    list(REMOVE_ITEM _nc_node_os_src ${_node}/port_core.c)
     set(_nc_runtime_os_src ${_fw}/runtime/app_rtos.c ${_fw}/runtime/led_mgr.c
         ${_fw}/runtime/nv_mgr.c ${_fw}/runtime/reset.c ${_fw}/runtime/core_port_lock.c
         ${_fw}/net/net_port_select.c)

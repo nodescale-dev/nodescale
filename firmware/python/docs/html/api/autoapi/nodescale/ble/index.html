@@ -253,17 +253,24 @@
         <article role="main" id="furo-main-content">
           <section id="module-nodescale.ble">
 <span id="nodescale-ble"></span><h1>nodescale.ble<a class="headerlink" href="#module-nodescale.ble" title="Link to this heading">¶</a></h1>
-<p>AltBeacon scanning and advertising.</p>
+<p>BLE scanning and advertising: AltBeacons, and service data the application decodes.</p>
 <p>Native, in <code class="docutils literal notranslate"><span class="pre">firmware/node/mp/modnodescale_ble.c</span></code>
-(<code class="docutils literal notranslate"><span class="pre">TheoryOfOps.md</span></code> 7.3). The core runs neither scanning nor advertising
-by itself: both are the application’s, and stop when the VM restarts.</p>
+(<code class="docutils literal notranslate"><span class="pre">TheoryOfOps.md</span></code> 7.3). The core runs neither scanning, listening nor
+advertising by itself: all are the application’s, and stop when the VM restarts.</p>
 <p>Each call waits in the VM task, 2 s at most, for the coprocessor that serves
 BLE to answer. If it does not answer, the call raises <code class="docutils literal notranslate"><span class="pre">OSError</span></code>
 (<code class="docutils literal notranslate"><span class="pre">ETIMEDOUT</span></code>; <code class="docutils literal notranslate"><span class="pre">EIO</span></code> for another failure), and the core still applies the
 setting once the coprocessor is back. BLE does not depend on the mesh: the
 coprocessor serves it over the coprocessor link whichever mesh the node is on.</p>
 <p>Windows wait in a one-window mailbox: a slow application loses windows rather
-than queuing them (<a class="reference internal" href="#nodescale.ble.stats" title="nodescale.ble.stats"><code class="xref py py-func docutils literal notranslate"><span class="pre">stats()</span></code></a> counts them as <code class="docutils literal notranslate"><span class="pre">dropped</span></code>).</p>
+than queuing them (<a class="reference internal" href="#nodescale.ble.stats" title="nodescale.ble.stats"><code class="xref py py-func docutils literal notranslate"><span class="pre">stats()</span></code></a> counts them as <code class="docutils literal notranslate"><span class="pre">dropped</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">svc_dropped</span></code> for service data).</p>
+<p><a class="reference internal" href="#nodescale.ble.scan" title="nodescale.ble.scan"><code class="xref py py-func docutils literal notranslate"><span class="pre">scan()</span></code></a> hears AltBeacons. <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> hears service data (the AD type
+that carries a 16-bit service UUID and then the service’s bytes), which is how
+many open sensor formats advertise, BTHome v2 (UUID <code class="docutils literal notranslate"><span class="pre">0xFCD2</span></code>) among them. The
+core does not know any sensor’s format: it matches the UUID and hands the bytes
+to <a class="reference internal" href="#nodescale.ble.on_service_data" title="nodescale.ble.on_service_data"><code class="xref py py-func docutils literal notranslate"><span class="pre">on_service_data()</span></code></a>, and the application decodes them. The two are
+independent; the radio scans while either is on, at the larger of their duties.</p>
 <section id="functions">
 <h2>Functions<a class="headerlink" href="#functions" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper autosummary longtable docutils container">
@@ -275,6 +282,12 @@ than queuing them (<a class="reference internal" href="#nodescale.ble.stats" tit
 <tr class="row-even"><td><p><a class="reference internal" href="#nodescale.ble.on_beacon" title="nodescale.ble.on_beacon"><code class="xref py py-obj docutils literal notranslate"><span class="pre">on_beacon</span></code></a>(→ None)</p></td>
 <td><p>Call <code class="docutils literal notranslate"><span class="pre">callback(window)</span></code> after each scan window in which anything was heard.</p></td>
 </tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-obj docutils literal notranslate"><span class="pre">listen</span></code></a>(→ None)</p></td>
+<td><p>Hear service data whose 16-bit service UUID is in <code class="docutils literal notranslate"><span class="pre">uuids</span></code>, or stop.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#nodescale.ble.on_service_data" title="nodescale.ble.on_service_data"><code class="xref py py-obj docutils literal notranslate"><span class="pre">on_service_data</span></code></a>(→ None)</p></td>
+<td><p>Call <code class="docutils literal notranslate"><span class="pre">callback(reports)</span></code> after each listen window in which anything was heard.</p></td>
+</tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#nodescale.ble.advertise" title="nodescale.ble.advertise"><code class="xref py py-obj docutils literal notranslate"><span class="pre">advertise</span></code></a>(→ None)</p></td>
 <td><p>Send one non-connectable AltBeacon, repeatedly, until <a class="reference internal" href="#nodescale.ble.advertise_stop" title="nodescale.ble.advertise_stop"><code class="xref py py-func docutils literal notranslate"><span class="pre">advertise_stop()</span></code></a>.</p></td>
 </tr>
@@ -282,7 +295,7 @@ than queuing them (<a class="reference internal" href="#nodescale.ble.stats" tit
 <td><p>Stop advertising.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#nodescale.ble.stats" title="nodescale.ble.stats"><code class="xref py py-obj docutils literal notranslate"><span class="pre">stats</span></code></a>(→ dict[str, int])</p></td>
-<td><p>The scan's counters: <code class="docutils literal notranslate"><span class="pre">{&quot;windows&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;dropped&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;overflow&quot;:</span> <span class="pre">n}</span></code>.</p></td>
+<td><p>The scan's and the listen's counters.</p></td>
 </tr>
 </tbody>
 </table>
@@ -335,6 +348,54 @@ is logged with a count, and the application keeps running.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="nodescale.ble.listen">
+<span class="sig-prename descclassname"><span class="pre">nodescale.ble.</span></span><span class="sig-name descname"><span class="pre">listen</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">uuids</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">window_ms</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1000</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">duty</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">25</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#nodescale.ble.listen" title="Link to this definition">¶</a></dt>
+<dd><p>Hear service data whose 16-bit service UUID is in <code class="docutils literal notranslate"><span class="pre">uuids</span></code>, or stop.</p>
+<p>Each window in which any was heard reaches the <a class="reference internal" href="#nodescale.ble.on_service_data" title="nodescale.ble.on_service_data"><code class="xref py py-func docutils literal notranslate"><span class="pre">on_service_data()</span></code></a>
+callback. <code class="docutils literal notranslate"><span class="pre">listen(None)</span></code> or <code class="docutils literal notranslate"><span class="pre">listen([])</span></code> stops, and ignores the other
+arguments. Independent of <a class="reference internal" href="#nodescale.ble.scan" title="nodescale.ble.scan"><code class="xref py py-func docutils literal notranslate"><span class="pre">scan()</span></code></a>: each keeps its own window.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>uuids</strong> – a list or tuple of 1 to 4 service UUIDs, each 0 to 0xFFFF
+(<code class="docutils literal notranslate"><span class="pre">[0xFCD2]</span></code> for BTHome v2).</p></li>
+<li><p><strong>window_ms</strong> – how often to report, 100 to 60000 ms.</p></li>
+<li><p><strong>duty</strong> – the percentage of the radio’s time spent scanning, 1 to 100,
+which a Thread router gives up. While <a class="reference internal" href="#nodescale.ble.scan" title="nodescale.ble.scan"><code class="xref py py-func docutils literal notranslate"><span class="pre">scan()</span></code></a> is on too, the radio
+scans at the larger of the two.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><strong>ValueError</strong> – for an argument out of range, or one the coprocessor
+refuses.</p></li>
+<li><p><strong>TypeError</strong> – when <code class="docutils literal notranslate"><span class="pre">uuids</span></code> is not a list, a tuple or <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+<li><p><strong>OSError</strong> – <code class="docutils literal notranslate"><span class="pre">ETIMEDOUT</span></code> when the coprocessor does not answer, <code class="docutils literal notranslate"><span class="pre">EIO</span></code>
+for another failure, a coprocessor too old to listen among them.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="nodescale.ble.on_service_data">
+<span class="sig-prename descclassname"><span class="pre">nodescale.ble.</span></span><span class="sig-name descname"><span class="pre">on_service_data</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">callback</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">bytes</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">bytes</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#nodescale.ble.on_service_data" title="Link to this definition">¶</a></dt>
+<dd><p>Call <code class="docutils literal notranslate"><span class="pre">callback(reports)</span></code> after each listen window in which anything was heard.</p>
+<p><code class="docutils literal notranslate"><span class="pre">reports</span></code> is a tuple of up to 16 tuples, one per advertiser and UUID
+heard: <code class="docutils literal notranslate"><span class="pre">(addr,</span> <span class="pre">uuid,</span> <span class="pre">count,</span> <span class="pre">rssi_last,</span> <span class="pre">rssi_max,</span> <span class="pre">data)</span></code>. <code class="docutils literal notranslate"><span class="pre">addr</span></code> is the
+advertiser’s 6-byte address as received (the byte order <a class="reference internal" href="#nodescale.ble.on_beacon" title="nodescale.ble.on_beacon"><code class="xref py py-func docutils literal notranslate"><span class="pre">on_beacon()</span></code></a>
+gives), <code class="docutils literal notranslate"><span class="pre">uuid</span></code> the service UUID, <code class="docutils literal notranslate"><span class="pre">count</span></code> the reports coalesced, the
+RSSIs in dBm, and <code class="docutils literal notranslate"><span class="pre">data</span></code> the bytes after the UUID in the last report
+heard in the window, up to 27. <code class="docutils literal notranslate"><span class="pre">None</span></code> stops the calls. An exception in
+the callback is logged with a count, and the application keeps running.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>TypeError</strong> – when <code class="docutils literal notranslate"><span class="pre">callback</span></code> is neither callable nor <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="nodescale.ble.advertise">
 <span class="sig-prename descclassname"><span class="pre">nodescale.ble.</span></span><span class="sig-name descname"><span class="pre">advertise</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">beacon_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">ref_rssi</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">-59</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mfg_rsvd</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mfg</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">90</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">interval_ms</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1000</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tx_dbm</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#nodescale.ble.advertise" title="Link to this definition">¶</a></dt>
 <dd><p>Send one non-connectable AltBeacon, repeatedly, until <a class="reference internal" href="#nodescale.ble.advertise_stop" title="nodescale.ble.advertise_stop"><code class="xref py py-func docutils literal notranslate"><span class="pre">advertise_stop()</span></code></a>.</p>
@@ -375,10 +436,13 @@ another failure.</p>
 <dl class="py function">
 <dt class="sig sig-object py" id="nodescale.ble.stats">
 <span class="sig-prename descclassname"><span class="pre">nodescale.ble.</span></span><span class="sig-name descname"><span class="pre">stats</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#nodescale.ble.stats" title="Link to this definition">¶</a></dt>
-<dd><p>The scan’s counters: <code class="docutils literal notranslate"><span class="pre">{&quot;windows&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;dropped&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;overflow&quot;:</span> <span class="pre">n}</span></code>.</p>
-<p><code class="docutils literal notranslate"><span class="pre">windows</span></code>: windows the VM took. <code class="docutils literal notranslate"><span class="pre">dropped</span></code>: windows replaced before the
-VM took them (the VM was busy). <code class="docutils literal notranslate"><span class="pre">overflow</span></code>: beacon IDs past the 24 a
-window holds.</p>
+<dd><p>The scan’s and the listen’s counters.</p>
+<p><code class="docutils literal notranslate"><span class="pre">{&quot;windows&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;dropped&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;overflow&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;svc_windows&quot;:</span> <span class="pre">n,</span>
+<span class="pre">&quot;svc_dropped&quot;:</span> <span class="pre">n,</span> <span class="pre">&quot;svc_overflow&quot;:</span> <span class="pre">n}</span></code>. <code class="docutils literal notranslate"><span class="pre">windows</span></code>: scan windows the VM
+took. <code class="docutils literal notranslate"><span class="pre">dropped</span></code>: scan windows replaced before the VM took them (the VM was
+busy). <code class="docutils literal notranslate"><span class="pre">overflow</span></code>: beacon IDs past the 24 a window holds. The <code class="docutils literal notranslate"><span class="pre">svc_</span></code>
+keys count the same for <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a>’s windows, whose overflow is
+advertiser and UUID pairs past the 16 a window holds.</p>
 </dd></dl>
 
 </section>
@@ -443,6 +507,8 @@ window holds.</p>
 <li><a class="reference internal" href="#module-contents">Module Contents</a><ul>
 <li><a class="reference internal" href="#nodescale.ble.scan"><code class="docutils literal notranslate"><span class="pre">scan()</span></code></a></li>
 <li><a class="reference internal" href="#nodescale.ble.on_beacon"><code class="docutils literal notranslate"><span class="pre">on_beacon()</span></code></a></li>
+<li><a class="reference internal" href="#nodescale.ble.listen"><code class="docutils literal notranslate"><span class="pre">listen()</span></code></a></li>
+<li><a class="reference internal" href="#nodescale.ble.on_service_data"><code class="docutils literal notranslate"><span class="pre">on_service_data()</span></code></a></li>
 <li><a class="reference internal" href="#nodescale.ble.advertise"><code class="docutils literal notranslate"><span class="pre">advertise()</span></code></a></li>
 <li><a class="reference internal" href="#nodescale.ble.advertise_stop"><code class="docutils literal notranslate"><span class="pre">advertise_stop()</span></code></a></li>
 <li><a class="reference internal" href="#nodescale.ble.stats"><code class="docutils literal notranslate"><span class="pre">stats()</span></code></a></li>

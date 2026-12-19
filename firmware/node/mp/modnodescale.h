@@ -25,7 +25,7 @@
 // become the node's only when it passes (EACCES before ready() is gone); 18: the
 // module is named nodescale; 19: nodescale.capture, added in 10, is removed;
 // 20: firia, the module's former name, is removed.
-#define NODESCALE_API_VERSION 20
+#define NODESCALE_API_VERSION 21
 
 // The .mpy files this core's MicroPython loads, as a bundle's "mpy" names them:
 // the format version in the low byte and, for a bundle with native code, the
@@ -66,13 +66,14 @@ void modnodescale_bundle_passed(void);
 // nodescale.dm's part of modnodescale_deinit(): release a lock dm.batch() held.
 void modnodescale_dm_deinit(void);
 
-// A BLE scan window waits (vm_post_beacons()): schedule the application's
-// on_beacon callback with it. Called in the VM task's event hook. False when
+// A BLE window waits (vm_post_ble()): schedule the application's on_beacon
+// callback with a scan window and its on_service_data callback with a listen
+// window. Called in the VM task's event hook. False when
 // the scheduler is full; the caller tries again at the next call.
 bool modnodescale_ble_window(void);
 
-// nodescale.ble's part of modnodescale_deinit(): stop the application's scan and
-// advertisement.
+// nodescale.ble's part of modnodescale_deinit(): stop the application's scan,
+// listen and advertisement.
 void modnodescale_ble_deinit(void);
 
 // A header board's event waits (vm_post_port()): schedule the application's

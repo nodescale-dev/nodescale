@@ -290,6 +290,32 @@ def test_led_and_ble(app):
     assert node.load("__main__").heard == [({"id": b"x"},)]
 
 
+def test_ble_service_data(app):
+    node = app("""
+        from nodescale import ble, sys
+        heard = []
+        ble.on_service_data(heard.append)
+        for bad in ([0x10000], [1, 2, 3, 4, 5]):
+            try:
+                ble.listen(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(bad)
+        ble.listen([0xFCD2], window_ms=2000, duty=10)
+        sys.ready()
+    """).start()
+    assert node.ble_listen == {"uuids": (0xFCD2,), "window_ms": 2000, "duty": 10}
+    bthome = (b"\x01\x02\x03\x04\x05\x06", 0xFCD2, 3, -70, -64, b"\x40\x02\xca\x09")
+    node.service_data((bthome, (b"\x0a" * 6, 0x181A, 1, -80, -80, b"")))
+    node.service_data(((b"\x0a" * 6, 0x181A, 1, -80, -80, b""),))   # nothing listened for
+    node.run_for(0.01)
+    assert node.load("__main__").heard == [(bthome,)]
+    assert node.load("__main__").ble.stats()["svc_windows"] == 1
+    node.load("__main__").ble.listen(None)
+    assert node.ble_listen is None
+
+
 def test_a_safe_output_returns_to_safe_when_its_lease_runs_out(app):
     node = app("""
         from nodescale import safe, sys

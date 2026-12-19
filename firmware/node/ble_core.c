@@ -26,16 +26,18 @@
 
 // What the application asked for (AppMain).
 static ble_scan_cfg_t s_scan;
+static ble_listen_cfg_t s_listen;
 static ble_adv_cfg_t s_adv;
 static bool s_bench;               // the `ble scan` bench scan replaces the application's
 static uint32_t s_bench_seq;
 
 // A nodescale.ble call: the VM fills the request, AppMain applies it and answers.
-enum { REQ_SCAN, REQ_ADV };
+enum { REQ_SCAN, REQ_LISTEN, REQ_ADV };
 static struct {
   int kind;
   uint32_t seq;
   ble_scan_cfg_t scan;
+  ble_listen_cfg_t listen;
   ble_adv_cfg_t adv;
 } s_req;
 static uint32_t s_req_seq;         // the VM's
@@ -43,25 +45,82 @@ static osSemaphoreId_t s_done;
 static volatile int s_done_status;
 static volatile uint32_t s_done_seq;
 
-// The window waiting for the VM.
-static osMutexId_t s_mailbox_lock;
-static ble_beacon_t s_mailbox[COPROC_LINK_MAX_BEACONS];
-static size_t s_mailbox_count;
-static bool s_mailbox_full;
-static ble_core_stats_t s_stats;
+// One field of a report as an event carries it, in order: where its value
+// goes in the report's struct, and its kind: an integer of 1 or 2 bytes, a
+// byte string of exactly F_LEN(kind) bytes (F_BYTES), or one of up to that
+// many with its length in the byte before (F_UPTO).
+typedef struct {
+  uint8_t off;
+  uint8_t kind;
+} field_t;
+#define F_BYTES   0x80
+#define F_UPTO    0xC0
+#define F_LEN(k)  ((k) & 0x3F)
 
-// A received window, decoded (AppMain).
-static ble_beacon_t s_window[COPROC_LINK_MAX_BEACONS];
+static const field_t s_beacon_fields[] = {
+  { offsetof(ble_beacon_t, id), F_BYTES | COPROC_LINK_BEACON_ID_LEN },
+  { offsetof(ble_beacon_t, count), 2 },
+  { offsetof(ble_beacon_t, rssi_last), 1 },
+  { offsetof(ble_beacon_t, rssi_max), 1 },
+  { offsetof(ble_beacon_t, ref_rssi), 1 },
+  { offsetof(ble_beacon_t, mfg_rsvd), 1 },
+  { offsetof(ble_beacon_t, mfg_id), 2 },
+  { offsetof(ble_beacon_t, addr), F_BYTES | 6 },
+};
+_Static_assert(offsetof(ble_svc_report_t, data) == offsetof(ble_svc_report_t, len) + 1, "F_UPTO's length byte");
+static const field_t s_svc_fields[] = {
+  { offsetof(ble_svc_report_t, addr), F_BYTES | 6 },
+  { offsetof(ble_svc_report_t, uuid), 2 },
+  { offsetof(ble_svc_report_t, count), 2 },
+  { offsetof(ble_svc_report_t, rssi_last), 1 },
+  { offsetof(ble_svc_report_t, rssi_max), 1 },
+  { offsetof(ble_svc_report_t, data), F_UPTO | COPROC_LINK_SVC_DATA_MAX },
+};
+
+// A window waiting for the VM: the scan's or the listen's. Both are under
+// one lock; an event is decoded straight into its mailbox, so the VM waits
+// at most one event's decode.
+typedef struct {
+  const char *event;
+  void *items;
+  uint8_t size;              // one report's
+  uint8_t max;
+  uint8_t n_fields;
+  const field_t *fields;
+  uint32_t *stats;           // its windows, dropped and overflow in s_stats
+  size_t count;
+  bool full;
+} mailbox_t;
+
+static osMutexId_t s_mailbox_lock;
+static ble_beacon_t s_beacons[COPROC_LINK_MAX_BEACONS];
+static ble_svc_report_t s_svc_reports[COPROC_LINK_MAX_SVC_REPORTS];
+static ble_core_stats_t s_stats;
+static mailbox_t s_box_beacons = {
+  COPROC_LINK_BEACONS, s_beacons, sizeof s_beacons[0], COPROC_LINK_MAX_BEACONS,
+  sizeof s_beacon_fields / sizeof s_beacon_fields[0], s_beacon_fields, &s_stats.windows, 0, false,
+};
+static mailbox_t s_box_svc = {
+  COPROC_LINK_SVCDATA, s_svc_reports, sizeof s_svc_reports[0], COPROC_LINK_MAX_SVC_REPORTS,
+  sizeof s_svc_fields / sizeof s_svc_fields[0], s_svc_fields, &s_stats.svc_windows, 0, false,
+};
 
 // ------------------------------------------------------ to the coprocessor
 
+// Start request @p name; NULL, and @p cb told, when the link has no room.
+static QCBOREncodeContext *request(const char *name, coproc_link_reply_cb_t cb, void *ctx)
+{
+  QCBOREncodeContext *e = coproc_link_client_request(name, cb, ctx, 0);
+  if (e == NULL && cb != NULL) {
+    cb(COPROC_LINK_E_NO_SPACE, NULL, ctx);
+  }
+  return e;
+}
+
 static void send_scan(const ble_scan_cfg_t *cfg, coproc_link_reply_cb_t cb, void *ctx)
 {
-  QCBOREncodeContext *e = coproc_link_client_request(COPROC_LINK_BLE_SCAN, cb, ctx, 0);
+  QCBOREncodeContext *e = request(COPROC_LINK_BLE_SCAN, cb, ctx);
   if (e == NULL) {
-    if (cb != NULL) {
-      cb(COPROC_LINK_E_NO_SPACE, NULL, ctx);
-    }
     return;
   }
   QCBOREncode_AddBool(e, cfg->enable);
@@ -72,13 +131,26 @@ static void send_scan(const ble_scan_cfg_t *cfg, coproc_link_reply_cb_t cb, void
   (void)coproc_link_client_send();
 }
 
+static void send_listen(const ble_listen_cfg_t *cfg, coproc_link_reply_cb_t cb, void *ctx)
+{
+  QCBOREncodeContext *e = request(COPROC_LINK_BLE_LISTEN, cb, ctx);
+  if (e == NULL) {
+    return;
+  }
+  QCBOREncode_OpenArray(e);
+  for (size_t i = 0; i < cfg->n_uuids; i++) {
+    QCBOREncode_AddUInt64(e, cfg->uuids[i]);
+  }
+  QCBOREncode_CloseArray(e);
+  QCBOREncode_AddUInt64(e, cfg->window_ms);
+  QCBOREncode_AddUInt64(e, cfg->duty_pct);
+  (void)coproc_link_client_send();
+}
+
 static void send_adv(const ble_adv_cfg_t *cfg, coproc_link_reply_cb_t cb, void *ctx)
 {
-  QCBOREncodeContext *e = coproc_link_client_request(cfg->enable ? COPROC_LINK_BLE_ADV : COPROC_LINK_BLE_ADV_STOP, cb, ctx, 0);
+  QCBOREncodeContext *e = request(cfg->enable ? COPROC_LINK_BLE_ADV : COPROC_LINK_BLE_ADV_STOP, cb, ctx);
   if (e == NULL) {
-    if (cb != NULL) {
-      cb(COPROC_LINK_E_NO_SPACE, NULL, ctx);
-    }
     return;
   }
   if (cfg->enable) {
@@ -120,6 +192,9 @@ static void on_session(bool up)
   } else if (s_scan.enable) {
     send_scan(&s_scan, log_failure, "the application's scan");
   }
+  if (s_listen.n_uuids != 0) {
+    send_listen(&s_listen, log_failure, "the application's listen");
+  }
   if (s_adv.enable) {
     send_adv(&s_adv, log_failure, "the application's advertisement");
   }
@@ -144,26 +219,36 @@ static void apply_req(void *arg)
 {
   (void)arg;
   uint32_t seq = s_req.seq;
+  void *ctx = (void *)(uintptr_t)seq;
   bool up = coproc_link_client_up();
   if (s_req.kind == REQ_SCAN) {
     s_scan = s_req.scan;
-    if (up && !s_bench) {
-      send_scan(&s_scan, req_reply, (void *)(uintptr_t)seq);
-      return;
+    up = up && !s_bench;
+    if (up) {
+      send_scan(&s_scan, req_reply, ctx);
+    }
+  } else if (s_req.kind == REQ_LISTEN) {
+    s_listen = s_req.listen;
+    if (up) {
+      send_listen(&s_listen, req_reply, ctx);
     }
   } else {
     s_adv = s_req.adv;
     if (up) {
-      send_adv(&s_adv, req_reply, (void *)(uintptr_t)seq);
-      return;
+      send_adv(&s_adv, req_reply, ctx);
     }
   }
-  vm_done(COPROC_LINK_OK, seq);   // held for the next session, or for the bench scan's end
+  if (!up) {
+    vm_done(COPROC_LINK_OK, seq);   // held for the next session, or for the bench scan's end
+  }
 }
 
-static int vm_request(void)
+// The VM's request in s_req, of @p kind: apply it and wait for the answer.
+static int vm_request(int kind)
 {
-  uint32_t seq = s_req.seq;
+  s_req.kind = kind;
+  uint32_t seq = ++s_req_seq;
+  s_req.seq = seq;
   if (!post_event_handler(apply_req, NULL)) {
     return COPROC_LINK_E_NO_SPACE;
   }
@@ -182,35 +267,43 @@ static int vm_request(void)
 
 int ble_core_set_scan(const ble_scan_cfg_t *cfg)
 {
-  s_req.kind = REQ_SCAN;
   s_req.scan = *cfg;
-  s_req.seq = ++s_req_seq;
-  return vm_request();
+  return vm_request(REQ_SCAN);
+}
+
+int ble_core_set_listen(const ble_listen_cfg_t *cfg)
+{
+  s_req.listen = *cfg;
+  return vm_request(REQ_LISTEN);
 }
 
 int ble_core_set_adv(const ble_adv_cfg_t *cfg)
 {
-  s_req.kind = REQ_ADV;
   s_req.adv = *cfg;
-  s_req.seq = ++s_req_seq;
-  return vm_request();
+  return vm_request(REQ_ADV);
 }
 
 static void release(void *arg)
 {
   (void)arg;
   bool scanning = s_scan.enable;
+  bool listening = s_listen.n_uuids != 0;
   bool advertising = s_adv.enable;
   s_scan.enable = false;
+  s_listen.n_uuids = 0;
   s_adv.enable = false;
   (void)osMutexAcquire(s_mailbox_lock, osWaitForever);
-  s_mailbox_full = false;
+  s_box_beacons.full = false;
+  s_box_svc.full = false;
   (void)osMutexRelease(s_mailbox_lock);
   if (!coproc_link_client_up()) {
     return;
   }
   if (scanning && !s_bench) {
     send_scan(&s_scan, log_failure, "stopping the scan");
+  }
+  if (listening) {
+    send_listen(&s_listen, log_failure, "the application's listen");
   }
   if (advertising) {
     send_adv(&s_adv, log_failure, "stopping the advertisement");
@@ -224,19 +317,29 @@ void ble_core_release(void)
 
 // ------------------------------------------------------------- receiving
 
-size_t ble_core_take_window(ble_beacon_t *out, size_t max, bool *had)
+static size_t take(mailbox_t *m, void *out, size_t max, bool *had)
 {
   (void)osMutexAcquire(s_mailbox_lock, osWaitForever);
-  *had = s_mailbox_full;
+  *had = m->full;
   size_t n = 0;
-  if (s_mailbox_full) {
-    n = s_mailbox_count < max ? s_mailbox_count : max;
-    memcpy(out, s_mailbox, n * sizeof out[0]);
-    s_mailbox_full = false;
-    s_stats.windows++;
+  if (m->full) {
+    n = m->count < max ? m->count : max;
+    memcpy(out, m->items, n * m->size);
+    m->full = false;
+    m->stats[0]++;
   }
   (void)osMutexRelease(s_mailbox_lock);
   return n;
+}
+
+size_t ble_core_take_window(ble_beacon_t *out, size_t max, bool *had)
+{
+  return take(&s_box_beacons, out, max, had);
+}
+
+size_t ble_core_take_svc_window(ble_svc_report_t *out, size_t max, bool *had)
+{
+  return take(&s_box_svc, out, max, had);
 }
 
 void ble_core_get_stats(ble_core_stats_t *out)
@@ -250,7 +353,7 @@ static void print_window(size_t n, uint32_t overflow)
 {
   app_log_info("BLE: %u beacon%s%s\n", (unsigned)n, n == 1 ? "" : "s", overflow ? " (more than the window holds)" : "");
   for (size_t i = 0; i < n; i++) {
-    const ble_beacon_t *b = &s_window[i];
+    const ble_beacon_t *b = &s_beacons[i];
     char id[2 * COPROC_LINK_BEACON_ID_LEN + 1];
     for (size_t k = 0; k < COPROC_LINK_BEACON_ID_LEN; k++) {
       snprintf(&id[2 * k], 3, "%02x", b->id[k]);
@@ -261,56 +364,81 @@ static void print_window(size_t n, uint32_t overflow)
   }
 }
 
+// One report's fields into @p item. False when one is of the wrong size.
+static bool get_report(QCBORDecodeContext *d, const mailbox_t *m, uint8_t *item)
+{
+  bool good = true;
+  QCBORDecode_EnterArray(d, NULL);
+  for (size_t k = 0; k < m->n_fields; k++) {
+    uint8_t *v = &item[m->fields[k].off];
+    uint8_t kind = m->fields[k].kind;
+    if (kind & F_BYTES) {
+      UsefulBufC b = coproc_link_get_bytes(d);
+      if (b.len > F_LEN(kind) || ((kind & F_UPTO) != F_UPTO && b.len != F_LEN(kind))) {
+        good = false;
+      } else {
+        memcpy(v, b.ptr, b.len);
+        if ((kind & F_UPTO) == F_UPTO) {
+          v[-1] = (uint8_t)b.len;
+        }
+      }
+    } else if (kind == 2) {
+      uint16_t x = (uint16_t)coproc_link_get_int(d);
+      memcpy(v, &x, sizeof x);
+    } else {
+      *v = (uint8_t)coproc_link_get_int(d);
+    }
+  }
+  QCBORDecode_ExitArray(d);
+  return good && QCBORDecode_GetError(d) == QCBOR_SUCCESS;
+}
+
+// An event's [overflow, [report, ...]] into @p m. For the application unless
+// @p bench, when it is only printed.
+static void receive(QCBORDecodeContext *d, mailbox_t *m, bool bench)
+{
+  uint32_t overflow = (uint32_t)coproc_link_get_int(d);
+  QCBORItem list;
+  QCBORDecode_EnterArray(d, &list);
+  (void)osMutexAcquire(s_mailbox_lock, osWaitForever);
+  if (m->full && !bench) {
+    m->stats[1]++;   // dropped
+  }
+  size_t n = 0;
+  for (uint16_t i = 0; QCBORDecode_GetError(d) == QCBOR_SUCCESS && i < list.val.uCount && n < m->max &&
+                       get_report(d, m, (uint8_t *)m->items + n * m->size); i++) {
+    n++;
+  }
+  QCBORDecode_ExitArray(d);
+  bool ok = QCBORDecode_GetError(d) == QCBOR_SUCCESS;
+  m->count = n;
+  m->full = ok && !bench;
+  if (m->full) {
+    m->stats[2] += overflow;
+  }
+  (void)osMutexRelease(s_mailbox_lock);
+  if (!ok) {
+    core_log(APP_LOG_LEVEL_WARNING, "BLE: malformed %s event\n", m->event);
+  } else if (bench) {
+    print_window(n, overflow);
+  } else {
+    vm_post_ble();
+  }
+}
+
+// A bench scan's window replaces any of the application's still waiting.
 static void on_beacons(QCBORDecodeContext *args)
 {
-  uint32_t overflow = (uint32_t)coproc_link_get_int(args);
-  QCBORItem list;
-  QCBORDecode_EnterArray(args, &list);
-  size_t n = 0;
-  for (uint16_t i = 0; QCBORDecode_GetError(args) == QCBOR_SUCCESS && i < list.val.uCount; i++) {
-    ble_beacon_t b;
-    memset(&b, 0, sizeof b);
-    QCBORDecode_EnterArray(args, NULL);
-    UsefulBufC id = coproc_link_get_bytes(args);
-    b.count = (uint16_t)coproc_link_get_int(args);
-    b.rssi_last = (int8_t)coproc_link_get_int(args);
-    b.rssi_max = (int8_t)coproc_link_get_int(args);
-    b.ref_rssi = (int8_t)coproc_link_get_int(args);
-    b.mfg_rsvd = (uint8_t)coproc_link_get_int(args);
-    b.mfg_id = (uint16_t)coproc_link_get_int(args);
-    UsefulBufC addr = coproc_link_get_bytes(args);
-    QCBORDecode_ExitArray(args);
-    if (QCBORDecode_GetError(args) != QCBOR_SUCCESS || id.len != COPROC_LINK_BEACON_ID_LEN || addr.len != 6) {
-      break;
-    }
-    memcpy(b.id, id.ptr, sizeof b.id);
-    memcpy(b.addr, addr.ptr, sizeof b.addr);
-    if (n < COPROC_LINK_MAX_BEACONS) {
-      s_window[n++] = b;
-    }
+  if (s_bench || s_scan.enable) {   // else a window in flight as the application stopped
+    receive(args, &s_box_beacons, s_bench);
   }
-  QCBORDecode_ExitArray(args);
-  if (QCBORDecode_GetError(args) != QCBOR_SUCCESS) {
-    core_log(APP_LOG_LEVEL_WARNING, "BLE: malformed beacons event\n");
-    return;
+}
+
+static void on_svcdata(QCBORDecodeContext *args)
+{
+  if (s_listen.n_uuids != 0) {
+    receive(args, &s_box_svc, false);
   }
-  if (s_bench) {
-    print_window(n, overflow);
-    return;
-  }
-  if (!s_scan.enable) {
-    return;   // a window in flight as the application stopped
-  }
-  (void)osMutexAcquire(s_mailbox_lock, osWaitForever);
-  if (s_mailbox_full) {
-    s_stats.dropped++;
-  }
-  memcpy(s_mailbox, s_window, n * sizeof s_window[0]);
-  s_mailbox_count = n;
-  s_mailbox_full = true;
-  s_stats.overflow += overflow;
-  (void)osMutexRelease(s_mailbox_lock);
-  vm_post_beacons();
 }
 
 // ---------------------------------------------------------------- `ble`
@@ -318,7 +446,7 @@ static void on_beacons(QCBORDecodeContext *args)
 // @p ctx: the cli_defer() number it answers.
 static void state_reply(int64_t status, QCBORDecodeContext *r, void *ctx)
 {
-  char text[160];
+  char text[256];
   if (status == COPROC_LINK_OK) {
     bool scanning = coproc_link_get_bool(r);
     bool advertising = coproc_link_get_bool(r);
@@ -326,10 +454,20 @@ static void state_reply(int64_t status, QCBORDecodeContext *r, void *ctx)
     uint32_t reports = (uint32_t)coproc_link_get_int(r);
     uint32_t matched = (uint32_t)coproc_link_get_int(r);
     uint32_t overflow = (uint32_t)coproc_link_get_int(r);
-    snprintf(text, sizeof text,
-             "Coproc: %s, %s; %lu windows sent, %lu reports heard, %lu AltBeacons matched, %lu overflowed",
-             scanning ? "scanning" : "not scanning", advertising ? "advertising" : "not advertising",
-             (unsigned long)windows, (unsigned long)reports, (unsigned long)matched, (unsigned long)overflow);
+    int len = snprintf(text, sizeof text,
+                       "Coproc: %s, %s; %lu windows sent, %lu reports heard, %lu AltBeacons matched, %lu overflowed",
+                       scanning ? "scanning" : "not scanning", advertising ? "advertising" : "not advertising",
+                       (unsigned long)windows, (unsigned long)reports, (unsigned long)matched,
+                       (unsigned long)overflow);
+    // A coprocessor that predates ble_listen ends here.
+    bool listening = coproc_link_get_bool(r);
+    windows = (uint32_t)coproc_link_get_int(r);
+    matched = (uint32_t)coproc_link_get_int(r);
+    overflow = (uint32_t)coproc_link_get_int(r);
+    if (QCBORDecode_GetError(r) == QCBOR_SUCCESS && len > 0 && (size_t)len < sizeof text) {
+      snprintf(&text[len], sizeof text - (size_t)len, "; %slistening, %lu service data windows sent, %lu matched, %lu overflowed",
+               listening ? "" : "not ", (unsigned long)windows, (unsigned long)matched, (unsigned long)overflow);
+    }
   } else {
     snprintf(text, sizeof text, "Coproc: no answer (%d)", (int)status);
   }
@@ -374,11 +512,13 @@ static void cmd_ble(int argc, char *argv[])
     printf("\r\nble [scan [seconds [duty %%]]]");
     return;
   }
+  static const char window_duty_fmt[] = "%lu ms windows, %u%% duty";
   ble_core_stats_t st;
   ble_core_get_stats(&st);
   printf("\r\nScan:   ");
   if (s_scan.enable) {
-    printf("%lu ms windows, %u%% duty, mfg ", (unsigned long)s_scan.window_ms, s_scan.duty_pct);
+    printf(window_duty_fmt, (unsigned long)s_scan.window_ms, s_scan.duty_pct);
+    printf(", mfg ");
     if (s_scan.mfg_id < 0) {
       printf("any");
     } else {
@@ -389,6 +529,15 @@ static void cmd_ble(int argc, char *argv[])
     printf("off");
   }
   printf("%s", s_bench ? " (a bench scan is running)" : "");
+  printf("\r\nListen: ");
+  if (s_listen.n_uuids != 0) {
+    for (size_t i = 0; i < s_listen.n_uuids; i++) {
+      printf("0x%04x ", s_listen.uuids[i]);
+    }
+    printf(window_duty_fmt, (unsigned long)s_listen.window_ms, s_listen.duty_pct);
+  } else {
+    printf("off");
+  }
   printf("\r\nAdvert: ");
   if (s_adv.enable) {
     printf("every %u ms at %d dBm, mfg 0x%04x, ref %d dBm", s_adv.interval_ms, s_adv.tx_dbm, s_adv.mfg_id,
@@ -396,8 +545,11 @@ static void cmd_ble(int argc, char *argv[])
   } else {
     printf("off");
   }
-  printf("\r\nWindows: %lu to the application, %lu dropped (it was slow), %lu beacons overflowed",
-         (unsigned long)st.windows, (unsigned long)st.dropped, (unsigned long)st.overflow);
+  static const char windows_fmt[] = "\r\n%s: %lu to the application, %lu dropped (it was slow), %lu %s overflowed";
+  printf(windows_fmt, "Windows", (unsigned long)st.windows, (unsigned long)st.dropped, (unsigned long)st.overflow,
+         "beacons");
+  printf(windows_fmt, "Listen windows", (unsigned long)st.svc_windows, (unsigned long)st.svc_dropped,
+         (unsigned long)st.svc_overflow, "reports");
   if (!coproc_link_client_up()) {
     printf("\r\nCoproc: not answering");
     return;
@@ -415,6 +567,7 @@ void ble_core_init(void)
   s_done = osSemaphoreNew(1, 0, NULL);
   s_mailbox_lock = osMutexNew(NULL);
   coproc_link_client_on_event(COPROC_LINK_BEACONS, on_beacons);
+  coproc_link_client_on_event(COPROC_LINK_SVCDATA, on_svcdata);
   coproc_link_client_on_session(on_session);
   cli_register("ble", cmd_ble, "ble [scan [s [duty]]]");
 }

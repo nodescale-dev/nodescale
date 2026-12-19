@@ -72,8 +72,8 @@ single-precision floats.
        is read-only (ROMFS)
 
 ``asyncio`` is MicroPython's own, frozen into the core. To wake a task from
-a callback (``nodescale.dm.on_written``, ``nodescale.ble.on_beacon``, a
-``machine.Pin`` interrupt), set an ``asyncio.ThreadSafeFlag``: an
+a callback (``nodescale.dm.on_written``, ``nodescale.ble.on_beacon`` or
+``on_service_data``, a ``machine.Pin`` interrupt), set an ``asyncio.ThreadSafeFlag``: an
 ``asyncio.Event`` set there takes effect only when asyncio's current wait
 times out.
 

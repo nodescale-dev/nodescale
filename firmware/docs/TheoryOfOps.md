@@ -286,7 +286,7 @@ Rules:
 
 1. **Only the VM task touches the VM.** Other tasks reach Python through `firmware/node/mp/vm.c`:
    a CLI line for a Python command goes on a four-deep queue (`vm_post_cli()`), and a gateway
-   write (`vm_post_written()`), a BLE window (`vm_post_beacons()`) and a `Pin` interrupt are
+   write (`vm_post_written()`), a BLE window (`vm_post_ble()`) and a `Pin` interrupt are
    flags; each wakes the VM task. The VM's event hook (`vm_event_hook()`, which also bumps the
    heartbeat, 5.8) drains them and schedules the registered callbacks. The VM waits on a thread
    flag, so the chip idles when Python does.
@@ -550,10 +550,10 @@ bit 1 Thread), so the gateway sees one.
   `gw-site-join` prints the two lines to type at a node's USB: `thread join` with the network's
   dataset, and `site key` (4.2 of `FirmwareUpdate.md`).
 - **BLE is not network configuration.** It is the application's (7.3): Python starts and stops
-  scanning and advertising, with the parameters it chooses, and they stop when the VM restarts.
-  BLE is available whatever the network: beside Thread it shares the coprocessor's radio with it; with
-  Wi-SUN or no network, the coprocessor runs BLE alone. The CLI's `ble` command shows the scan and
-  advertising state and can run a short scan on the bench; it does not configure the
+  scanning, listening and advertising, with the parameters it chooses, and they stop when the
+  VM restarts. BLE is available whatever the network: beside Thread it shares the coprocessor's
+  radio with it; with Wi-SUN or no network, the coprocessor runs BLE alone. The CLI's `ble`
+  command shows the scan, listen and advertising state and can run a short scan on the bench; it does not configure the
   application's use of BLE.
 - Both implementations are linked into one `wp2_fg25_app` (section 11); only the configured one starts,
   so the Wi-SUN stack's heap is allocated only on a Wi-SUN node (its stack initializes at every
@@ -1370,7 +1370,8 @@ that part's.
 ### 7.1 Responsibilities
 
 - OpenThread as a full Thread device (FTD), joined with the credentials the main SoC sends.
-- BLE, non-connectable only: AltBeacon advertising and scanning (7.3). No connections.
+- BLE, non-connectable only: AltBeacon advertising and scanning, and service data by UUID (7.3).
+  No connections.
 - The link server, the coprocessor link's server end (7.2).
 - LED (one green, PD03), watchdog, reset cause, from `runtime/`.
 - Its serial bootloader entry on request.
@@ -1443,7 +1444,7 @@ time, from AppMain only, since `uart_sender`'s frame buffer is a single static.
 |---|---|---|
 | `ctl` | `hello`, `ping`, `reboot`, `bootloader` | `boot(version, eui64, reset_cause)` |
 | `net` | `ot_start(name, dataset)`, `ot_stop`, `ot_cli(line)` returning the CLI's output, `state(gateway)`, `udp_open(handle, port, hop_limit)`, `udp_reopen(handle)`, `udp_close(handle)`, `udp_send(handle, dst, port, data)`, `tx_power(dbm)` | `link(state, rejoined)`, `udp_rx(handle, src, port, hop_limit, data)` |
-| `ble` | `ble_scan(enable, window_ms, mfg_id, id_prefix, duty_pct)`, `ble_adv(beacon_id, ref_rssi, mfg_rsvd, mfg_id, interval_ms, tx_dbm)`, `ble_adv_stop`, `ble_state` | `beacons(overflow, [...])` (7.3) |
+| `ble` | `ble_scan(enable, window_ms, mfg_id, id_prefix, duty_pct)`, `ble_listen([uuid, ...], window_ms, duty_pct)`, `ble_adv(beacon_id, ref_rssi, mfg_rsvd, mfg_id, interval_ms, tx_dbm)`, `ble_adv_stop`, `ble_state` | `beacons(overflow, [...])`, `svcdata(overflow, [...])` (7.3) |
 | `img` | used by the coprocessor's serial bootloader after `bootloader` | |
 
 **Sessions.** The main SoC says `hello` at its boot, and the coprocessor answers with its version
@@ -1497,15 +1498,17 @@ factory diagnostics against the gateway's radio. Diagnostics need Thread off (`o
 diagnostics mode while the main SoC still wants its network, so a node never stays off the mesh after
 a support session.
 
-### 7.3 BLE: AltBeacon under Python control
+### 7.3 BLE: AltBeacons and service data under Python control
 
-Scope: transmit and receive AltBeacons; nothing connection-oriented (section 11). A node can
-scan for tags and report them in the `tagctl` set, and advertise its own beacon. **Neither is
-baked into the core**: received beacons are events
-Python reads, and the application decides whether and how they update `tagctl` (a generated set
-the application registers like any other). `firmware/node/ble_core.c` holds the application's BLE
-on the main SoC, `nodescale.ble` (`mp/modnodescale_ble.c`) is its Python API, and `svc_ble.c` runs it on the
-coprocessor.
+Scope: transmit and receive AltBeacons, and receive service data; nothing connection-oriented
+(section 11). A node can scan for tags and report them in the `tagctl` set, advertise its own
+beacon, and hear sensors that advertise their readings. **None of it is baked into the core**:
+what is heard reaches Python as events, and the application decides whether and how they
+update `tagctl` or any other set (a generated set the application registers like any other).
+`firmware/node/ble_core.c` holds the application's BLE on the main SoC, `nodescale.ble`
+(`mp/modnodescale_ble.c`) is its Python API, and `svc_ble.c` runs it on the coprocessor, which
+reads every AD structure of every advertisement it hears (`firmware/core/ble_ad.h`; a frame may carry
+several).
 
 - **Scan.** `nodescale.ble.scan(True, mfg=None, prefix=None, window_ms=1000, duty=25)`. The coprocessor
   scans passively, `duty` percent of each 100 ms (the share a Thread router gives up), matches
@@ -1518,16 +1521,36 @@ coprocessor.
   `(id, count, rssi_last, rssi_max, ref_rssi, mfg_rsvd, mfg, addr)` tuples. The core holds one
   window for the VM; one the application has not taken when the next arrives is dropped and
   counted (`nodescale.ble.stats()`).
+- **Listen for service data.** `nodescale.ble.listen(uuids, window_ms=1000, duty=25)` hears
+  service data (AD type `0x16`: a 16-bit service UUID, then the service's bytes) whose UUID is
+  one of up to four; `listen(None)` stops. This is how many open sensor formats advertise
+  (BTHome v2 uses UUID `0xFCD2`), and the platform reads none of them: the coprocessor matches
+  the UUID and passes the bytes, and the application decodes them. It coalesces the reports
+  per advertiser address and UUID over each window (count, last and maximum RSSI, and the bytes
+  of the last report, up to 27) and sends one `svcdata` event per window with anything heard; a
+  window holds 16 pairs, and more are counted as overflow. Listening is independent of the
+  scan: the radio scans while either is on, at the larger of the two duties, and each keeps
+  its own window. `nodescale.ble.on_service_data(callback)` delivers each window as a tuple of
+  `(addr, uuid, count, rssi_last, rssi_max, data)` tuples, through a one-window mailbox of its
+  own, with its own counters in `stats()` (`svc_windows`, `svc_dropped`, `svc_overflow`).
 - **Advertise.** `nodescale.ble.advertise(beacon_id, ref_rssi=-59, mfg_rsvd=0, mfg=0x005A,
   interval_ms=1000, tx_dbm=0)`; non-connectable, undirected. `advertise_stop()` ends it.
 - The core holds what the application asked for, replays it to a coprocessor that reset, and stops
-  both when the VM restarts. The calls wait in the VM task (2 s at most) for the coprocessor's answer
-  and raise `OSError` when it gives none.
+  all of it when the VM restarts. The calls wait in the VM task (2 s at most) for the coprocessor's
+  answer and raise `OSError` when it gives none, or when it refuses a request it does not know
+  (a coprocessor older than `ble_listen`).
 - `envsensor` (the `envsensor` role: `envsns` and `tagctl`) reports the strongest tags in range
   in `tagctl` while the gateway has `scan_en` set (`tags.py`, `tagsel.py`), and advertises its
   own beacon throughout: prefix `FWP2`, then its main SoC's EUI-64, where asset tags carry
   the project's tag org ID, `NSAT` ([`EnvSensor.md`](../python/docs/EnvSensor.md)).
-- The core has no tag logic; the report format is the one above.
+- The core has no tag logic and no sensor format; the report formats are the ones above.
+- **On the bench** (a board run, not a host test): with a BTHome v2 sensor in range, an
+  application that calls `listen([0xFCD2])` gets windows whose `uuid` is `0xFCD2` and whose
+  `data` starts with the sensor's BTHome device information byte; `ble` shows `Listen:` with
+  the UUID and the coprocessor's `listening` with a growing matched count; `listen(None)` stops
+  the windows and, with no scan on, the radio's scanning; a scan and a listen together each
+  deliver their own windows; a coprocessor reset brings the listen back with no call from Python;
+  and `app restart` stops it.
 
 ### 7.4 The header port: a board on the 40-pin header
 
@@ -1828,7 +1851,8 @@ adds a tier registers its marker there. Not built: the core built for the host, 
   the hash covers it. A dev build checks none.
 - **A port is written by hand.** A board brings hand-maintained toolchain configuration and a
   frozen `board` module; no board description generates them.
-- **BLE is beacons.** AltBeacon advertise and scan, nothing connection-oriented (7.3).
+- **BLE is advertisements.** AltBeacon advertise and scan, and service data heard by UUID,
+  nothing connection-oriented (7.3).
 - **The gateway's Thread stack is ot-daemon.** The CoAP/CBOR data path is the Wi-SUN one and
   gateway-server is the nodes' only peer; otbr-agent serves the same control socket.
 

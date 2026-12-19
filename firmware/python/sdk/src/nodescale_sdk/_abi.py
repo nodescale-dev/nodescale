@@ -3,7 +3,7 @@ from the core's sources; do not edit."""
 
 #: The nodescale API the newest core provides (``app.json``'s "api" is the floor an application
 #: needs; a core with a lower one refuses the bundle). mp/modnodescale.h's NODESCALE_API_VERSION.
-API_VERSION = 20
+API_VERSION = 21
 #: The .mpy format the node loads: py/persistentcode.h's MPY_VERSION.MPY_SUB_VERSION.
 MPY_VERSION = "6.3"
 #: The native architecture a module with native code is compiled for (tools/bundle.py).

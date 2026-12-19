@@ -3,13 +3,16 @@
 
 /* ble_core — BLE on the coprocessor, for the application (TheoryOfOps.md 7.3).
  *
- * The application (nodescale.ble) asks for a scan and an advertisement; the core
- * holds what it asked, sends it over the coprocessor link and replays it whenever a
- * new link session starts (a coprocessor reset). Each scan window's beacons wait
- * in a one-window mailbox for the VM, which takes them in its event hook; a
- * window the VM has not taken when the next arrives is counted as dropped.
- * Neither scanning nor advertising is in the core: with no application,
- * nothing runs. The `ble` command shows the state and runs a short bench scan.
+ * The application (nodescale.ble) asks for a scan (AltBeacons), a listen
+ * (service data, by 16-bit service UUID) and an advertisement; the core holds
+ * what it asked, sends it over the coprocessor link and replays it whenever a
+ * new link session starts (a coprocessor reset). Each scan window's beacons,
+ * and each listen window's service data, wait in a one-window mailbox of
+ * their own for the VM, which takes them in its event hook; a window the VM
+ * has not taken when the next arrives is counted as dropped. The core reads
+ * no service data format: it passes the bytes. None of the three is in the
+ * core: with no application, nothing runs. The `ble` command shows the state
+ * and runs a short bench scan.
  *
  * ble_core_init() and the command run in AppMain; the ble_core_set_*() and
  * _release() calls are the VM task's, and wait for AppMain (5.2 rule 3).
@@ -29,6 +32,13 @@ typedef struct {
   uint8_t prefix_len;       // the beacon ID's first bytes to match; 0: any
   uint8_t duty_pct;         // the radio's share spent scanning, 1 to 100
 } ble_scan_cfg_t;
+
+typedef struct {
+  uint16_t uuids[COPROC_LINK_MAX_LISTEN_UUIDS];
+  uint8_t n_uuids;          // 0: not listening
+  uint8_t duty_pct;         // as ble_scan_cfg_t's
+  uint32_t window_ms;
+} ble_listen_cfg_t;
 
 typedef struct {
   bool enable;
@@ -52,23 +62,38 @@ typedef struct {
   uint16_t mfg_id;
 } ble_beacon_t;
 
+// One advertiser's service data for one UUID over a listen window.
 typedef struct {
-  uint32_t windows;         // windows the VM took
-  uint32_t dropped;         // windows replaced before the VM took them
+  uint8_t addr[6];          // the advertiser's BLE address, as received
+  uint16_t uuid;
+  uint16_t count;
+  int8_t rssi_last;
+  int8_t rssi_max;
+  uint8_t len;
+  uint8_t data[COPROC_LINK_SVC_DATA_MAX];   // after the UUID, from the window's last report
+} ble_svc_report_t;
+
+typedef struct {
+  uint32_t windows;         // scan windows the VM took
+  uint32_t dropped;         // scan windows replaced before the VM took them
   uint32_t overflow;        // beacon IDs past COPROC_LINK_MAX_BEACONS in a window
+  uint32_t svc_windows;     // the same three for listen windows
+  uint32_t svc_dropped;
+  uint32_t svc_overflow;    // pairs past COPROC_LINK_MAX_SVC_REPORTS in a window
 } ble_core_stats_t;
 
-// Handle the beacons event and link sessions; register `ble`. AppMain, after
+// Handle the beacons and svcdata events and link sessions; register `ble`. AppMain, after
 // the coprocessor link has started.
 void ble_core_init(void);
 
-// The application's scan and advertisement. VM task: waits for the
+// The application's scan, listen and advertisement. VM task: waits for the
 // coprocessor's answer (or applies at the next session if it is not up). Returns
 // COPROC_LINK_OK or a COPROC_LINK_E_* status.
 int ble_core_set_scan(const ble_scan_cfg_t *cfg);
+int ble_core_set_listen(const ble_listen_cfg_t *cfg);
 int ble_core_set_adv(const ble_adv_cfg_t *cfg);
 
-// The VM restarts: stop the application's scan and advertisement. VM task;
+// The VM restarts: stop the application's scan, listen and advertisement. VM task;
 // does not wait.
 void ble_core_release(void);
 
@@ -76,5 +101,7 @@ void ble_core_release(void);
 // how many; false in *@p had when no window was waiting. Any task (the VM's
 // event hook).
 size_t ble_core_take_window(ble_beacon_t *out, size_t max, bool *had);
+// The same for the waiting listen window.
+size_t ble_core_take_svc_window(ble_svc_report_t *out, size_t max, bool *had);
 
 void ble_core_get_stats(ble_core_stats_t *out);

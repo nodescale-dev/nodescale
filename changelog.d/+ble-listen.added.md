@@ -1,0 +1,1 @@
+`nodescale.ble.listen()` and `on_service_data()` let a node's application hear BLE service data by its 16-bit service UUID and decode it in Python, such as a BTHome v2 sensor's readings (UUID `0xFCD2`); `nodescale.ble.stats()` counts its windows under `svc_` keys. It needs a coprocessor image of this release.

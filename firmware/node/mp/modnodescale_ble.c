@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// nodescale.ble: AltBeacon scanning and advertising on the coprocessor, from Python
-// (TheoryOfOps.md 7.3, 5.10).
+// nodescale.ble: AltBeacon scanning, service data and AltBeacon advertising on
+// the coprocessor, from Python (TheoryOfOps.md 7.3, 5.10).
 //
 // The calls wait for the coprocessor's answer in the VM task (ble_core.h), never in
-// AppMain. Received windows reach on_beacon(callback) as a tuple of
+// AppMain. Scan windows reach on_beacon(callback) as a tuple of
 // (id, count, rssi_last, rssi_max, ref_rssi, mfg_rsvd, mfg, addr) tuples, one
-// per beacon ID heard in the window. Both scan and advertisement stop when
-// the VM restarts.
+// per beacon ID heard in the window; listen windows reach
+// on_service_data(callback) as a tuple of (addr, uuid, count, rssi_last,
+// rssi_max, data) tuples, one per advertiser and UUID. Scan, listen and
+// advertisement stop when the VM restarts.
 
 #include <string.h>
 
@@ -20,8 +22,10 @@
 #include "modnodescale.h"
 #include "log_ring.h"
 
-// The application's on_beacon callback, or NULL; mp_init() clears it.
-MP_REGISTER_ROOT_POINTER(mp_obj_t nodescale_ble_on_beacon);
+// The application's on_beacon and on_service_data callbacks, or NULL; mp_init()
+// clears them.
+enum { CB_BEACON, CB_SVC };
+MP_REGISTER_ROOT_POINTER(mp_obj_t nodescale_ble_cb[2]);
 
 // The manufacturer ID our beacons carry unless the application says
 // otherwise.
@@ -91,17 +95,65 @@ static mp_obj_t ble_scan(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(ble_scan_obj, 1, ble_scan);
 
-// on_beacon(callback): callback(beacons) after each window with anything
-// heard; None stops the calls.
-static mp_obj_t ble_on_beacon(mp_obj_t cb)
+__attribute__((noinline)) static mp_obj_t set_callback(size_t which, mp_obj_t cb)
 {
   if (cb != mp_const_none && !mp_obj_is_callable(cb)) {
     mp_raise_TypeError(MP_ERROR_TEXT("callback must be callable or None"));
   }
-  MP_STATE_PORT(nodescale_ble_on_beacon) = cb == mp_const_none ? MP_OBJ_NULL : cb;
+  MP_STATE_PORT(nodescale_ble_cb)[which] = cb == mp_const_none ? MP_OBJ_NULL : cb;
   return mp_const_none;
 }
+
+// on_beacon(callback): callback(beacons) after each scan window with anything
+// heard; None stops the calls.
+static mp_obj_t ble_on_beacon(mp_obj_t cb)
+{
+  return set_callback(CB_BEACON, cb);
+}
 static MP_DEFINE_CONST_FUN_OBJ_1(ble_on_beacon_obj, ble_on_beacon);
+
+// listen(uuids, *, window_ms=1000, duty=25): report service data whose 16-bit
+// service UUID is in uuids (1 to 4); None or an empty sequence stops.
+static mp_obj_t ble_listen(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
+{
+  enum { ARG_uuids, ARG_window_ms, ARG_duty };
+  static const mp_arg_t allowed[] = {
+    { MP_QSTR_uuids, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
+    { MP_QSTR_window_ms, MP_ARG_KW_ONLY | MP_ARG_INT, { .u_int = 1000 } },
+    { MP_QSTR_duty, MP_ARG_KW_ONLY | MP_ARG_INT, { .u_int = 25 } },
+  };
+  mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+  mp_arg_parse_all(n_args, pos, kw, MP_ARRAY_SIZE(allowed), allowed, args);
+  ble_listen_cfg_t cfg = { .n_uuids = 0 };
+  if (args[ARG_uuids].u_obj != mp_const_none) {
+    size_t n;
+    mp_obj_t *items;
+    mp_obj_get_array(args[ARG_uuids].u_obj, &n, &items);
+    if (n > COPROC_LINK_MAX_LISTEN_UUIDS) {
+      mp_raise_ValueError(MP_ERROR_TEXT("uuids: 4 at most"));
+    }
+    for (size_t i = 0; i < n; i++) {
+      cfg.uuids[i] = (uint16_t)int_in(items[i], 0, 0xFFFF, "uuid");
+    }
+    cfg.n_uuids = (uint8_t)n;
+  }
+  if (cfg.n_uuids != 0) {
+    cfg.window_ms = (uint32_t)int_in(MP_OBJ_NEW_SMALL_INT(args[ARG_window_ms].u_int), COPROC_LINK_BLE_WINDOW_MIN_MS,
+                                     COPROC_LINK_BLE_WINDOW_MAX_MS, "window_ms");
+    cfg.duty_pct = (uint8_t)int_in(MP_OBJ_NEW_SMALL_INT(args[ARG_duty].u_int), 1, 100, "duty");
+  }
+  raise_status(ble_core_set_listen(&cfg));
+  return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(ble_listen_obj, 1, ble_listen);
+
+// on_service_data(callback): callback(reports) after each listen window with
+// anything heard; None stops the calls.
+static mp_obj_t ble_on_service_data(mp_obj_t cb)
+{
+  return set_callback(CB_SVC, cb);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(ble_on_service_data_obj, ble_on_service_data);
 
 // advertise(beacon_id, *, ref_rssi=-59, mfg_rsvd=0, mfg=0x005A,
 // interval_ms=1000, tx_dbm=0): send one AltBeacon, non-connectable.
@@ -144,69 +196,109 @@ static mp_obj_t ble_advertise_stop(void)
 static MP_DEFINE_CONST_FUN_OBJ_0(ble_advertise_stop_obj, ble_advertise_stop);
 
 // stats(): {"windows": taken, "dropped": replaced before the VM took them,
-// "overflow": beacon IDs past what a window holds}.
+// "overflow": beacon IDs past what a window holds}, and the same for listen
+// windows under "svc_windows", "svc_dropped" and "svc_overflow".
 static mp_obj_t ble_stats(void)
 {
+  // In ble_core_stats_t's order.
+  static const qstr keys[] = {
+    MP_QSTR_windows, MP_QSTR_dropped, MP_QSTR_overflow, MP_QSTR_svc_windows, MP_QSTR_svc_dropped, MP_QSTR_svc_overflow,
+  };
   ble_core_stats_t st;
   ble_core_get_stats(&st);
-  mp_obj_t d = mp_obj_new_dict(3);
-  mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_windows), mp_obj_new_int_from_uint(st.windows));
-  mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dropped), mp_obj_new_int_from_uint(st.dropped));
-  mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_overflow), mp_obj_new_int_from_uint(st.overflow));
+  const uint32_t *v = &st.windows;
+  MP_STATIC_ASSERT(sizeof st == sizeof keys / sizeof keys[0] * sizeof *v);
+  mp_obj_t d = mp_obj_new_dict(MP_ARRAY_SIZE(keys));
+  for (size_t i = 0; i < MP_ARRAY_SIZE(keys); i++) {
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(keys[i]), mp_obj_new_int_from_uint(v[i]));
+  }
   return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(ble_stats_obj, ble_stats);
 
 // ------------------------------------------------------------ the VM's side
 
-// Scheduled by modnodescale_ble_window(): the window to the callback. An
+// Scheduled by modnodescale_ble_window(): a window to its callback. An
 // exception there is reported and counted, and the application keeps running.
-static mp_obj_t ble_dispatch(mp_obj_t beacons)
+static void dispatch(size_t which, mp_obj_t window)
 {
-  mp_obj_t cb = MP_STATE_PORT(nodescale_ble_on_beacon);
+  mp_obj_t cb = MP_STATE_PORT(nodescale_ble_cb)[which];
   if (cb == MP_OBJ_NULL) {
-    return mp_const_none;
+    return;
   }
   nlr_buf_t nlr;
   if (nlr_push(&nlr) == 0) {
-    mp_call_function_1(cb, beacons);
+    mp_call_function_1(cb, window);
     nlr_pop();
   } else {
     s_callback_errors++;
     core_log(APP_LOG_LEVEL_ERROR,
-                  "py: on_beacon raised (%lu callback errors since boot); the application keeps running\n",
-                  (unsigned long)s_callback_errors);
+                  "py: %s raised (%lu callback errors since boot); the application keeps running\n",
+                  which == CB_BEACON ? "on_beacon" : "on_service_data", (unsigned long)s_callback_errors);
     mp_obj_print_exception(&mp_plat_print, MP_OBJ_FROM_PTR(nlr.ret_val));
   }
+}
+
+static mp_obj_t ble_dispatch_beacons(mp_obj_t window)
+{
+  dispatch(CB_BEACON, window);
   return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_1(ble_dispatch_obj, ble_dispatch);
+static MP_DEFINE_CONST_FUN_OBJ_1(ble_dispatch_beacons_obj, ble_dispatch_beacons);
+
+static mp_obj_t ble_dispatch_svc(mp_obj_t window)
+{
+  dispatch(CB_SVC, window);
+  return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(ble_dispatch_svc_obj, ble_dispatch_svc);
+
+// One window's tuples, in the VM task. Only one mailbox is taken at a time.
+static union {
+  ble_beacon_t beacons[COPROC_LINK_MAX_BEACONS];
+  ble_svc_report_t svc[COPROC_LINK_MAX_SVC_REPORTS];
+} s_taken;
 
 bool modnodescale_ble_window(void)
 {
-  static ble_beacon_t window[COPROC_LINK_MAX_BEACONS];
+  mp_obj_t items[COPROC_LINK_MAX_BEACONS > COPROC_LINK_MAX_SVC_REPORTS ? COPROC_LINK_MAX_BEACONS
+                                                                       : COPROC_LINK_MAX_SVC_REPORTS];
   bool had;
-  size_t n = ble_core_take_window(window, COPROC_LINK_MAX_BEACONS, &had);
-  if (!had || MP_STATE_PORT(nodescale_ble_on_beacon) == MP_OBJ_NULL) {
-    return true;   // nothing waited, or no one is listening
+  size_t n = ble_core_take_window(s_taken.beacons, COPROC_LINK_MAX_BEACONS, &had);
+  // A full scheduler loses a window, as a slow application does.
+  if (had && MP_STATE_PORT(nodescale_ble_cb)[CB_BEACON] != MP_OBJ_NULL) {
+    for (size_t i = 0; i < n; i++) {
+      const ble_beacon_t *b = &s_taken.beacons[i];
+      mp_obj_t t[8] = {
+        mp_obj_new_bytes(b->id, sizeof b->id),
+        MP_OBJ_NEW_SMALL_INT(b->count),
+        MP_OBJ_NEW_SMALL_INT(b->rssi_last),
+        MP_OBJ_NEW_SMALL_INT(b->rssi_max),
+        MP_OBJ_NEW_SMALL_INT(b->ref_rssi),
+        MP_OBJ_NEW_SMALL_INT(b->mfg_rsvd),
+        MP_OBJ_NEW_SMALL_INT(b->mfg_id),
+        mp_obj_new_bytes(b->addr, sizeof b->addr),
+      };
+      items[i] = mp_obj_new_tuple(8, t);
+    }
+    (void)mp_sched_schedule(MP_OBJ_FROM_PTR(&ble_dispatch_beacons_obj), mp_obj_new_tuple(n, items));
   }
-  mp_obj_t items[COPROC_LINK_MAX_BEACONS];
-  for (size_t i = 0; i < n; i++) {
-    const ble_beacon_t *b = &window[i];
-    mp_obj_t t[8] = {
-      mp_obj_new_bytes(b->id, sizeof b->id),
-      MP_OBJ_NEW_SMALL_INT(b->count),
-      MP_OBJ_NEW_SMALL_INT(b->rssi_last),
-      MP_OBJ_NEW_SMALL_INT(b->rssi_max),
-      MP_OBJ_NEW_SMALL_INT(b->ref_rssi),
-      MP_OBJ_NEW_SMALL_INT(b->mfg_rsvd),
-      MP_OBJ_NEW_SMALL_INT(b->mfg_id),
-      mp_obj_new_bytes(b->addr, sizeof b->addr),
-    };
-    items[i] = mp_obj_new_tuple(8, t);
+  n = ble_core_take_svc_window(s_taken.svc, COPROC_LINK_MAX_SVC_REPORTS, &had);
+  if (had && MP_STATE_PORT(nodescale_ble_cb)[CB_SVC] != MP_OBJ_NULL) {
+    for (size_t i = 0; i < n; i++) {
+      const ble_svc_report_t *v = &s_taken.svc[i];
+      mp_obj_t t[6] = {
+        mp_obj_new_bytes(v->addr, sizeof v->addr),
+        MP_OBJ_NEW_SMALL_INT(v->uuid),
+        MP_OBJ_NEW_SMALL_INT(v->count),
+        MP_OBJ_NEW_SMALL_INT(v->rssi_last),
+        MP_OBJ_NEW_SMALL_INT(v->rssi_max),
+        mp_obj_new_bytes(v->data, v->len),
+      };
+      items[i] = mp_obj_new_tuple(6, t);
+    }
+    (void)mp_sched_schedule(MP_OBJ_FROM_PTR(&ble_dispatch_svc_obj), mp_obj_new_tuple(n, items));
   }
-  // A full scheduler loses this window, as a slow application does.
-  (void)mp_sched_schedule(MP_OBJ_FROM_PTR(&ble_dispatch_obj), mp_obj_new_tuple(n, items));
   return true;
 }
 
@@ -219,6 +311,8 @@ static const mp_rom_map_elem_t ble_globals_table[] = {
   { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_nodescale_dot_ble) },
   { MP_ROM_QSTR(MP_QSTR_scan), MP_ROM_PTR(&ble_scan_obj) },
   { MP_ROM_QSTR(MP_QSTR_on_beacon), MP_ROM_PTR(&ble_on_beacon_obj) },
+  { MP_ROM_QSTR(MP_QSTR_listen), MP_ROM_PTR(&ble_listen_obj) },
+  { MP_ROM_QSTR(MP_QSTR_on_service_data), MP_ROM_PTR(&ble_on_service_data_obj) },
   { MP_ROM_QSTR(MP_QSTR_advertise), MP_ROM_PTR(&ble_advertise_obj) },
   { MP_ROM_QSTR(MP_QSTR_advertise_stop), MP_ROM_PTR(&ble_advertise_stop_obj) },
   { MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&ble_stats_obj) },

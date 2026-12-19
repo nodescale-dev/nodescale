@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fake of ``nodescale.ble``: AltBeacon scanning and advertising. ``Node.beacons(window)`` delivers a window."""
+"""Fake of ``nodescale.ble``: AltBeacon scanning, service data and advertising.
+
+``Node.beacons(window)`` delivers a scan window, ``Node.service_data(reports)`` a listen window.
+"""
 
 #: The node this copy belongs to: the loader sets it once the module has run.
 _node = None
@@ -27,6 +30,28 @@ def on_beacon(callback):
     if callback is not None and not callable(callback):
         raise TypeError("the callback must be callable or None")
     _node.ble_callback = callback
+
+
+def listen(uuids, *, window_ms=1000, duty=25):
+    if not uuids:
+        _node.ble_listen = None
+        return
+    uuids = tuple(uuids)
+    if len(uuids) > 4:
+        raise ValueError("uuids: 1 to 4")
+    if not all(0 <= u <= 0xFFFF for u in uuids):
+        raise ValueError("a UUID is 0 to 0xFFFF")
+    if not 100 <= window_ms <= 60000:
+        raise ValueError("window_ms is 100 to 60000")
+    if not 1 <= duty <= 100:
+        raise ValueError("duty is 1 to 100")
+    _node.ble_listen = {"uuids": uuids, "window_ms": window_ms, "duty": duty}
+
+
+def on_service_data(callback):
+    if callback is not None and not callable(callback):
+        raise TypeError("the callback must be callable or None")
+    _node.ble_svc_callback = callback
 
 
 def advertise(beacon_id, *, ref_rssi=-59, mfg_rsvd=0, mfg=90, interval_ms=1000, tx_dbm=0):

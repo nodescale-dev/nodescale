@@ -94,20 +94,40 @@
  *   link       event [state, rejoined]: net_link_state_t, as net_port.h
  *   udp_rx     event [handle, src, port, hop_limit, data]
  *
- *  ble (AltBeacon, non-connectable; 7.3)
+ *  ble (AltBeacons and service data, non-connectable; 7.3)
  *   ble_scan   [id, enable, window_ms, mfg_id, id_prefix, duty_pct] -> [id, 0]
  *              window_ms is the coalescing window; mfg_id -1 for any
  *              manufacturer; id_prefix up to 20 bytes the beacon ID must start
  *              with (empty: any); duty_pct the share of the radio's time spent
  *              scanning (1 to 100), which a Thread router gives up.
+ *   ble_listen [id, [uuid, ...], window_ms, duty_pct] -> [id, 0]
+ *              Report service data (AD type 0x16: a 16-bit service UUID,
+ *              then the service's bytes) whose UUID is one of up to
+ *              COPROC_LINK_MAX_LISTEN_UUIDS; an empty array stops, and its
+ *              window_ms and duty_pct are not read. window_ms and duty_pct as
+ *              ble_scan's. Independent of ble_scan: the radio scans while
+ *              either is on, at the larger duty, and each keeps its own
+ *              window. The coprocessor reads no format: it matches the UUID
+ *              and passes the bytes.
  *   ble_adv    [id, beacon_id, ref_rssi, mfg_rsvd, mfg_id, interval_ms, tx_dbm] -> [id, 0]
  *   ble_adv_stop [id]                   -> [id, 0]
  *   ble_state  [id]                     -> [id, 0, scanning, advertising, windows,
- *                                           reports, matched, overflow]
+ *                                           reports, matched, overflow,
+ *                                           listening, svc_windows, svc_matched,
+ *                                           svc_overflow]
+ *              scanning is the radio's, for either; the svc_ fields count
+ *              listen's windows, matches and overflow as the three before
+ *              them count the scan's. A coprocessor that predates ble_listen
+ *              sends only the first six: a reader takes the rest as absent.
  *   beacons    event [overflow, [[beacon_id, count, rssi_last, rssi_max,
  *                                 ref_rssi, mfg_rsvd, mfg_id, addr], ...]]
  *              One per scan window with anything heard, coalesced per beacon
  *              ID; overflow counts the IDs past COPROC_LINK_MAX_BEACONS.
+ *   svcdata    event [overflow, [[addr, uuid, count, rssi_last, rssi_max, data], ...]]
+ *              One per listen window with anything heard, coalesced per
+ *              advertiser address and UUID: data is the bytes after the UUID
+ *              in the last report heard (up to COPROC_LINK_SVC_DATA_MAX);
+ *              overflow counts the pairs past COPROC_LINK_MAX_SVC_REPORTS.
  *
  *  port (the header UART: the coprocessor's UART on the board's
  *  expansion header, with RTS and CTS)
@@ -193,7 +213,9 @@ extern "C" {
 #define COPROC_LINK_BLE_ADV       "ble_adv"
 #define COPROC_LINK_BLE_ADV_STOP  "ble_adv_stop"
 #define COPROC_LINK_BLE_STATE     "ble_state"
+#define COPROC_LINK_BLE_LISTEN    "ble_listen"
 #define COPROC_LINK_BEACONS       "beacons"
+#define COPROC_LINK_SVCDATA       "svcdata"
 /* port */
 #define COPROC_LINK_PORT_OPEN     "port_open"
 #define COPROC_LINK_PORT_CLOSE    "port_close"
@@ -210,11 +232,22 @@ extern "C" {
 #define COPROC_LINK_MAX_UDP              6   /* endpoints open at once */
 #define COPROC_LINK_BEACON_ID_LEN       20
 #define COPROC_LINK_MAX_BEACONS         24   /* beacon IDs in one window's event */
+#define COPROC_LINK_MAX_LISTEN_UUIDS    4   /* service UUIDs one ble_listen matches */
+#define COPROC_LINK_MAX_SVC_REPORTS    16   /* address and UUID pairs in one svcdata event */
+#define COPROC_LINK_SVC_DATA_MAX       27   /* a legacy advertisement's 31 bytes, less the AD's
+                                               length, type and UUID */
 #define COPROC_LINK_BLE_WINDOW_MIN_MS  100
 #define COPROC_LINK_BLE_WINDOW_MAX_MS 60000
 #define COPROC_LINK_PORT_MAX          1024   /* one header frame's payload */
 #define COPROC_LINK_PORT_BAUD_MIN     9600
 #define COPROC_LINK_PORT_BAUD_MAX   921600
+
+/* A full svcdata event fits one message: each report is at most 1 (array)
+ * + 7 (address) + 3 (UUID) + 3 (count) + 2 + 2 (RSSIs) + 2 + 27 (data) = 47
+ * bytes of CBOR, and the envelope and overflow take under 32. */
+#if COPROC_LINK_MAX_SVC_REPORTS * (20 + COPROC_LINK_SVC_DATA_MAX) + 32 > COPROC_LINK_MAX_PAYLOAD
+#error "a full svcdata event does not fit COPROC_LINK_MAX_PAYLOAD"
+#endif
 
 /* The channels a Thread gateway forms on (deploy/openthread/entrypoint.sh),
  * which a node's discovery scan tries first ("Thread credentials" in
