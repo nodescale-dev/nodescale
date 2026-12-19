@@ -95,6 +95,30 @@ def test_no_sensor_raises_board_absent(node):
     assert node.read("envsns", "sensor_ok") is False
 
 
+def test_it_reports_the_bthome_sensors_it_hears(node):
+    """A coin-cell tag's reading, sent twice under one packet id, lands in blesns once."""
+    node.attach_i2c(0, 0x44, SHT40())
+    node.start()
+    node.run_for(1)
+    assert node.ble_listen["uuids"] == (0xFCD2,)
+    tag = (bytes([1, 2, 3, 4, 5, 6]), 0xFCD2, 1, -62, -60, bytes.fromhex("40 00 07 01 5A 02 0A 09 0C 86 0B"))
+    other = (bytes([9, 9, 9, 9, 9, 9]), 0x181A, 1, -50, -50, b"")
+    node.service_data((tag, other))
+    node.service_data((tag,))
+    node.run_for(2)
+    assert node.read("blesns", "sens_addr") == [0x060504030201]
+    assert node.read("blesns", "sens_temp") == [pytest.approx(23.14, abs=0.001)]
+    assert node.read("blesns", "sens_batt") == [90]
+    assert node.read("blesns", "sens_volt") == [pytest.approx(2.95, abs=0.001)]
+    assert node.read("blesns", "sens_rssi") == [-60.0]
+    assert "n=1" in node.cli("blesens")
+    node.write("blesns", "listen_en", False)
+    node.run_for(2)
+    assert node.ble_listen is None
+    assert node.read("blesns", "sens_addr") == []
+    assert node.errors == []
+
+
 def test_its_console_command_and_the_network(node):
     node.attach_i2c(0, 0x44, SHT40())
     node.start()

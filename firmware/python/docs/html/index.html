@@ -187,8 +187,9 @@ strong { font-weight: 650; }
 <li class="l3"><a href="#envsensor-23-gateway-writes-and-the-heater">2.3 Gateway writes and the heater</a></li>
 <li class="l3"><a href="#envsensor-24-the-network">2.4 The network</a></li>
 <li class="l3"><a href="#envsensor-25-ble-tags-tagctl">2.5 BLE tags (<code>tagctl</code>)</a></li>
-<li class="l3"><a href="#envsensor-26-its-console-commands">2.6 Its console commands</a></li>
-<li class="l3"><a href="#envsensor-26-what-must-not-change">2.6 What must not change</a></li>
+<li class="l3"><a href="#envsensor-26-ble-sensors-blesns">2.6 BLE sensors (<code>blesns</code>)</a></li>
+<li class="l3"><a href="#envsensor-27-its-console-commands">2.7 Its console commands</a></li>
+<li class="l3"><a href="#envsensor-28-what-must-not-change">2.8 What must not change</a></li>
 <li class="l2"><a href="#envsensor-3-the-envsns-feature-set">3. The <code>envsns</code> <em>feature set</em></a></li>
 <li class="l3"><a href="#envsensor-31-what-is-open">3.1 What is open</a></li>
 <li class="l3"><a href="#envsensor-32-how-the-feature-set-may-change">3.2 How the <em>feature set</em> may change</a></li>
@@ -714,7 +715,7 @@ dm.set(envsns, envsns.AIR_TEMP, <span class="tn">21.5</span>)
 <tr><td>its enums and alarm IDs</td><td><code>ENVSNS_ALM_TEMP_HIGH = const(0)</code>, <code>ALARM_STATE_ALARM = const(1)</code></td></tr>
 <tr><td>its constants</td><td><code>TAG_MAX_TAGS = const(8)</code> in <code>tagctl</code></td></tr>
 </tbody></table></div>
-<p>Committed modules exist for every <em>feature set</em> of the required packs (core and demo): <code>node</code>, <code>pwr</code>, <code>thrdnet</code>, <code>app</code>, <code>tagctl</code> and <code>envsns</code>. Of these an application registers its own (<code>envsns</code>, <code>tagctl</code>) and may take over <code>pwr</code>; the others are the core's, and their modules serve to read their keys (3.9). Another pack's modules are not committed: <code>bundle.py</code> generates them from <code>shared/</code> into the bundle. The committed ones are regenerated after any edit in <code>shared/</code>, from the repository root:</p>
+<p>Committed modules exist for every <em>feature set</em> of the required packs (core and demo): <code>node</code>, <code>pwr</code>, <code>thrdnet</code>, <code>app</code>, <code>tagctl</code>, <code>envsns</code> and <code>blesns</code>. Of these an application registers its own (<code>envsns</code>, <code>tagctl</code>, <code>blesns</code>) and may take over <code>pwr</code>; the others are the core's, and their modules serve to read their keys (3.9). Another pack's modules are not committed: <code>bundle.py</code> generates them from <code>shared/</code> into the bundle. The committed ones are regenerated after any edit in <code>shared/</code>, from the repository root:</p>
 <pre><code class="language-bash">python3 shared/features_desc.py --generate-mpy --output-dir firmware/python/gen/nodescale_features</code></pre>
 <p><code>gateway/gateway-server/tests/unit/mesh/test_feature_runtime_sets.py</code> fails if the committed modules are stale. Never edit them by hand. A bundle carries the ones its code imports (<code>bundle.py</code> finds them by scanning for <code>from nodescale_features import ...</code>), and refuses one of another pack than its <code>app.json</code> names.</p>
 <h3 id="appguide-33-what-an-application-may-write"><a class="anchor" href="#appguide-33-what-an-application-may-write" aria-hidden="true">#</a>3.3 What an application may write</h3>
@@ -1186,7 +1187,7 @@ python3 firmware/python/tools/render_docs.py                                <spa
 <article class="doc" id="doc-envsensor">
 <p>&lt;!-- SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors --&gt; &lt;!-- SPDX-License-Identifier: Apache-2.0 --&gt;</p>
 <h1 id="envsensor"><a class="anchor" href="#envsensor" aria-hidden="true">#</a>Environmental Sensor (<code>envsensor</code>)</h1>
-<p>The reference application's node (product id <code>demo</code>): a node with a temperature and humidity sensor on its I2C bus (7), reporting through the <code>envsns</code> <em>feature set</em>, and reporting BLE asset tags through <code>tagctl</code>. It runs unchanged on Wi-SUN and Thread: the network is the core's.</p>
+<p>The reference application's node (product id <code>demo</code>): a node with a temperature and humidity sensor on its I2C bus (7), reporting through the <code>envsns</code> <em>feature set</em>, reporting BLE asset tags through <code>tagctl</code>, and reporting the BTHome sensors it hears nearby through <code>blesns</code>. It runs unchanged on Wi-SUN and Thread: the network is the core's.</p>
 <p>This is the specification of what the application does, and the worked example for <a href="#appguide">AppGuide.md</a>, whose quick start builds it step by step: each part below shows one thing the guide describes in general. The calls it makes are in <a href="api/index.html">the API reference</a>.</p>
 <h2 id="envsensor-1-the-pieces"><a class="anchor" href="#envsensor-1-the-pieces" aria-hidden="true">#</a>1. The pieces</h2>
 <div class="table-wrap"><table>
@@ -1195,19 +1196,20 @@ python3 firmware/python/tools/render_docs.py                                <spa
 <th>Where</th>
 <th>What it is</th>
 </tr></thead><tbody>
-<tr><td>Data model</td><td><code>packs/demo/features_demo.py</code></td><td><code>ENVSNS_FEATURE</code> (key 64, mask position 10) and three roles: <code>envsensor</code> (<code>envsns</code> + <code>tagctl</code>), <code>envnode</code> (<code>envsns</code>) and <code>thread_envnode</code> (<code>envsns</code> + <code>thrdnet</code>, the core's report of the node's Thread uplink, which the core fills and the application does nothing for: <a href="#appguide-39-the-cores-own-feature-sets">AppGuide.md 3.9</a>). <code>node</code> and <code>pwr</code> are always on. <code>tagctl</code> (key 9) is a framework <em>feature set</em>, in <code>shared/features_core.py</code></td></tr>
+<tr><td>Data model</td><td><code>packs/demo/features_demo.py</code></td><td><code>ENVSNS_FEATURE</code> (key 64, mask position 10), <code>BLESNS_FEATURE</code> (key 65, mask position 13) and three roles: <code>envsensor</code> (<code>envsns</code> + <code>tagctl</code> + <code>blesns</code>), <code>envnode</code> (<code>envsns</code>) and <code>thread_envnode</code> (<code>envsns</code> + <code>thrdnet</code>, the core's report of the node's Thread uplink, which the core fills and the application does nothing for: <a href="#appguide-39-the-cores-own-feature-sets">AppGuide.md 3.9</a>). <code>node</code> and <code>pwr</code> are always on. <code>tagctl</code> (key 9) is a framework <em>feature set</em>, in <code>shared/features_core.py</code></td></tr>
 <tr><td>Application</td><td><code>packs/demo/apps/envsensor/</code></td><td><code>main.py</code> (sampling, the data model, the CLI), <code>envalarms.py</code> (which alarms are active), <code>app.json</code>, <code>spec.json</code> (how the gateway shows <code>envsns</code>)</td></tr>
 <tr><td>Drivers</td><td><code>firmware/python/lib/sht4x.py</code>, <code>sht4x_sim.py</code></td><td>The Sensirion SHT4x driver, and a simulated one with the same interface</td></tr>
 <tr><td>BLE tags</td><td><code>firmware/python/lib/tags.py</code>, <code>tagsel.py</code></td><td>The <code>tagctl</code> set's BLE half (scanning, the report, the node's own beacon) and which tags to report; shared with any application whose role carries <code>tagctl</code></td></tr>
-<tr><td>Host tests</td><td><code>firmware/python/tests/test_envalarms.py</code>, <code>test_tagsel.py</code></td><td>The alarm rules and the tag selection, under pytest</td></tr>
+<tr><td>BLE sensors</td><td><code>firmware/python/lib/blesens.py</code>, <code>blesensel.py</code>, <code>bthome.py</code></td><td>The <code>blesns</code> set's BLE half (listening for BTHome service data, the report), which sensors to report with their readings, and the BTHome v2 decoder</td></tr>
+<tr><td>Host tests</td><td><code>firmware/python/tests/test_envalarms.py</code>, <code>test_tagsel.py</code>, <code>test_bthome.py</code>, <code>test_blesensel.py</code></td><td>The alarm rules, the tag selection, the BTHome decoder and the BLE sensor table, under pytest</td></tr>
 <tr><td>Development install</td><td><code>firmware/python/bench/install_app.py</code></td><td>Copies the application to a board over USB, as source, for development</td></tr>
-<tr><td>Mock node</td><td><code>gateway/gateway-server/src/simulation/mock/nodes/envsensor.py</code></td><td>The gateway side's reference: readings, thresholds, alarms and the acknowledgement, for the demo's mock fleet. It measures no battery, as the hardware node does not</td></tr>
-<tr><td>Gateway and web</td><td><code>gateway/gateway-server/src/composition/demo.py</code>, <code>packs/demo/web</code></td><td>The <code>env_sensor</code> device kind (<code>/devices/:id</code>): live readings, alarm conditions, thresholds, a temperature and humidity trend and, on Thread, the uplink. Humidity crossings raise their own <code>humidity</code> alarm type</td></tr>
+<tr><td>Mock node</td><td><code>gateway/gateway-server/src/simulation/mock/nodes/envsensor.py</code>, <code>ble_sensors.py</code></td><td>The gateway side's reference: readings, thresholds, alarms and the acknowledgement, and three simulated BTHome sensors with drifting readings and falling batteries, for the demo's mock fleet. It measures no battery of its own, as the hardware node does not</td></tr>
+<tr><td>Gateway and web</td><td><code>gateway/gateway-server/src/composition/demo.py</code>, <code>packs/demo/web</code></td><td>The <code>env_sensor</code> device kind (<code>/devices/:id</code>): live readings, alarm conditions, thresholds, a temperature and humidity trend, the BLE sensors it hears and, on Thread, the uplink. Humidity crossings raise their own <code>humidity</code> alarm type</td></tr>
 </tbody></table></div>
 <h2 id="envsensor-2-what-the-application-does"><a class="anchor" href="#envsensor-2-what-the-application-does" aria-hidden="true">#</a>2. What the application does</h2>
 <h3 id="envsensor-21-readings"><a class="anchor" href="#envsensor-21-readings" aria-hidden="true">#</a>2.1 Readings</h3>
 <ul>
-<li>At start it registers <code>envsns</code> (and, from <code>tags.py</code>, <code>tagctl</code>), constructs the sensor on <code>machine.I2C(board.MB1_I2C, freq=400_000)</code>, and reads back <code>alarms_active</code>: after a soft restart the <em>feature set</em> and its alarms are still there (AppGuide 2.6), so an active alarm stays active without passing through returned-to-normal.</li>
+<li>At start it registers <code>envsns</code> (and, from <code>tags.py</code>, <code>tagctl</code>, and from <code>blesens.py</code>, <code>blesns</code>), constructs the sensor on <code>machine.I2C(board.MB1_I2C, freq=400_000)</code>, and reads back <code>alarms_active</code>: after a soft restart the <em>feature set</em> and its alarms are still there (AppGuide 2.6), so an active alarm stays active without passing through returned-to-normal.</li>
 <li>Every <code>sample_interval</code> seconds (0 counts as 1), and at once after any gateway write to <code>envsns</code>, it reads the sensor and writes <code>air_temp</code> (degrees C), <code>humidity</code> (%RH) and <code>sensor_ok</code> in one <code>dm.batch()</code>, with any alarm changes. The gateway's next poll reports whatever moved past the deadband (<code>DEADBAND_1_0</code>: 1.0 C or 1.0 %RH).</li>
 <li><strong>Sensor absent.</strong> A read that fails (no answer, a CRC error: <code>OSError</code>) writes <code>sensor_ok = False</code> and NaN for both readings, so no plausible stale value is left behind. NaN is also their init value, and <code>sensor_ok</code> starts <code>False</code>, so a node whose first read fails already reports correctly.</li>
 <li><strong>The warning.</strong> The first failed read of an episode logs <code>envsensor: the SHT40 did not answer (errno %d)</code> at WARNING with <code>nodescale.sys.log</code> (a literal format and the errno as its argument, so API 11), and a read that succeeds ends the episode. A WARNING is also a record in the node's tokenized log, which the gateway reads and decodes from the bundle's strings: the line shows on the gateway's device log without the USB console.</li>
@@ -1239,7 +1241,40 @@ python3 firmware/python/tools/render_docs.py                                <spa
 <li><strong>Alarms.</strong> <code>TAG_ALM_OVERFLOW</code> (1) is active while more tags are in range than the <em>feature set</em> holds. <code>TAG_ALM_SCAN_FAULT</code> (0) is active while the coprocessor that serves BLE does not answer a scan request; the application retries every second, and the core replays the scan and the advertisement once it is back.</li>
 <li>Clearing <code>scan_en</code> stops the scan and forgets the tags.</li>
 </ul>
-<h3 id="envsensor-26-its-console-commands"><a class="anchor" href="#envsensor-26-its-console-commands" aria-hidden="true">#</a>2.6 Its console commands</h3>
+<h3 id="envsensor-26-ble-sensors-blesns"><a class="anchor" href="#envsensor-26-ble-sensors-blesns" aria-hidden="true">#</a>2.6 BLE sensors (<code>blesns</code>)</h3>
+<p><code>blesens.py</code> (in <code>firmware/python/lib/</code>, with <code>blesensel.py</code> and <code>bthome.py</code>) reports the BLE sensors near the node that broadcast their readings in the open BTHome v2 format (bthome.io): service data under the 16-bit UUID 0xFCD2, unencrypted. It runs as a third <code>asyncio</code> task.</p>
+<ul>
+<li><strong>Listening, while the gateway asks.</strong> While <code>blesns.listen_en</code> is set (the default), it asks the core for service data under 0xFCD2 (<code>nodescale.ble.listen()</code>), in one-second windows at a 25 % radio duty, independent of the tag scan. Clearing it stops the listen and forgets the sensors.</li>
+<li><strong>Decoding.</strong> <code>bthome.decode()</code> reads a payload's device information byte (version 2, not encrypted; anything else is ignored) and its objects: packet id, battery %, temperature (0.01 C or 0.1 C), humidity (0.01 % or whole %) and voltage (mV or 0.1 V). It skips every other object by the format's size table and stops at an object it cannot size, keeping what came before. A coin-cell tag's payload <code>40 00 07 01 5A 02 0A 09 0C 86 0B</code> reads as packet 7, battery 90 %, 23.14 C and 2.950 V.</li>
+<li><strong>The table.</strong> <code>on_service_data</code> folds each window into a table of sensors by address (<code>blesensel.heard()</code>), at most twelve: a report whose strongest RSSI is below <code>rssi_thresh</code> is out of range. A sensor sends each reading more than once under one packet id; the reading is counted once, and every report keeps the sensor heard. A reading without a temperature (a tag leaves it out when its own reading is invalid) leaves NaN, not the last value.</li>
+<li><strong>Reporting, once a second and on a change.</strong> Sensors not heard for <code>sens_timeout</code> seconds are dropped; the strongest <code>BLESNS_MAX_SENSORS</code> (6) are written to the per-sensor arrays, ordered by address so each keeps its place while the same ones stay in range (<code>blesensel.select()</code>). A value a sensor does not send is NaN, or <code>BLESNS_BATT_NONE</code> (255) for the battery level. <code>sens_age</code> moves in ten-second steps, so the set does not change on every poll.</li>
+<li><strong>Alarms.</strong> <code>BLESNS_ALM_LISTEN_FAULT</code> (0) is active while the coprocessor does not answer the listen request (retried every second); <code>BLESNS_ALM_OVERFLOW</code> (1) while more sensors are in range than the set reports.</li>
+<li><strong>Why six.</strong> The <code>envsensor</code> role carries <code>envsns</code>, <code>tagctl</code> and <code>blesns</code> in one poll reply, whose worst case must fit 1024 bytes; six sensors keep it under 90 % of that.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Key</th>
+<th>Property</th>
+<th>Type</th>
+<th>Access</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td>1</td><td><code>listen_en</code></td><td>bool</td><td>RW_NV</td><td><code>True</code></td><td>listen for BLE sensors</td></tr>
+<tr><td>2</td><td><code>sens_timeout</code></td><td>uint16</td><td>RW_NV</td><td>180</td><td>seconds not heard before a sensor is dropped</td></tr>
+<tr><td>3</td><td><code>rssi_thresh</code></td><td>int32</td><td>RW_NV</td><td>-90</td><td>the weakest signal in range, dBm</td></tr>
+<tr><td>8</td><td><code>sens_count</code></td><td>uint8</td><td>RO</td><td>0</td><td>sensors reported; every array's length</td></tr>
+<tr><td>12-15</td><td><code>alarm</code>, <code>alarms_active</code>, <code>alarms_rtn</code>, <code>alarms_ack</code></td><td></td><td></td><td></td><td>the alarm quartet, as <code>envsns</code>'s</td></tr>
+<tr><td>16</td><td><code>sens_addr</code></td><td>uint64[6]</td><td>RO</td><td></td><td>each sensor's address, as <code>tagctl</code> carries a tag's</td></tr>
+<tr><td>17</td><td><code>sens_temp</code></td><td>float[6]</td><td>RO, deadband 0.1</td><td></td><td>temperature, C</td></tr>
+<tr><td>18</td><td><code>sens_hum</code></td><td>float[6]</td><td>RO, deadband 1.0</td><td></td><td>relative humidity, %</td></tr>
+<tr><td>19</td><td><code>sens_batt</code></td><td>uint8[6]</td><td>RO</td><td></td><td>battery level, %; 255 when not sent</td></tr>
+<tr><td>20</td><td><code>sens_volt</code></td><td>float[6]</td><td>RO, deadband 0.1</td><td></td><td>battery voltage, V</td></tr>
+<tr><td>21</td><td><code>sens_rssi</code></td><td>float[6]</td><td>RO, deadband 1.0</td><td></td><td>the strongest report of the last window it was heard in, dBm</td></tr>
+<tr><td>22</td><td><code>sens_age</code></td><td>uint8[6]</td><td>RO</td><td></td><td>seconds since heard, in ten-second steps, at most 250</td></tr>
+</tbody></table></div>
+<p>The three settings persist at <code>0x4101</code> to <code>0x4103</code>.</p>
+<h3 id="envsensor-27-its-console-commands"><a class="anchor" href="#envsensor-27-its-console-commands" aria-hidden="true">#</a>2.7 Its console commands</h3>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Command</th>
@@ -1247,9 +1282,10 @@ python3 firmware/python/tools/render_docs.py                                <spa
 </tr></thead><tbody>
 <tr><td><code>env</code></td><td>the last reading, <code>sensor_ok</code>, <code>alarms_active</code> and the network: <code>T=22.41 C RH=45.10 % ok=True alarms=0x0 net=thread up registered</code></td></tr>
 <tr><td><code>tags</code></td><td><code>tag_count</code>, the scan setting applied, and the BLE window counts from <code>nodescale.ble.stats()</code></td></tr>
+<tr><td><code>blesens</code></td><td><code>sens_count</code>, the listen setting applied, and a line for each sensor in the table: its address, last reading, RSSI and readings counted</td></tr>
 </tbody></table></div>
-<p>Both answer on the USB console and over the mesh's <code>cmd</code>.</p>
-<h3 id="envsensor-26-what-must-not-change"><a class="anchor" href="#envsensor-26-what-must-not-change" aria-hidden="true">#</a>2.6 What must not change</h3>
+<p>They answer on the USB console and over the mesh's <code>cmd</code>.</p>
+<h3 id="envsensor-28-what-must-not-change"><a class="anchor" href="#envsensor-28-what-must-not-change" aria-hidden="true">#</a>2.8 What must not change</h3>
 <ul>
 <li>The property keys, the alarm bit numbers and the feature key 64 (section 3.2 says how a <em>feature set</em> may change).</li>
 <li><code>sensor_ok</code> means "the sensor answered on this sample". The gateway raises the board-absent alarm from bit 4, and the UI labels <code>sensor_ok</code> "Temp/humidity sensor responding".</li>
@@ -1304,7 +1340,8 @@ python3 firmware/python/tools/render_docs.py                                <spa
 <th>How</th>
 <th>Covers</th>
 </tr></thead><tbody>
-<tr><td>The alarm rules, the tag selection</td><td><code>python3 -m pytest firmware/python/tests</code></td><td>thresholds, hysteresis, board-absent, tag range, timeout, ranking and overflow</td></tr>
+<tr><td>The alarm rules, the tag selection, the BLE sensors</td><td><code>python3 -m pytest firmware/python/tests</code></td><td>thresholds, hysteresis, board-absent, tag range, timeout, ranking and overflow; BTHome decoding (the coin-cell tag's frame, a reading without temperature, a negative temperature, the format's own example, encrypted, truncated) and the sensor table (one count per packet id, range, timeout, address order, overflow)</td></tr>
+<tr><td>The application on the SDK's fakes</td><td><code>firmware/python/sdk/tests/test_envsensor_on_fakes.py</code></td><td><code>main.py</code> unchanged: a sample and an alarm cycle, a gateway write, the BTHome tag's reading landing in <code>blesns</code> once</td></tr>
 <tr><td>The application on a board</td><td><code>cd firmware/python/bench &amp;&amp; python3 install_app.py envsensor --apps ../../../packs/demo/apps --port PORT</code>, then <code>env</code>, <code>dm envsns</code> and <code>dm envsns &lt;prop&gt; &lt;value&gt;</code> at the node's console</td><td>thresholds moved around the room's reading through gateway-style writes: an alarm raised within seconds, returned to normal, acknowledged; an alarm kept across <code>app restart</code>; the heater warming the next reading</td></tr>
 <tr><td>Without the sensor</td><td><code>install_app.py envsensor --apps ../../../packs/demo/apps --port PORT --substitute sht4x.py=sht4x_sim.py</code></td><td>the application unchanged, on drifting simulated readings (a 20-minute cycle around 22 C and 45 %RH)</td></tr>
 <tr><td>The gateway side</td><td>the mock node, run by the demo's mock fleet (<code>demo_default.yaml</code>, <code>demo.yaml</code>); <code>gateway/gateway-server/tests/unit/simulation/mock/nodes/test_envsensor_node.py</code></td><td>the gateway, scenarios and web app, with no node</td></tr>

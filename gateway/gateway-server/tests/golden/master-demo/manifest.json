@@ -1,11 +1,11 @@
 {
   "act_script_version": 1,
   "artifact_sha256": {
-    "api_corpus": "04c3fdac2760833bfa2732f8a5fc45a9b1d36a93ac623196c227cdc20e339d9c",
-    "db_end_state": "7fb75f90237ee3bd99952fd87a589aa6d182dffc326de5027586ce815fe13b16"
+    "api_corpus": "c7b86d30f20cdad2e8e2303b38e62caa95a2fd4e6c61f7650b13246ef6c3c156",
+    "db_end_state": "1e00f6d8b13fb759808bc775e98a04d510ec4924d13714d8ded934f2b70c4bff"
   },
   "captured_at": "2026-11-24T02:17:45.202692+00:00",
-  "features_desc_sha256": "5d5991b156375bf41bfb467c359a6d357f36a6069f2d6107ea9e48573f274bfd",
+  "features_desc_sha256": "a3d19717715d0fef9c18b581e1fd86c4412eb2768ef911c511e4e3341a115004",
   "lineage": [
     {
       "entry": "baseline of the reference application's golden master",
@@ -34,9 +34,13 @@
     {
       "entry": "the node set says when a transmit power fallback runs",
       "note": "The node set gains txPwrFallback (key 40), a read-only state with a bit per radio (1 Wi-SUN, 2 Thread) that a node sets while that radio runs its transmit power fallback, so the gateway sees one. Every node's schema and properties routes in api_corpus carry it with its label, enum and help, and the node set's size grows by what it adds; each node reports 0. Thread's transmit power help says a different setting also ends its fallback. db_end_state is unchanged, and no reading, position or alarm moves."
+    },
+    {
+      "entry": "the environmental sensor reports the BLE sensors it hears",
+      "note": "The demo pack gains the blesns set (key 65, enable-mask position 13): the BTHome sensors an environmental sensor hears, with a temperature, humidity, battery level and voltage, signal and age for each, three settings kept across restarts (listen_en, sens_timeout, rssi_thresh) and an alarm quartet. The envsensor role carries it, and each mock environmental sensor reports three simulated sensors from a random stream of its own. In api_corpus, each environmental sensor's schema, properties and settings routes carry the set with its labels from the demo spec, its feature mask gains bit 13, and its device view model gains bleSensors; the demo pack's agent topics on /api/v1/facts/packs gain ble-sensors. In db_end_state each environmental sensor's feature mask and feature data carry the set, and it gains a settings row for each of the three settings, captured from the node's report as synced at its default. The demo's envsns readings, positions and alarms do not move."
     }
   ],
-  "openapi_snapshot_sha256": "bf7831a7772834f65ed205746c8c2074bf3cfa0c439817a6b1c541c7fbf47156",
+  "openapi_snapshot_sha256": "50e5e24e6d7114b194c0a7b2207cc655c454c95c59edd4835f14769ed48beb76",
   "platform": {
     "cc": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
     "cmake": "cmake version 4.2.3",

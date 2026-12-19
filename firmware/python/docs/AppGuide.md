@@ -914,8 +914,8 @@ Each module holds:
 | its constants | `TAG_MAX_TAGS = const(8)` in `tagctl` |
 
 Committed modules exist for every *feature set* of the required packs (core and demo):
-`node`, `pwr`, `thrdnet`, `app`, `tagctl` and `envsns`. Of these an application registers its
-own (`envsns`, `tagctl`) and may take over `pwr`; the others are the core's, and their modules
+`node`, `pwr`, `thrdnet`, `app`, `tagctl`, `envsns` and `blesns`. Of these an application
+registers its own (`envsns`, `tagctl`, `blesns`) and may take over `pwr`; the others are the core's, and their modules
 serve to read their keys (3.9). Another pack's modules are not
 committed: `bundle.py` generates them from `shared/` into the bundle. The committed ones are
 regenerated after any edit in `shared/`, from the repository root:

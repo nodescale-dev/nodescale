@@ -190,7 +190,7 @@ def test_a_learned_envsns_decodes_as_the_compiled_one(
     core = core_registry()
     blob = build_app_bundle(tmp_path_factory.mktemp("envsensor"), spec=ENVSNS_SPEC)
     svc = LearnedSchemaService(InMemoryLearnedSchemaRepo(), core)
-    assert svc.add_bundle(blob, "envsensor-0.1.0.fpk") == 1
+    assert svc.add_bundle(blob, "envsensor-0.1.0.fpk") == 2  # envsns and blesns
     monkeypatch.setattr(codec, "get_registry", lambda: core)
     sha = parse_bundle(blob).sha256
     wire[APP.key][_key(APP, "hash")] = sha[:16]

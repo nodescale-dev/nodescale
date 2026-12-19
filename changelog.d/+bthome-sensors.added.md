@@ -1,0 +1,1 @@
+The reference application reports the BLE sensors it hears that broadcast in the open BTHome v2 format, in its new `blesns` set, and the environmental sensor's device page lists each one's temperature, humidity, battery and signal; the demo's mock sensors hear three.

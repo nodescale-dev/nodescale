@@ -24,8 +24,9 @@ INVALID = json.loads((VECTORS / "invalid.json").read_text())
 
 
 def _envsns_facts() -> dict[str, dict[int, bool]]:
-    fs = features_desc.get_registry().features["envsns"]
-    return {"envsns": {p.key: bool(p.access & 2) for p in fs.properties}}
+    """The writability of each property of the sets the vector's application carries (envsns and blesns)."""
+    sets = features_desc.get_registry().features
+    return {name: {p.key: bool(p.access & 2) for p in sets[name].properties} for name in ("envsns", "blesns")}
 
 
 def test_the_link_is_the_shared_codec() -> None:

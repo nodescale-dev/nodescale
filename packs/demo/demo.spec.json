@@ -30,6 +30,34 @@
         "22": {"label": "Returned-to-normal alarms", "kind": "alarm_bits"},
         "23": {"label": "Acknowledge", "kind": "alarm_ack", "writable": true}
       }
+    },
+    "blesns": {
+      "label": "BLE sensors",
+      "help": "Temperature, humidity and battery of the BTHome sensors the node hears nearby",
+      "alarms": {
+        "state": 12, "active": 13, "rtn": 14, "ack": 15,
+        "bits": {
+          "0": {"label": "BLE listener not answering", "severity": "warning"},
+          "1": {"label": "More BLE sensors than reported", "severity": "info"}
+        }
+      },
+      "props": {
+        "1":  {"label": "Listen for BLE sensors", "kind": "setting", "writable": true, "enum": {"0": "Off", "1": "On"}},
+        "2":  {"label": "Sensor timeout", "unit": "s", "min": 10, "max": 3600, "kind": "setting", "writable": true},
+        "3":  {"label": "Minimum sensor signal", "unit": "dBm", "min": -120, "max": 0, "kind": "setting", "writable": true},
+        "8":  {"label": "Sensors reported", "kind": "counter"},
+        "12": {"label": "Alarm", "kind": "alarm_state", "enum": {"0": "Normal", "1": "Alarm", "2": "Unknown", "3": "Returned to normal"}},
+        "13": {"label": "Active alarms", "kind": "alarm_bits"},
+        "14": {"label": "Returned-to-normal alarms", "kind": "alarm_bits"},
+        "15": {"label": "Acknowledge", "kind": "alarm_ack", "writable": true},
+        "16": {"label": "Sensor address", "kind": "mac48"},
+        "17": {"label": "Sensor temperature", "unit": "°C", "decimals": 2, "min": -40, "max": 125, "kind": "measurement"},
+        "18": {"label": "Sensor humidity", "unit": "%RH", "decimals": 0, "min": 0, "max": 100, "kind": "measurement"},
+        "19": {"label": "Sensor battery", "unit": "%", "kind": "measurement", "help": "255 when the sensor sends no battery level"},
+        "20": {"label": "Sensor battery voltage", "unit": "V", "decimals": 2, "kind": "measurement"},
+        "21": {"label": "Sensor signal", "unit": "dBm", "kind": "measurement"},
+        "22": {"label": "Since sensor heard", "unit": "s", "kind": "measurement"}
+      }
     }
   }
 }

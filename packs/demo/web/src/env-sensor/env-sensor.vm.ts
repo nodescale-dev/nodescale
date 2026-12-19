@@ -3,8 +3,8 @@
 
 /**
  * View model for the environmental sensor's device page: live readings, each
- * with its alarm band, alarm conditions, the Thread uplink, and the trend
- * chart. Pure —
+ * with its alarm band, alarm conditions, the Thread uplink, the BLE sensors it
+ * hears, and the trend chart. Pure —
  * every formatted string and every state decision lives here so the cards only
  * render and the logic is unit-testable in the node tier.
  *
@@ -13,6 +13,7 @@
  * units), converted here.
  */
 import type {
+  BleSensorViewModel,
   EnvSensorCondition,
   EnvSensorViewModel,
   EnvironmentTrendsResponse,
@@ -67,6 +68,25 @@ export interface EnvSensorDetailViewModel {
   readonly conditionsSummary: string
   /** Null when the node has not reported where it sits in the Thread mesh. */
   readonly uplink: UplinkVm | null
+  /** The BLE sensors the node hears, in the node's order; empty when none. */
+  readonly bleSensors: readonly BleSensorRowVm[]
+}
+
+export interface BleSensorRowVm {
+  /** The sensor's BLE address, the row's key. */
+  readonly address: string
+  /** "23.1 °C", or an em dash when the sensor sent none. */
+  readonly temperature: string
+  /** "48 %RH", or an em dash for a sensor that measures no humidity. */
+  readonly humidity: string
+  /** "90 % · 2.95 V", either part alone, or an em dash. */
+  readonly battery: string
+  /** Warning at 20 % or below, else neutral. */
+  readonly batteryTone: Tone
+  /** "-62 dBm". */
+  readonly signal: string
+  /** "Just now", "40 s ago", "4 min ago". */
+  readonly heard: string
 }
 
 function isFiniteNumber(value: number | null | undefined): value is number {
@@ -193,6 +213,54 @@ function toBand(
   return 'No alarm thresholds set'
 }
 
+/** A battery at or below this level reads as a warning. */
+const LOW_BATTERY_PCT = 20
+
+function toHeard(ageS: number | null | undefined): string {
+  if (!isFiniteNumber(ageS)) return DASH
+  if (ageS < 10) return 'Just now'
+  // The node caps the age at 250 s.
+  if (ageS < 60) return `${ageS} s ago`
+  return `${Math.floor(ageS / 60)} min ago`
+}
+
+function toBattery(sensor: BleSensorViewModel): string {
+  const parts = [
+    isFiniteNumber(sensor.batteryPct) ? `${sensor.batteryPct}\u00a0%` : null,
+    isFiniteNumber(sensor.batteryVolts)
+      ? withUnit(sensor.batteryVolts, 2, 'V')
+      : null,
+  ].filter((p): p is string => p !== null)
+  return parts.length > 0 ? parts.join(' · ') : DASH
+}
+
+/** The BLE sensors' rows, a temperature in the site's unit. */
+export function toBleSensorRows(
+  sensors: readonly BleSensorViewModel[] | undefined,
+  temperatureUnit: TemperatureUnit = 'C'
+): BleSensorRowVm[] {
+  const unit = temperatureUnitLabel(temperatureUnit)
+  return (sensors ?? []).map(sensor => ({
+    address: sensor.address,
+    temperature: withUnit(
+      isFiniteNumber(sensor.temperature)
+        ? toSiteTemperature(sensor.temperature, temperatureUnit)
+        : null,
+      1,
+      unit
+    ),
+    humidity: withUnit(sensor.humidity, 0, HUMIDITY_UNIT),
+    battery: toBattery(sensor),
+    batteryTone:
+      isFiniteNumber(sensor.batteryPct) &&
+      sensor.batteryPct <= LOW_BATTERY_PCT
+        ? 'warning'
+        : 'neutral',
+    signal: withUnit(sensor.rssiDbm, 0, 'dBm'),
+    heard: toHeard(sensor.ageS),
+  }))
+}
+
 export function toEnvSensorDetailViewModel(
   state: EnvSensorViewModel,
   temperatureUnit: TemperatureUnit = 'C'
@@ -240,6 +308,7 @@ export function toEnvSensorDetailViewModel(
     conditions,
     conditionsSummary: summarise(conditions),
     uplink: state.uplink ? toUplink(state.uplink) : null,
+    bleSensors: toBleSensorRows(state.bleSensors, temperatureUnit),
   }
 }
 

@@ -11,7 +11,7 @@ builds, tools) names this file.
 The definitions themselves live in pack fragments:
 
     features_core.py   NodeScale core sets: node, pwr, tagctl, thrdnet, app
-    features_demo.py   reference application sets: envsns
+    features_demo.py   reference application sets: envsns, blesns
 
 The framework's two (core, demo) are always assembled. Any other pack's
 fragment joins only when registered, before the model is first used:
@@ -270,7 +270,7 @@ def _all_fragments() -> List[Fragment]:
 # Feature-set name -> node.featureMask bit. A set's bit is part of its wire
 # identity, exactly like its key: bit N means the same set on every image, so
 # an image built without some sets keeps every remaining set's bit and leaves
-# gaps. APPEND ONLY -- never move or reuse a position (next free: 13), so
+# gaps. APPEND ONLY -- never move or reuse a position (next free: 14), so
 # every deployed mask keeps its meaning; recorded in the allocation
 # lock, which the gateway's test_allocation_lock cross-checks. By name, not
 # key: two packs may use one key (TheoryOfOps.md 5.3). A core set needs a position;
@@ -288,6 +288,7 @@ FEATURE_SET_POSITIONS: Dict[str, int] = {
     "envsns": 10,  # key 64
     "thrdnet": 11, # key 12
     "app": 12,     # key 13
+    "blesns": 13,  # key 65
 }
 
 RESERVED_PACK_POSITIONS: FrozenSet[int] = frozenset({1, 2, 3, 4, 6, 7, 9})

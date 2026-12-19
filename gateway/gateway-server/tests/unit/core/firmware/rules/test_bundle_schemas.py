@@ -129,8 +129,8 @@ class TestLearning:
 
     def test_a_gateway_without_the_pack_learns_envsns(self, built: dict[str, bytes]) -> None:
         learned = learn_bundle(built["mpy"], core_registry())
-        assert [s.name for s in learned.sets] == ["envsns"]
-        assert learned.sets[0].blob == envsns_blob()
+        assert [s.name for s in learned.sets] == ["blesns", "envsns"]
+        assert learned.sets[1].blob == envsns_blob()
         assert any(n.startswith("tagctl: the compiled core set") for n in learned.notes)
 
     def test_the_source_bundle_teaches_the_same(self, built: dict[str, bytes]) -> None:
@@ -140,7 +140,7 @@ class TestLearning:
 
     def test_spec_hints_ride_in_the_bundle(self, built: dict[str, bytes]) -> None:
         learned = learn_bundle(built["spec"], core_registry())
-        (s,) = learned.sets
+        (s,) = [s for s in learned.sets if s.name == "envsns"]
         assert s.hints["alarms"]["bits"]["4"]["severity"] == "critical"
         assert learned.spec is not None
         assert cbor2.loads(learned.spec) == ENVSNS_SPEC

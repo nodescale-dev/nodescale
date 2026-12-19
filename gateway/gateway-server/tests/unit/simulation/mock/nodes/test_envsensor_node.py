@@ -67,12 +67,12 @@ class TestEnvsnsRoundTrip:
         assert decoded["envsns"]["sensor_ok"] is True
 
     def test_poll_emits_full_envsensor_role(self) -> None:
-        """The role composes envsns + tagctl on top of the always-on node/pwr."""
+        """The role composes envsns + tagctl + blesns on top of the always-on node/pwr."""
         node = EnvSensorNode("env-role-1", drift=False)
 
         decoded = decode_message(asyncio.run(node.handle_fget(None, [])))
 
-        assert {NODE_SET, "pwr", "envsns", "tagctl"} <= set(decoded.keys())
+        assert {NODE_SET, "pwr", "envsns", "tagctl", "blesns"} <= set(decoded.keys())
 
 
 @pytest.mark.unit

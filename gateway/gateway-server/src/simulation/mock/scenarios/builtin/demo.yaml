@@ -25,7 +25,7 @@
 #     `pnpm demo:alarm clear` restores the setpoint.
 #
 # Demo discipline: every node is the `envsensor` template (core baseline —
-# envsns + tagctl + node/pwr). Only core templates may appear here; under the
+# envsns + tagctl + blesns + node/pwr). Only core templates may appear here; under the
 # demo composition NodeFactory fails loud on any other with "Unknown template".
 #
 # Thresholds are per-zone so the fleet reads as deliberately commissioned:

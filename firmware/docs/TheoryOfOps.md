@@ -1539,10 +1539,12 @@ several).
   all of it when the VM restarts. The calls wait in the VM task (2 s at most) for the coprocessor's
   answer and raise `OSError` when it gives none, or when it refuses a request it does not know
   (a coprocessor older than `ble_listen`).
-- `envsensor` (the `envsensor` role: `envsns` and `tagctl`) reports the strongest tags in range
+- `envsensor` (the `envsensor` role: `envsns`, `tagctl` and `blesns`) reports the strongest tags in range
   in `tagctl` while the gateway has `scan_en` set (`tags.py`, `tagsel.py`), and advertises its
   own beacon throughout: prefix `FWP2`, then its main SoC's EUI-64, where asset tags carry
-  the project's tag org ID, `NSAT` ([`EnvSensor.md`](../python/docs/EnvSensor.md)).
+  the project's tag org ID, `NSAT` ([`EnvSensor.md`](../python/docs/EnvSensor.md)). Its role
+  also carries `blesns`, where it reports the BTHome sensors it hears through `listen()`
+  (`blesens.py`, `blesensel.py`, `bthome.py`; EnvSensor.md 2.6).
 - The core has no tag logic and no sensor format; the report formats are the ones above.
 - **On the bench** (a board run, not a host test): with a BTHome v2 sensor in range, an
   application that calls `listen([0xFCD2])` gets windows whose `uuid` is `0xFCD2` and whose
