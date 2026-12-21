@@ -33,6 +33,9 @@ An adapter bundles:
 * ``join_dataset`` — **optional**. A stack whose nodes join with a string the
   owner hands them (Thread's active dataset, which holds the network key)
   returns it, read afresh on each call; any other stack answers ``None``.
+* ``joiner_commissioner``: **optional**. A stack whose border router can admit
+  a new node by its own joining code (Thread's on-mesh commissioner, MeshCoP)
+  returns its ``JoinerCommissioner``; any other stack answers ``None``.
 * ``tx_counter``, ``routed_nodes``, ``running_values`` — **optional** readers
   of what only some border routers keep: a transmit-time counter (the
   TX-wedge detector runs on a mesh whose adapter has one), the routed nodes
@@ -40,9 +43,11 @@ An adapter bundles:
   network name and size the radio runs with (the Wi-SUN card reads them). An
   adapter without one answers ``None``, and nothing that needs it starts.
 
-The contract deliberately does not abstract the data path, commissioning or
-credentials: none of those have a second implementation yet, and a port with one
-implementation only guesses at the second.
+The contract deliberately does not abstract the data path or credentials: neither
+has a second implementation yet, and a port with one implementation only
+guesses at the second. ``JoinerCommissioner`` is the narrow exception, shaped by
+Thread's commissioner alone: add a joiner, remove one, read the commissioner's
+state.
 """
 
 from __future__ import annotations
@@ -55,6 +60,8 @@ from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
     from datetime import datetime
+
+    from pydantic import SecretStr
 
     from src.core.gateway.ports import RCPLogSourcePort, RCPManagerPort
     from src.mesh.border_router.wsbrd_dbus import WisunRunningValues
@@ -368,6 +375,11 @@ class BorderRouterAdapter(ABC):
         return None
 
     @property
+    def joiner_commissioner(self) -> JoinerCommissioner | None:
+        """The border router's commissioner, which admits a new node by its joining code, or ``None``."""
+        return None
+
+    @property
     def tx_counter(self) -> Callable[[], Awaitable[int | None]] | None:
         """A reader of the border router's transmit-time counter, or ``None`` if it keeps none.
 
@@ -419,6 +431,59 @@ class JoinDatasetUnavailableError(Exception):
     def __init__(self, message: str, *, retryable: bool) -> None:
         super().__init__(message)
         self.retryable = retryable
+
+
+#: The commissioner's state: ``disabled`` (not running), ``petitioning`` (asking
+#: the leader to become the network's commissioner), ``active``;
+#: ``unsupported`` when the radio's daemon has no commissioner, and
+#: ``unavailable`` when the radio did not answer.
+CommissionerState = Literal["disabled", "petitioning", "active", "unsupported", "unavailable"]
+
+
+class JoinerCommissioner(ABC):
+    """A border router's commissioner: it admits a node that proves it holds the joining code it was given.
+
+    The joining code is a secret: an implementation sends it to the radio and
+    nowhere else, never in a log line, an exception message or a return value.
+    EUI-64s are 16 lowercase hex digits.
+    """
+
+    @abstractmethod
+    async def state(self) -> CommissionerState:
+        """The commissioner's state now."""
+
+    @abstractmethod
+    async def add_joiner(self, eui64: str, pskd: SecretStr, timeout_s: int) -> None:
+        """Admit the node with factory EUI-64 ``eui64`` and joining code ``pskd`` for ``timeout_s`` seconds.
+
+        Starts the commissioner first when it is not active. Adding a node
+        already pending replaces its code and its window.
+
+        Raises:
+            CommissionerError: it could not be added.
+        """
+
+    @abstractmethod
+    async def remove_joiner(self, eui64: str) -> None:
+        """Stop admitting ``eui64``. A node not pending is not an error.
+
+        Raises:
+            CommissionerError: the radio did not answer.
+        """
+
+
+#: Why a commissioner refused: the radio did not answer (try again); the
+#: border router has no commissioner; the gateway is on no network yet; the
+#: commissioner holds as many joiners as it can.
+CommissionerRefusal = Literal["unavailable", "unsupported", "not_ready", "full"]
+
+
+class CommissionerError(Exception):
+    """The commissioner could not do what was asked. The message is safe to show; it never holds a joining code."""
+
+    def __init__(self, message: str, *, reason: CommissionerRefusal) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def _canonical(address: str) -> str:

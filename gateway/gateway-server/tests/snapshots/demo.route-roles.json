@@ -1175,6 +1175,24 @@
   {
     "in_schema": true,
     "method": "GET",
+    "path": "/api/v1/gateway/meshes/{radio}/joiners",
+    "role": "viewer"
+  },
+  {
+    "in_schema": true,
+    "method": "POST",
+    "path": "/api/v1/gateway/meshes/{radio}/joiners",
+    "role": "operator"
+  },
+  {
+    "in_schema": true,
+    "method": "DELETE",
+    "path": "/api/v1/gateway/meshes/{radio}/joiners/{eui64}",
+    "role": "operator"
+  },
+  {
+    "in_schema": true,
+    "method": "GET",
     "path": "/api/v1/gateway/meshes/{radio}/network",
     "role": "viewer"
   },

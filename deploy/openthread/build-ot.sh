@@ -25,6 +25,16 @@
 #                          tests. The RCP keeps the radio half (channel, power,
 #                          cw, stream); send, repeat and stats run here. Needs
 #                          an RCP built with ot_diags (wp2_mg24_rcp_ot is).
+#   OT_COMMISSIONER        `commissioner ...`: the gateway is the network's
+#                          on-mesh commissioner, so a new node joins with its
+#                          own joining code (PSKd) over MeshCoP and the network
+#                          key never leaves the mesh. On the mesh already, it
+#                          needs no Border Agent; the daemon itself never joins,
+#                          so no OT_JOINER.
+#   joiner entries         16 joiners pending at once, not 2.
+#   CLI input/output log   off: the CLI would otherwise log every command line
+#                          and its answer at debug level, and some carry a
+#                          secret (a joiner's joining code, the active dataset).
 #   OT_POSIX_RCP_HDLC_BUS  the spinel+hdlc+uart radio URL (the RCP on the Pi UART)
 #                          and spinel+hdlc+forkpty (the simulated RCP).
 #   OT_RCP_RESTORATION_MAX_COUNT
@@ -57,6 +67,8 @@ mkdir -p "$out"
 # are escaped by CMake itself and take plain quotes.
 socket_define='-DOPENTHREAD_POSIX_CONFIG_DAEMON_SOCKET_BASENAME=\"/run/openthread/openthread-%s\"'
 host_defines="${socket_define} -DOPENTHREAD_CONFIG_TMF_ADDRESS_CACHE_ENTRIES=1024"
+host_defines+=" -DOPENTHREAD_CONFIG_COMMISSIONER_MAX_JOINER_ENTRIES=16"
+host_defines+=" -DOPENTHREAD_CONFIG_CLI_LOG_INPUT_OUTPUT_ENABLE=0"
 
 common=(
     -GNinja
@@ -77,6 +89,7 @@ case "$target" in
             -DOT_MESH_DIAG=ON \
             -DOT_NETDIAG_CLIENT=ON \
             -DOT_DIAGNOSTIC=ON \
+            -DOT_COMMISSIONER=ON \
             -DOT_POSIX_RCP_HDLC_BUS=ON \
             -DOT_RCP_RESTORATION_MAX_COUNT=2 \
             -DOT_LOG_OUTPUT=PLATFORM_DEFINED \
@@ -93,11 +106,14 @@ case "$target" in
         # diagnostics, as wp2_mg24_rcp_ot does: the entrypoint sets the antenna
         # in diagnostics mode at every start, and against an RCP without them
         # `diag start` answers Done without entering the mode, `diag stop` then
-        # fails, and the daemon refuses `thread start`.
+        # fails, and the daemon refuses `thread start`. The node carries a
+        # joiner, so the sim test can join it with a joining code, as a new
+        # node joins the gateway's commissioner.
         cmake -S . -B build/sim "${common[@]}" \
             -DOT_PLATFORM=simulation \
             -DOT_RCP=ON \
-            -DOT_DIAGNOSTIC=ON
+            -DOT_DIAGNOSTIC=ON \
+            -DOT_JOINER=ON
         ninja -C build/sim ot-rcp ot-cli-ftd
         install -m 0755 build/sim/examples/apps/ncp/ot-rcp build/sim/examples/apps/cli/ot-cli-ftd "$out"/
         ;;

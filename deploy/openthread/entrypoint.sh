@@ -48,6 +48,10 @@
 #                          (ports/wp2/wp2_mg24_rcp_ot/app.c), which keeps it
 #                          across the RCP's own resets.
 #   OT_DAEMON_ARGS         Extra ot-daemon arguments (e.g. "-d 5" for more log).
+#                          At -d 4 and above the commissioner logs a joiner's
+#                          joining code when it adds or removes the joiner and
+#                          when the joiner's session starts or times out; keep
+#                          it lower while any node is added.
 #
 # The network is stored in /var/lib/openthread (a host volume): the first start
 # forms it, every later start restores it, so nodes that joined stay joined.

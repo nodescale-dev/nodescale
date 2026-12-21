@@ -3,11 +3,13 @@
 
 """Gateway mesh and RCP endpoints."""
 
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import ValidationError
 
 from src.api.authz.require import min_role
 from src.api.dependencies import (
@@ -21,9 +23,16 @@ from src.api.dependencies import (
     get_radio_services,
     get_wsbrd_gate,
 )
-from src.api.dependencies.mesh_deps import MESH_NOT_FOUND, mesh_named
+from src.api.dependencies.mesh_deps import (
+    MESH_NOT_FOUND,
+    MESH_OPERATION_UNSUPPORTED,
+    get_thread_joiners,
+    mesh_named,
+)
+from src.api.dependencies.node_deps import get_audit_log_repo
 from src.core.auth.roles import Role
 from src.core.devices.node_queries import get_all_configs
+from src.core.devices.ports import AuditLogRepoPort
 from src.core.devices.schemas.fleet_poll_schedule import FleetPollSchedule, MeshPollSchedule
 from src.core.devices.use_cases.commands.device_actions import reset_all_mesh_stats as reset_all_mesh_stats_fn
 from src.core.gateway.exceptions.gateway_exceptions import (
@@ -33,6 +42,7 @@ from src.core.gateway.exceptions.gateway_exceptions import (
     NewNetworkNeedsConfirmationError,
     RadioServiceRestartError,
 )
+from src.core.gateway.rules.thread_joining import normalize_eui64
 from src.core.gateway.use_cases.commands.border_router_control import (
     increment_pan_version_command,
     increment_rpl_dodag_version_command,
@@ -51,6 +61,10 @@ from src.core.gateway.use_cases.schemas.gateway_schemas import (
     MeshJoinString,
     RCPResetRequest,
     RCPResetResponse,
+    ThreadJoiner,
+    ThreadJoinerAdd,
+    ThreadJoinerList,
+    ThreadJoinerRemoved,
 )
 from src.core.gateway.use_cases.schemas.mesh_config_schemas import (
     MeshConfigList,
@@ -59,13 +73,19 @@ from src.core.gateway.use_cases.schemas.mesh_config_schemas import (
     MeshTuning,
     MeshTuningUpdate,
 )
+from src.core.gateway.use_cases.services.thread_joiners import (
+    JoinersUnsupportedError,
+    Registration,
+    ThreadJoiners,
+)
 from src.core.gateway.use_cases.services.wsbrd_gate import WsbrdGate
 from src.core.shared.clock import now
 from src.infrastructure.config import get_settings
 from src.infrastructure.errors import ApiError
 from src.infrastructure.response.envelope import ApiResponse, envelope
+from src.infrastructure.server.request_context import get_actor
 from src.infrastructure.store import get_store
-from src.mesh.border_router.contract import JoinDatasetUnavailableError
+from src.mesh.border_router.contract import CommissionerError, JoinDatasetUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -208,6 +228,176 @@ async def get_mesh_join_string(
             type_uri="urn:problem-type:no-join-string",
         )
     return envelope(join)
+
+
+_JOINER_ADD_BODY: dict[str, Any] = {
+    "required": True,
+    "content": {"application/json": {"schema": ThreadJoinerAdd.model_json_schema(by_alias=True)}},
+}
+
+
+def _joiners_unsupported(err: JoinersUnsupportedError) -> ApiError:
+    return ApiError(
+        status=409,
+        title="Mesh Operation Unsupported",
+        detail=str(err),
+        type_uri=MESH_OPERATION_UNSUPPORTED,
+    )
+
+
+def _commissioner_refused(err: CommissionerError) -> ApiError:
+    return ApiError(
+        status=503 if err.reason == "unavailable" else 409,
+        title="Commissioner Refused",
+        detail=str(err),
+        type_uri=f"urn:problem-type:commissioner-{err.reason.replace('_', '-')}",
+    )
+
+
+async def _joiner_add_body(request: Request) -> ThreadJoinerAdd:
+    """The body, read and checked here rather than by FastAPI, so no error carries the joining code.
+
+    FastAPI's own validation error holds the request's input, and the error
+    record keeps its text; these errors carry each field's name and rule only.
+    """
+    try:
+        raw = json.loads(await request.body())
+        return ThreadJoinerAdd.model_validate(raw)
+    except ValidationError as exc:
+        errors = [
+            {
+                "field": ".".join(str(part) for part in error["loc"]) or "body",
+                "message": error["msg"],
+                "type": error["type"],
+            }
+            for error in exc.errors(include_url=False, include_context=False, include_input=False)
+        ]
+    except ValueError:
+        errors = [{"field": "body", "message": "The body is not JSON.", "type": "json_invalid"}]
+    raise ApiError(
+        status=422,
+        title="Validation Error",
+        detail="Request validation failed",
+        type_uri="urn:problem-type:validation-error",
+        errors=errors,
+    )
+
+
+def _registrations(mesh_service: Any) -> list[Registration]:
+    return [
+        Registration(
+            mesh_id=twin.mesh_id,
+            link_mac=twin.link_mac,
+            device_id=twin.mac,
+            last_registration_at=twin.last_registration_at,
+        )
+        for twin in mesh_service.get_discovered_nodes()
+    ]
+
+
+@router.post(
+    "/meshes/{radio}/joiners",
+    response_model=ApiResponse[ThreadJoiner],
+    status_code=201,
+    dependencies=[min_role(Role.OPERATOR)],
+    openapi_extra={"requestBody": _JOINER_ADD_BODY},
+)
+async def add_thread_joiner(
+    radio: str,
+    request: Request,
+    meshes: Any = Depends(get_meshes),
+    joiners: ThreadJoiners = Depends(get_thread_joiners),
+    audit_log_repo: AuditLogRepoPort = Depends(get_audit_log_repo),
+) -> ApiResponse[ThreadJoiner]:
+    """Have a Thread mesh's commissioner admit one new node, by its factory EUI-64 and joining code.
+
+    The node then joins with ``joiner start <code>`` over MeshCoP: it proves it
+    holds the code, and the network key reaches it over the mesh, never through
+    the console. The commissioner is started first when it is not running. The
+    joining code is a secret: it goes to the radio and nowhere else, not into a
+    response, a log line, the audit record or an error. Adding a node already on
+    the list replaces its code and window.
+
+    404 when the radio runs no mesh; 409 ``mesh-operation-unsupported`` when its
+    mesh is not Thread; 409 when the commissioner cannot take the node (no
+    commissioner in the radio's image, no network yet, its table full); 503 when
+    the radio does not answer.
+    """
+    mesh = mesh_named(meshes, radio)
+    body = await _joiner_add_body(request)
+    try:
+        joiner = await joiners.add(mesh, body.eui64, body.pskd, body.timeout_s)
+    except JoinersUnsupportedError as err:
+        raise _joiners_unsupported(err) from None
+    except CommissionerError as err:
+        raise _commissioner_refused(err) from None
+    actor = get_actor()
+    audit_log_repo.write(
+        action="add_thread_joiner",
+        target=joiner.eui64,
+        user=actor,
+        details={"mesh": radio, "timeout_s": body.timeout_s},
+    )
+    log.info("Thread joiner %s added on the %s mesh by %s for %d s", joiner.eui64, radio, actor, body.timeout_s)
+    return envelope(joiner)
+
+
+@router.get(
+    "/meshes/{radio}/joiners", response_model=ApiResponse[ThreadJoinerList], dependencies=[min_role(Role.VIEWER)]
+)
+async def list_thread_joiners(
+    radio: str,
+    meshes: Any = Depends(get_meshes),
+    joiners: ThreadJoiners = Depends(get_thread_joiners),
+    mesh_service: Any = Depends(get_mesh_service),
+) -> ApiResponse[ThreadJoinerList]:
+    """The nodes this gateway asked a Thread mesh's commissioner to admit since it started, and whether each joined.
+
+    A node has joined once a node registers with the gateway on this mesh from
+    the EUI-64 it was added with, after it was added. Kept in memory: a restart
+    of the gateway forgets the list, and a restart of the radio stops the
+    commissioner (``commissioner`` reads ``disabled``), so a pending node must
+    be added again. An expired node stays on the list for an hour. No joining
+    code is in it, so a viewer may read it, like this router's other reads.
+    """
+    mesh = mesh_named(meshes, radio)
+    try:
+        listed = await joiners.list(mesh, _registrations(mesh_service))
+    except JoinersUnsupportedError as err:
+        raise _joiners_unsupported(err) from None
+    return envelope(listed)
+
+
+@router.delete(
+    "/meshes/{radio}/joiners/{eui64}",
+    response_model=ApiResponse[ThreadJoinerRemoved],
+    dependencies=[min_role(Role.OPERATOR)],
+)
+async def remove_thread_joiner(
+    radio: str,
+    eui64: str,
+    meshes: Any = Depends(get_meshes),
+    joiners: ThreadJoiners = Depends(get_thread_joiners),
+    audit_log_repo: AuditLogRepoPort = Depends(get_audit_log_repo),
+) -> ApiResponse[ThreadJoinerRemoved]:
+    """Stop admitting a node, and take it off the list. A node the commissioner no longer holds is not an error."""
+    mesh = mesh_named(meshes, radio)
+    try:
+        normalized = normalize_eui64(eui64)
+    except ValueError as err:
+        raise ApiError(
+            status=422, title="Invalid EUI-64", detail=str(err), type_uri="urn:problem-type:validation-error"
+        ) from None
+    try:
+        listed = await joiners.remove(mesh, normalized)
+    except JoinersUnsupportedError as err:
+        raise _joiners_unsupported(err) from None
+    except CommissionerError as err:
+        raise _commissioner_refused(err) from None
+    actor = get_actor()
+    audit_log_repo.write(action="remove_thread_joiner", target=normalized, user=actor, details={"mesh": radio})
+    log.info("Thread joiner %s removed on the %s mesh by %s", normalized, radio, actor)
+    return envelope(ThreadJoinerRemoved(mesh=radio, eui64=normalized, was_listed=listed))
 
 
 @router.post(

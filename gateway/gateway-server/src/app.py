@@ -2019,6 +2019,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: C901
         from src.core.gateway.use_cases.services.wsbrd_gate import WsbrdGate
 
         app.state.wsbrd_gate = WsbrdGate()
+        # The nodes each Thread mesh's commissioner was asked to admit, kept in
+        # memory for the console's list; never their joining codes.
+        from src.core.gateway.use_cases.services.thread_joiners import ThreadJoiners
+
+        app.state.thread_joiners = ThreadJoiners()
         # Alarm catalog: the per-feature-set alarm-vocabulary seam. Registered here
         # at composition (a single explicit site); the alarm engine reads its own
         # built-in default, so this exposes the composed catalog for pack-aware

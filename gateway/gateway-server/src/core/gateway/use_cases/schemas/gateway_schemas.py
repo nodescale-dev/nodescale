@@ -7,8 +7,15 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, Optional
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 
+from src.core.gateway.rules.thread_joining import (
+    JOINER_TIMEOUT_DEFAULT_S,
+    JOINER_TIMEOUT_MAX_S,
+    JOINER_TIMEOUT_MIN_S,
+    normalize_eui64,
+    normalize_pskd,
+)
 from src.core.gateway.rules.wsbrd_conf import is_valid_network_name
 from src.core.shared.schemas.camel_model import CamelModel
 
@@ -475,6 +482,80 @@ class MeshJoinString(CamelModel):
     mesh: str = Field(..., description="The radio whose mesh this is")
     join_string: str = Field(..., description="The active dataset, as hex. Holds the network key.")
     commands: list[str] = Field(..., description="What to type on each node's console, in order")
+
+
+class ThreadJoinerAdd(CamelModel):
+    """A new node for the Thread mesh's commissioner to admit, by its EUI-64 and joining code.
+
+    The joining code is a secret: it goes to the radio and nowhere else, and
+    no response, log line or record carries it.
+    """
+
+    eui64: str = Field(..., description="The node's Thread factory EUI-64: 16 hex digits")
+    pskd: SecretStr = Field(
+        ...,
+        description=(
+            "The node's joining code (Thread PSKd): 6 to 32 characters, A to Z and 0 to 9 without I, O, Q "
+            "or Z; lower case is taken as upper case"
+        ),
+    )
+    timeout_s: int = Field(
+        JOINER_TIMEOUT_DEFAULT_S,
+        ge=JOINER_TIMEOUT_MIN_S,
+        le=JOINER_TIMEOUT_MAX_S,
+        description="How many seconds the node is admitted for",
+    )
+
+    @field_validator("eui64")
+    @classmethod
+    def _eui64(cls, value: str) -> str:
+        return normalize_eui64(value)
+
+    @field_validator("pskd")
+    @classmethod
+    def _pskd(cls, value: SecretStr) -> SecretStr:
+        return SecretStr(normalize_pskd(value.get_secret_value()))
+
+
+ThreadJoinerState = Literal["pending", "joined", "expired"]
+
+
+class ThreadJoiner(CamelModel):
+    """A node this gateway's commissioner was told to admit. Never its joining code."""
+
+    eui64: str = Field(..., description="The node's Thread factory EUI-64: 16 lowercase hex digits")
+    added_at: datetime = Field(..., description="When it was added")
+    expires_at: datetime = Field(..., description="When the commissioner stops admitting it")
+    state: ThreadJoinerState = Field(
+        ...,
+        description=(
+            "joined: a node with this EUI-64 has registered with the gateway on this mesh since it was added; "
+            "expired: its window ended first; pending: neither yet"
+        ),
+    )
+    device_id: Optional[str] = Field(None, description="The joined node's device id, once it has joined")
+
+
+class ThreadJoinerList(CamelModel):
+    """The nodes this gateway added to a Thread mesh's commissioner since it started, and the commissioner's state."""
+
+    mesh: str = Field(..., description="The radio whose mesh this is")
+    commissioner: Literal["disabled", "petitioning", "active", "unsupported", "unavailable"] = Field(
+        ...,
+        description=(
+            "The commissioner's state. A pending node is admitted only while it is active: after a restart of the "
+            "radio it is disabled, and the node must be added again"
+        ),
+    )
+    joiners: list[ThreadJoiner] = Field(..., description="Most recently added first")
+
+
+class ThreadJoinerRemoved(CamelModel):
+    """A node the commissioner no longer admits."""
+
+    mesh: str = Field(..., description="The radio whose mesh this is")
+    eui64: str = Field(..., description="The node's Thread factory EUI-64: 16 lowercase hex digits")
+    was_listed: bool = Field(..., description="Whether it was on this gateway's list")
 
 
 class BorderRouterActionResponse(CamelModel):

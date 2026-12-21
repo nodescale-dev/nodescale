@@ -166,6 +166,93 @@ def test_one_command_line_at_a_time() -> None:
         client.run_sync("state\nfactoryreset")
 
 
+def test_commissioner_events_are_taken_out_of_the_answer_and_reported() -> None:
+    """The daemon writes them when they happen, so they land in whichever answer is read next."""
+    events: list[str] = []
+    session_script: dict[str, list[bytes | type[TimeoutError]]] = {
+        "state": [b"Commissioner: Joiner start 2a3b4c5d6e7f8091\r\n> leader\r\n", b"Commissioner: active\r\nDone\r\n"]
+    }
+    session = FakeSession(session_script, [])
+    client = OtCtlClient("x", connect=lambda: session, on_event=events.append)
+    assert client.run_sync("state").lines == ("leader",)
+    assert events == ["Commissioner: Joiner start 2a3b4c5d6e7f8091", "Commissioner: active"]
+
+
+def test_an_event_split_across_reads_is_read_whole_by_the_next_command() -> None:
+    """The daemon writes one event line in several writes; part may follow a Done in the same read."""
+    events: list[str] = []
+    session_script: dict[str, list[bytes | type[TimeoutError]]] = {
+        "commissioner start": [b"Done\r\n> Commissioner: Joiner connect 2a3b"],
+        "commissioner state": [b"4c5d6e7f8091\r\n> Commissioner: active", b"\r\nactive\r\nDone\r\n"],
+    }
+    session = FakeSession(session_script, [])
+    client = OtCtlClient("x", connect=lambda: session, on_event=events.append)
+    assert client.run_sync("commissioner start").ok
+    assert client.run_sync("commissioner state").lines == ("active",)
+    assert events == ["Commissioner: Joiner connect 2a3b4c5d6e7f8091", "Commissioner: active"]
+
+
+def test_an_event_after_done_in_the_same_read_is_reported() -> None:
+    events: list[str] = []
+    session_script: dict[str, list[bytes | type[TimeoutError]]] = {
+        "state": [b"leader\r\nDone\r\nCommissioner: Joiner end 2a3b4c5d6e7f8091\r\n"],
+        "channel": [b"25\r\nDone\r\n"],
+    }
+    session = FakeSession(session_script, [])
+    client = OtCtlClient("x", connect=lambda: session, on_event=events.append)
+    assert client.run_sync("state").lines == ("leader",)
+    assert client.run_sync("channel").lines == ("25",)
+    assert events == ["Commissioner: Joiner end 2a3b4c5d6e7f8091"]
+
+
+def test_commissioner_events_are_logged_by_default(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    client, _, _ = _client({"state": [b"Commissioner: Joiner end 2a3b4c5d6e7f8091\r\nleader\r\nDone\r\n"]})
+    assert client.run_sync("state").lines == ("leader",)
+    assert "Commissioner: Joiner end 2a3b4c5d6e7f8091" in caplog.text
+
+
+SECRET_COMMAND = "commissioner joiner add 18b4300000000002 J01NME 600"
+REDACTED = "commissioner joiner add 18b4300000000002 <joining code> 600"
+
+
+def test_a_redacted_command_is_sent_as_is_and_named_by_its_redacted_text() -> None:
+    client, log, _ = _client({SECRET_COMMAND: [b"Error 7: InvalidArgs\r\n"]})
+    response = client.run_sync(SECRET_COMMAND, redacted=REDACTED)
+    assert log == [SECRET_COMMAND]
+    assert response.command == REDACTED
+    with pytest.raises(OtCtlCommandError) as raised:
+        response.raise_for_error()
+    assert "J01NME" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("sessions", "error"),
+    [
+        (({SECRET_COMMAND: [TimeoutError]},), OtCtlTimeoutError),
+        (({SECRET_COMMAND: [b""]}, {SECRET_COMMAND: [b""]}), OtCtlUnavailableError),
+        (({SECRET_COMMAND: [b"partial", b""]},), OtCtlUnavailableError),
+    ],
+)
+def test_no_error_names_a_redacted_command_as_sent(sessions: tuple[dict, ...], error: type[Exception]) -> None:
+    client, _, _ = _client(*sessions)
+    with pytest.raises(error) as raised:
+        client.run_sync(SECRET_COMMAND, timeout=0.05, redacted=REDACTED)
+    assert "J01NME" not in str(raised.value)
+    assert "<joining code>" in str(raised.value)
+
+
+def test_a_busy_session_does_not_name_a_redacted_command() -> None:
+    client, _, _ = _client({})
+    client._lock.acquire()
+    try:
+        with pytest.raises(OtCtlBusyError) as raised:
+            client.run_sync(SECRET_COMMAND, lock_timeout=0.01, redacted=REDACTED)
+    finally:
+        client._lock.release()
+    assert "J01NME" not in str(raised.value)
+
+
 def test_a_busy_session_is_reported_to_a_caller_that_will_not_wait() -> None:
     client, _, _ = _client({"state": [b"leader\r\nDone\r\n"]})
     client._lock.acquire()

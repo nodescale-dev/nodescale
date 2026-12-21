@@ -1,7 +1,7 @@
 {
   "act_script_version": 1,
   "artifact_sha256": {
-    "api_corpus": "c7b86d30f20cdad2e8e2303b38e62caa95a2fd4e6c61f7650b13246ef6c3c156",
+    "api_corpus": "6222000e3865405bc30d0fe67546658f3b65082fa52ac4e65af77067df35ef54",
     "db_end_state": "1e00f6d8b13fb759808bc775e98a04d510ec4924d13714d8ded934f2b70c4bff"
   },
   "captured_at": "2026-11-24T02:17:45.202692+00:00",
@@ -40,7 +40,7 @@
       "note": "The demo pack gains the blesns set (key 65, enable-mask position 13): the BTHome sensors an environmental sensor hears, with a temperature, humidity, battery level and voltage, signal and age for each, three settings kept across restarts (listen_en, sens_timeout, rssi_thresh) and an alarm quartet. The envsensor role carries it, and each mock environmental sensor reports three simulated sensors from a random stream of its own. In api_corpus, each environmental sensor's schema, properties and settings routes carry the set with its labels from the demo spec, its feature mask gains bit 13, and its device view model gains bleSensors; the demo pack's agent topics on /api/v1/facts/packs gain ble-sensors. In db_end_state each environmental sensor's feature mask and feature data carry the set, and it gains a settings row for each of the three settings, captured from the node's report as synced at its default. The demo's envsns readings, positions and alarms do not move."
     }
   ],
-  "openapi_snapshot_sha256": "50e5e24e6d7114b194c0a7b2207cc655c454c95c59edd4835f14769ed48beb76",
+  "openapi_snapshot_sha256": "c392c072344d4bb75071fd393f04d19f0e2784b93175e6c9e14366ed9fd0f9d7",
   "platform": {
     "cc": "cc (Debian 14.2.0-19) 14.2.0",
     "cmake": null,

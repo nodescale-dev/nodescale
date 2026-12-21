@@ -9,5 +9,9 @@ export { MeshSettings } from './ui/mesh-settings'
 
 // Every module in this group, so the barrel is the group's whole surface.
 export * from './api/mesh-settings.mutations'
+export * from './api/thread-joiners.queries'
 export * from './model/mesh-settings.presenters'
+export * from './model/thread-joiners.presenters'
+export * from './ui/action-row'
 export * from './ui/mesh-settings'
+export * from './ui/thread-joiners'

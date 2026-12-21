@@ -1,0 +1,1 @@
+A Thread gateway admits a new node by the node's EUI-64 and joining code (Add node in the console's mesh settings, or `/api/v1/gateway/meshes/{radio}/joiners`): it is the network's commissioner, so the node joins over the mesh and the network key never leaves it.

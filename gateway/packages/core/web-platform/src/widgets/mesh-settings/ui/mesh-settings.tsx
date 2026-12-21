@@ -12,7 +12,8 @@
  * the mesh's tuning (the gateway's polling, the same for every protocol),
  * saved and applied at once; and the RCP's status, with the restart that
  * recovers a mesh that stopped answering, changing no settings; on a Thread
- * mesh, for an owner, the join string a node joins it with. Each form has
+ * mesh, the nodes its commissioner admits by joining code (Add node, for an
+ * operator), and the join string a node joins it with. Each form has
  * a Cancel that puts back what is saved. A radio that is off still has a card,
  * so it can be turned on here. A radio running a protocol with no platform
  * mesh (one a module adds) shows the protocol select and its antenna only:
@@ -117,6 +118,8 @@ import {
   type WisunSize,
 } from '../model/mesh-settings.presenters'
 import styles from './mesh-settings.module.css'
+import { ActionRow } from './action-row'
+import { ThreadJoiners } from './thread-joiners'
 
 // Fields pair up only from 62em: on a tablet held upright the card is too
 // narrow for two descriptions side by side, and a select's value (Network
@@ -289,6 +292,12 @@ function MeshRadioCard({
           <>
             <Divider />
             <RadioStatus radio={mesh.radio} protocolLabel={vm.title} />
+          </>
+        )}
+        {vm.runningLabel !== 'Off' && mesh.protocol === 'thread' && (
+          <>
+            <Divider />
+            <ThreadJoiners radio={mesh.radio} />
           </>
         )}
         {mayReadJoinString && mesh.protocol === 'thread' && (
@@ -1120,33 +1129,6 @@ function JoinString({
         )}
       </ActionRow>
     </Stack>
-  )
-}
-
-/**
- * A card's buttons, right-aligned, with what they do said beneath them. On a
- * phone they stack full width with the primary action (the last child) on top.
- */
-function ActionRow({
-  note,
-  single = false,
-  children,
-}: {
-  readonly note: string
-  /**
-   * One action that is not a form's save: it keeps its own width at the
-   * right edge on a phone, where a form's buttons stretch full width.
-   */
-  readonly single?: boolean
-  readonly children: React.ReactNode
-}): React.ReactElement {
-  return (
-    <div className={single ? styles.singleActionRow : styles.actionRow}>
-      <div className={styles.buttons}>{children}</div>
-      <Text size="xs" c="dimmed" className={styles.note}>
-        {note}
-      </Text>
-    </div>
   )
 }
 

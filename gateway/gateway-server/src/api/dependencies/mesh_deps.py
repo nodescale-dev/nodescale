@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import Depends, Request
 
 from src.api.dependencies._resolver import _resolve_from_state
+from src.core.gateway.use_cases.services.thread_joiners import ThreadJoiners
 from src.infrastructure.errors import ApiError
 
 MESH_NOT_FOUND = "urn:problem-type:mesh-not-found"
@@ -27,6 +28,15 @@ async def get_meshes(request: Request) -> Any:
         ApiError: If the mesh service is not initialized.
     """
     return _resolve_from_state(request, "meshes", tuple)
+
+
+def get_thread_joiners(request: Request) -> ThreadJoiners:
+    """Get the nodes each Thread mesh's commissioner was asked to admit (``ThreadJoiners``) from app.state.
+
+    Raises:
+        ApiError: If it is not initialized.
+    """
+    return _resolve_from_state(request, "thread_joiners", ThreadJoiners)
 
 
 def mesh_named(meshes: Any, mesh_id: str) -> Any:

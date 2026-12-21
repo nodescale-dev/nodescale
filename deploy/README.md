@@ -235,6 +235,29 @@ again), and its `Thread started on channel N` line is the channel the daemon hol
 socket opens to gateway-server only once Thread has started: ot-daemon serves one session at a
 time, and gateway-server's polls would cut the forming commands short.
 
+**Adding a Thread node by its joining code.** The gateway is its network's on-mesh commissioner
+(Thread MeshCoP), so a new node can join without the network key ever leaving the mesh: an
+operator gives the gateway the node's factory EUI-64 and its joining code (PSKd: 6 to 32
+characters, A to Z and 0 to 9 without I, O, Q or Z), from the console's mesh settings (Add node)
+or the API, and the node, started as a Thread joiner with the same code within the window, proves
+it holds the code and is handed the network's credentials over the mesh.
+
+| Route | Role | What it does |
+|---|---|---|
+| `POST /api/v1/gateway/meshes/{radio}/joiners` | operator | `{"eui64", "pskd", "timeout_s"}` (default 600 s, 30 to 3600): starts the commissioner if it is not running, then admits the node for the window |
+| `GET /api/v1/gateway/meshes/{radio}/joiners` | viewer | The nodes added since the gateway started, each `pending`, `joined` or `expired`, and the commissioner's state |
+| `DELETE /api/v1/gateway/meshes/{radio}/joiners/{eui64}` | operator | Stops admitting the node |
+
+A node has joined once it registers with the gateway on that mesh from the EUI-64 it was added
+with. The list is in gateway-server's memory: a restart of the radio service stops the
+commissioner (the list's `commissioner` reads `disabled`), and a node still pending must be added again.
+The joining code goes to ot-daemon and nowhere else: no answer, log line, audit record or error
+carries it, and the image's ot-daemon is built without its CLI log. ot-daemon's own commissioner
+logs a joiner's code, at log level 4 (info) and above, whenever it adds or removes the joiner (its
+window ending included) and when the joiner's session starts or times out. That level is off
+unless `OT_DAEMON_ARGS` raises it (`-d 4`); keep it below 4 while any node is added. Each node is added
+by its own EUI-64, never as any joiner (`*`), and up to 16 wait at once.
+
 **Zigbee.** Zigbee runs with no mesh of the gateway's: Zigbee2MQTT drives the coordinator, and
 the zigbee pack's API and console page read its devices over MQTT
 ([`packs/zigbee/README.md`](../packs/zigbee/README.md)). Add `zigbee/compose.zigbee.yml`, copy

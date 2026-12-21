@@ -6,7 +6,7 @@
  * per radio, a save that sends what the form says, and the question a new
  * network asks before it strands the radio's nodes.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { ModalsProvider } from '@mantine/modals'
 import type { ReactNode } from 'react'
@@ -41,8 +41,28 @@ vi.mock('../../../shared/api/generated/route-roles.gen', () => ({
     'POST /api/v1/gateway/meshes/{radio}/rcp/reset': 'owner',
     'GET /api/v1/gateway/meshes/{radio}/join-string': 'owner',
     'POST /api/v1/gateway/reset-all-mesh-stats': 'owner',
+    'GET /api/v1/gateway/meshes/{radio}/joiners': 'viewer',
+    'POST /api/v1/gateway/meshes/{radio}/joiners': 'operator',
+    'DELETE /api/v1/gateway/meshes/{radio}/joiners/{eui64}': 'operator',
   },
 }))
+
+// A running Thread card lists its joining nodes (`thread-joiners.test.tsx`
+// covers them); here the gateway has none.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        meta: { requestId: 'r', timestamp: '2026-12-21T15:00:00Z' },
+        data: { mesh: '2p4ghz', commissioner: 'active', joiners: [] },
+      }),
+    }))
+  )
+})
 
 function signInAs(role: Role): void {
   useAuthStore.setState({
@@ -54,6 +74,7 @@ function signInAs(role: Role): void {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   useAuthStore.setState({ user: null, isAuthenticated: false })
 })
 
@@ -713,6 +734,7 @@ describe('by role', () => {
     'Recover radio…',
     'Reset mesh statistics',
     'Show join string…',
+    'Add node…',
   ]
 
   it('shows a viewer the settings, disabled, and none of the actions', async () => {

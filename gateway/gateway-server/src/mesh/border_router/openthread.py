@@ -35,6 +35,10 @@ need is the ``/64`` of the gateway's own ML-EID. The network key enters this
 process only when an owner asks for the join string (``join_dataset``): read
 from the daemon for that one answer, never cached, never logged.
 
+**Admitting a node.** The gateway is also the network's on-mesh commissioner
+(``ot_commissioner``): an operator gives a new node's EUI-64 and joining code,
+and the node joins over MeshCoP without the network key ever leaving the mesh.
+
 **The radio.** Health is the Thread role (``state``): attached is up, detached
 or disabled is down. A restart is chosen the way wsbrd's is: where the gateway
 runs as a container beside the radio's (the deployment), the ``openthread``
@@ -61,6 +65,7 @@ from src.mesh.border_router.contract import (
     MeshGraph,
 )
 from src.mesh.border_router.graph_client import GraphTopologyClient
+from src.mesh.border_router.ot_commissioner import OtJoinerCommissioner
 from src.mesh.border_router.ot_ctl import (
     DEFAULT_OT_CTL_SOCKET,
     OtCtlBusyError,
@@ -89,7 +94,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from src.core.gateway.ports import RCPLogSourcePort, RCPManagerPort
-    from src.mesh.border_router.contract import TopologyMode
+    from src.mesh.border_router.contract import JoinerCommissioner, TopologyMode
     from src.mesh.border_router.node_reports import NodeUplinkReport
     from src.mesh.topology_client import TopologyClient
 
@@ -449,6 +454,7 @@ class OpenThreadBorderRouterAdapter(BorderRouterAdapter):
     ) -> None:
         self._ctl = ctl if ctl is not None else OtCtlClient(ctl_socket)
         self._mesh = OpenThreadMesh(self._ctl, sweep_max_age_s=sweep_max_age_s, node_reports=node_reports)
+        self._commissioner = OtJoinerCommissioner(self._ctl)
         self._topology = GraphTopologyClient(self.get_topology, on_close=self._close_session)
         self._container_name = container_name
         self._rcp_reset_command = tuple(rcp_reset_command)
@@ -493,6 +499,11 @@ class OpenThreadBorderRouterAdapter(BorderRouterAdapter):
             raise JoinDatasetUnavailableError(
                 "The Thread radio did not answer. Try again in a minute.", retryable=True
             ) from None
+
+    @property
+    def joiner_commissioner(self) -> JoinerCommissioner:
+        """The gateway as the network's on-mesh commissioner (``ot_commissioner``)."""
+        return self._commissioner
 
     def create_rcp_manager(self, force_container: bool | None = None) -> RCPManagerPort:
         from src.infrastructure.rcp.factory import is_running_in_docker

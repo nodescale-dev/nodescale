@@ -3206,6 +3206,54 @@
         "title": "ApiResponse[TemperatureTrendsResponseFlat]",
         "type": "object"
       },
+      "ApiResponse_ThreadJoinerList_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ThreadJoinerList"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "ApiResponse[ThreadJoinerList]",
+        "type": "object"
+      },
+      "ApiResponse_ThreadJoinerRemoved_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ThreadJoinerRemoved"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "ApiResponse[ThreadJoinerRemoved]",
+        "type": "object"
+      },
+      "ApiResponse_ThreadJoiner_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ThreadJoiner"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "ApiResponse[ThreadJoiner]",
+        "type": "object"
+      },
       "ApiResponse_TopologyResponse_": {
         "properties": {
           "data": {
@@ -19478,6 +19526,123 @@
         "title": "TemperatureTrendsResponseFlat",
         "type": "object"
       },
+      "ThreadJoiner": {
+        "description": "A node this gateway's commissioner was told to admit. Never its joining code.",
+        "properties": {
+          "addedAt": {
+            "description": "When it was added",
+            "format": "date-time",
+            "title": "Addedat",
+            "type": "string"
+          },
+          "deviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The joined node's device id, once it has joined",
+            "title": "Deviceid"
+          },
+          "eui64": {
+            "description": "The node's Thread factory EUI-64: 16 lowercase hex digits",
+            "title": "Eui64",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "When the commissioner stops admitting it",
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "state": {
+            "description": "joined: a node with this EUI-64 has registered with the gateway on this mesh since it was added; expired: its window ended first; pending: neither yet",
+            "enum": [
+              "pending",
+              "joined",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "addedAt",
+          "deviceId",
+          "eui64",
+          "expiresAt",
+          "state"
+        ],
+        "title": "ThreadJoiner",
+        "type": "object"
+      },
+      "ThreadJoinerList": {
+        "description": "The nodes this gateway added to a Thread mesh's commissioner since it started, and the commissioner's state.",
+        "properties": {
+          "commissioner": {
+            "description": "The commissioner's state. A pending node is admitted only while it is active: after a restart of the radio it is disabled, and the node must be added again",
+            "enum": [
+              "disabled",
+              "petitioning",
+              "active",
+              "unsupported",
+              "unavailable"
+            ],
+            "title": "Commissioner",
+            "type": "string"
+          },
+          "joiners": {
+            "description": "Most recently added first",
+            "items": {
+              "$ref": "#/components/schemas/ThreadJoiner"
+            },
+            "title": "Joiners",
+            "type": "array"
+          },
+          "mesh": {
+            "description": "The radio whose mesh this is",
+            "title": "Mesh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commissioner",
+          "joiners",
+          "mesh"
+        ],
+        "title": "ThreadJoinerList",
+        "type": "object"
+      },
+      "ThreadJoinerRemoved": {
+        "description": "A node the commissioner no longer admits.",
+        "properties": {
+          "eui64": {
+            "description": "The node's Thread factory EUI-64: 16 lowercase hex digits",
+            "title": "Eui64",
+            "type": "string"
+          },
+          "mesh": {
+            "description": "The radio whose mesh this is",
+            "title": "Mesh",
+            "type": "string"
+          },
+          "wasListed": {
+            "description": "Whether it was on this gateway's list",
+            "title": "Waslisted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "eui64",
+          "mesh",
+          "wasListed"
+        ],
+        "title": "ThreadJoinerRemoved",
+        "type": "object"
+      },
       "ThreadSettings": {
         "description": "A Thread network, as the radio's service (ot-daemon) forms it. The network key is never shown.",
         "properties": {
@@ -27396,6 +27561,183 @@
           }
         },
         "summary": "Get Mesh Join String",
+        "tags": [
+          "Gateway"
+        ],
+        "x-min-role": "operator"
+      }
+    },
+    "/api/v1/gateway/meshes/{radio}/joiners": {
+      "get": {
+        "description": "The nodes this gateway asked a Thread mesh's commissioner to admit since it started, and whether each joined.\n\nA node has joined once a node registers with the gateway on this mesh from\nthe EUI-64 it was added with, after it was added. Kept in memory: a restart\nof the gateway forgets the list, and a restart of the radio stops the\ncommissioner (``commissioner`` reads ``disabled``), so a pending node must\nbe added again. An expired node stays on the list for an hour. No joining\ncode is in it, so a viewer may read it, like this router's other reads.",
+        "operationId": "list_thread_joiners_api_v1_gateway_meshes__radio__joiners_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "radio",
+            "required": true,
+            "schema": {
+              "title": "Radio",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ThreadJoinerList_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Thread Joiners",
+        "tags": [
+          "Gateway"
+        ],
+        "x-min-role": "viewer"
+      },
+      "post": {
+        "description": "Have a Thread mesh's commissioner admit one new node, by its factory EUI-64 and joining code.\n\nThe node then joins with ``joiner start <code>`` over MeshCoP: it proves it\nholds the code, and the network key reaches it over the mesh, never through\nthe console. The commissioner is started first when it is not running. The\njoining code is a secret: it goes to the radio and nowhere else, not into a\nresponse, a log line, the audit record or an error. Adding a node already on\nthe list replaces its code and window.\n\n404 when the radio runs no mesh; 409 ``mesh-operation-unsupported`` when its\nmesh is not Thread; 409 when the commissioner cannot take the node (no\ncommissioner in the radio's image, no network yet, its table full); 503 when\nthe radio does not answer.",
+        "operationId": "add_thread_joiner_api_v1_gateway_meshes__radio__joiners_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "radio",
+            "required": true,
+            "schema": {
+              "title": "Radio",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "A new node for the Thread mesh's commissioner to admit, by its EUI-64 and joining code.\n\nThe joining code is a secret: it goes to the radio and nowhere else, and\nno response, log line or record carries it.",
+                "properties": {
+                  "eui64": {
+                    "description": "The node's Thread factory EUI-64: 16 hex digits",
+                    "title": "Eui64",
+                    "type": "string"
+                  },
+                  "pskd": {
+                    "description": "The node's joining code (Thread PSKd): 6 to 32 characters, A to Z and 0 to 9 without I, O, Q or Z; lower case is taken as upper case",
+                    "format": "password",
+                    "title": "Pskd",
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "timeoutS": {
+                    "default": 600,
+                    "description": "How many seconds the node is admitted for",
+                    "maximum": 3600,
+                    "minimum": 30,
+                    "title": "Timeouts",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eui64",
+                  "pskd"
+                ],
+                "title": "ThreadJoinerAdd",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ThreadJoiner_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Thread Joiner",
+        "tags": [
+          "Gateway"
+        ],
+        "x-min-role": "operator"
+      }
+    },
+    "/api/v1/gateway/meshes/{radio}/joiners/{eui64}": {
+      "delete": {
+        "description": "Stop admitting a node, and take it off the list. A node the commissioner no longer holds is not an error.",
+        "operationId": "remove_thread_joiner_api_v1_gateway_meshes__radio__joiners__eui64__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "radio",
+            "required": true,
+            "schema": {
+              "title": "Radio",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "eui64",
+            "required": true,
+            "schema": {
+              "title": "Eui64",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ThreadJoinerRemoved_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Thread Joiner",
         "tags": [
           "Gateway"
         ],
