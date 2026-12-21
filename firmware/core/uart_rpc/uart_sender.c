@@ -6,6 +6,7 @@
 #include "cobs.h"
 #include "uart_hal.h"
 #include "uart_rpc.h"   // the sizes (UART_RPC_SIZES)
+#include "../secure_zero.h"
 
 // The frame of uart_frame.h, written out here rather than
 // through uart_frame_encode(): the framing must not change, since existing
@@ -37,5 +38,9 @@ void uart_send_packet(uart_hal_handle_t uart_handle, uint8_t *payload, size_t le
 
     // Transmit the COBS frame followed by the delimiter
     cobs_encoded_buffer[encoded_len] = 0x00;  // Frame delimiter
-    uart_hal_write(uart_handle, cobs_encoded_buffer, encoded_len + 1);
+    // A frame may carry a secret: cleared once written. A write that timed out
+    // may still have the DMA reading it, and keeps it until the next frame.
+    if (uart_hal_write(uart_handle, cobs_encoded_buffer, encoded_len + 1) == UART_HAL_STATUS_OK) {
+        secure_zero(cobs_encoded_buffer, encoded_len + 1);
+    }
 }

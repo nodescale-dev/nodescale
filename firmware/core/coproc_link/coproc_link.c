@@ -8,6 +8,7 @@
 
 #include <string.h>
 #include "qcbor/qcbor_spiffy_decode.h"
+#include "../secure_zero.h"
 #include "uart_rpc/uart_sender.h"
 
 #if MAX_PAYLOAD_SIZE < COPROC_LINK_MAX_PAYLOAD + 2 || MAX_COBS_FRAME_SIZE < COPROC_LINK_MAX_PAYLOAD + 2 + (COPROC_LINK_MAX_PAYLOAD / 254) + 1
@@ -36,9 +37,13 @@ int coproc_link_send(coproc_link_t *link)
   UsefulBufC out;
   if (QCBOREncode_Finish(&link->enc, &out) != QCBOR_SUCCESS) {
     link->tx_errors++;
+    secure_zero(link->buf, sizeof link->buf);
     return -1;
   }
   uart_send_packet(link->rpc->uart_handle, link->buf, out.len);
+  // A message may carry a secret (the coprocessor's joining code in an ot_cli
+  // reply): none of it stays in the buffer once it is on the wire.
+  secure_zero(link->buf, out.len + 2);
   return 0;
 }
 

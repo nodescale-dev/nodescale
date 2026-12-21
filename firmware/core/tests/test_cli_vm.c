@@ -13,6 +13,10 @@
 // Every command a vector names is registered as a stub that records it ran
 // (MAX_COMMANDS raised to hold them all); AppMain is the test's one thread,
 // and a posted request runs at once.
+//
+// cli.c is included, not linked, so that the test can see its reply buffer:
+// a command's deferred answer (the coprocessor's joining code, from `ot pskd`)
+// is cleared from it once printed.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -21,7 +25,7 @@
 #include <strings.h>
 
 #include "app.h"
-#include "cli.h"
+#include "cli.c"
 #include "cmsis_os2.h"
 #include "console.h"
 #include "coproc_link_client.h"
@@ -56,6 +60,15 @@ static void stub_command(int argc, char *argv[])
   (void)argv;
   s_argc = argc;
   s_ran++;
+}
+
+// A command whose answer comes later, as `ot` gets one from the coprocessor.
+static const char ANSWER[] = "J01NC0DE";
+static void deferred_command(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+  cli_reply(cli_defer(1000), ANSWER);
 }
 
 // A line as nodescale.cli.run() posts it: the whole str, its length included.
@@ -221,6 +234,13 @@ int main(void)
   snprintf(padded, sizeof padded, "dfu%*sstatus", CLI_LINE_MAX - 4, "");
   CHECK(post(padded) > 0 && s_argc == 1, "a long line runs cut short (%d)", s_argc);
 #endif
+  // At the console: the answer is printed, and then gone from the reply buffer.
+  cli_register("deferred", deferred_command, NULL);
+  static char line[] = "deferred";
+  execute(line);
+  CHECK(!s_pending, "the deferred answer was printed");
+  CHECK(memmem(s_reply, sizeof s_reply, ANSWER, strlen(ANSWER)) == NULL,
+        "a printed answer leaves nothing in the reply buffer");
   fprintf(stderr, "test_cli_vm%s: %d checks, %d failed\n",
 #if defined(NODESCALE_SECURE_BUILD)
          " (secure build)",

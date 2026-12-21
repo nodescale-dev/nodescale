@@ -20,6 +20,7 @@
 #include "nv_keys.h"
 #include "nv_text.h"
 #include "nvm3_default.h"
+#include "secure_zero.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -109,6 +110,9 @@ static void ot_reply(int64_t status, QCBORDecodeContext *r, void *ctx)
     snprintf(text, sizeof text, "the coprocessor did not answer (%d)", (int)status);
   }
   cli_reply((uint32_t)(uintptr_t)ctx, text);
+  // cli_reply keeps its own copy: none of the output (the joining code from
+  // `ot pskd`, say) stays here until a longer one overwrites it.
+  secure_zero(text, sizeof text);
 }
 
 // Run one OpenThread CLI line on the coprocessor; its output answers the
@@ -213,7 +217,7 @@ static void cmd_thread(int argc, char *argv[])
 {
 #if defined(NODESCALE_SECURE_BUILD)
   if (argc >= 2 && strcmp(argv[1], "name") == 0) {
-    printf("\r\nrefused: a secure build joins only with thread join <dataset hex>");
+    printf("\r\nrefused: a secure build never joins by name");
     return;
   }
 #else
@@ -253,7 +257,7 @@ static void cmd_thread(int argc, char *argv[])
   }
   if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
     (void)nvm3_deleteObject(nvm3_defaultHandle, NV_KEY_THREAD_DATASET);
-    printf("\r\nThread dataset cleared: the node joins by name; reboot to apply");
+    printf("\r\nThread dataset cleared; reboot to apply");
     return;
   }
   if (argc >= 2) {
@@ -268,7 +272,11 @@ static void cmd_thread(int argc, char *argv[])
   if (len > 0) {
     printf("\r\nThread: a stored dataset (%u bytes), not a name", (unsigned)len);
   } else {
-    printf("\r\nThread network name: %s, with the default key", name);
+#if defined(NODESCALE_SECURE_BUILD)
+    printf("\r\nThread: no dataset; a joiner (ot pskd)");
+#else
+    printf("\r\nThread: no dataset; a joiner (ot pskd), or \"%s\"", name);
+#endif
   }
 }
 

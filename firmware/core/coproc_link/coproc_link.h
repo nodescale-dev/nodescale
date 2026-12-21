@@ -57,12 +57,19 @@
  *  net (OpenThread, a full Thread device)
  *   ot_start   [id, name, dataset]      -> [id, 0]
  *              Join the network: with dataset (active dataset TLVs) exactly
- *              that one; without, the network named name, found by MLE
- *              discovery on COPROC_LINK_THREAD_CHANNELS first and then the rest of
- *              the band, with COPROC_LINK_THREAD_DEFAULT_KEY ("Thread
- *              credentials" in firmware/docs/TheoryOfOps.md
+ *              that one. Without, the network a commissioner admitted this
+ *              coprocessor to before, which it keeps; else as a Thread joiner
+ *              with its own joining code (`pskd` on its CLI, below): a commissioner on the
+ *              network that was given this node's EUI-64 and that code sends
+ *              the network's credentials, encrypted to this node alone. A
+ *              joiner attempt that finds no such commissioner is tried again
+ *              every COPROC_LINK_JOINER_RETRY_MS (with no name); a build that
+ *              joins by name instead looks between attempts for the network named name,
+ *              found by MLE discovery on COPROC_LINK_THREAD_CHANNELS first and
+ *              then the rest of the band, with COPROC_LINK_THREAD_DEFAULT_KEY
+ *              ("Thread credentials" in firmware/docs/TheoryOfOps.md
  *              section 12). A network formed with another key can be joined
- *              only with a dataset carrying it.
+ *              only with a dataset carrying it, or as a joiner.
  *              Progress arrives as link events. Starting with what is already
  *              running is a no-op.
  *   ot_stop    [id]                     -> [id, 0]
@@ -70,6 +77,15 @@
  *              One line to OpenThread's CLI; text is its output up to and
  *              including "Done" or "Error ...", or what came before
  *              COPROC_LINK_OT_CLI_TIMEOUT_MS. One at a time: COPROC_LINK_E_BUSY.
+ *              Beside OpenThread's own commands the CLI has two of the
+ *              coprocessor's: `pskd` prints its joining code
+ *              (core/thread_pskd.h), made from its random number generator the
+ *              first time and kept, and `pskd new` makes a new one; `forget`
+ *              leaves the network and forgets the one a commissioner admitted
+ *              it to, and starts again as the last ot_start asked: at once
+ *              on Thread (with the dataset given, else as a joiner), else at
+ *              the next ot_start. The code is a secret: the
+ *              coprocessor never logs it.
  *   state      [id, gateway]            -> [id, 0, link, role, rloc16, ext_addr,
  *                                           up_rloc16, up_ext_addr, path_cost,
  *                                           up_rssi, up_margin, br_rloc16,
@@ -238,6 +254,7 @@ extern "C" {
 /* Limits both ends hold to. */
 #define COPROC_LINK_THREAD_NAME_MAX     16   /* OT_NETWORK_NAME_MAX_SIZE */
 #define COPROC_LINK_DATASET_MAX        254   /* OT_OPERATIONAL_DATASET_MAX_LENGTH */
+#define COPROC_LINK_JOINER_RETRY_MS  30000   /* between joiner attempts that found no commissioner */
 #define COPROC_LINK_OT_CLI_LINE_MAX    200   /* one CLI line in, without its NUL */
 #define COPROC_LINK_OT_CLI_OUT_MAX    1200   /* CLI output in one reply */
 #define COPROC_LINK_OT_CLI_TIMEOUT_MS 10000

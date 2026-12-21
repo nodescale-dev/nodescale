@@ -157,16 +157,9 @@ static void on_session(bool up)
 
 // ----------------------------------------------------------------- net_port
 
+// With neither a dataset nor a name, the coprocessor joins as a Thread joiner.
 static int port_init(net_link_cb_t link_cb, void *ctx)
 {
-  if (s_name[0] == '\0' && s_dataset_len == 0) {
-#if defined(NODESCALE_SECURE_BUILD)
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Thread: no dataset: a secure build joins only with thread join\n");
-#else
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Thread: no network configured\n");
-#endif
-    return -1;
-  }
   s_link_cb = link_cb;
   s_link_ctx = ctx;
   s_started = true;
@@ -268,8 +261,9 @@ void net_thread_link_configure(const net_thread_link_config_t *config)
 {
   memset(s_name, 0, sizeof s_name);
 #if !defined(NODESCALE_SECURE_BUILD)
-  // A secure build never joins by name: the coprocessor would join with
-  // the public default key. It needs the dataset typed at USB (`thread join`).
+  // A secure build never joins by name: the coprocessor would join with the
+  // public default key. It joins with the dataset typed at USB (`thread
+  // join`), or as a joiner a commissioner admits.
   if (config->network_name != NULL) {
     strncpy(s_name, config->network_name, COPROC_LINK_THREAD_NAME_MAX);
   }

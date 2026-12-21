@@ -15,6 +15,8 @@
 #include <openthread/diag.h>
 #include <openthread/instance.h>
 #include <openthread/ip6.h>
+#include <openthread/joiner.h>
+#include <openthread/random_crypto.h>
 #include <openthread/link.h>
 #include <openthread/message.h>
 #include <openthread/thread.h>
@@ -27,6 +29,9 @@
 #include "em_device.h"
 #include "coproc_link.h"
 #include "link_server.h"
+#include "nvm3_default.h"
+#include "secure_zero.h"
+#include "thread_pskd.h"
 #include "net_port.h"
 #include "sl_ot_rtos_adaptation.h"
 
@@ -65,6 +70,7 @@ _Static_assert(OPENTHREAD_CONFIG_DEFAULT_TRANSMIT_POWER == COPROC_LINK_TX_POWER_
 typedef enum {
   JOIN_IDLE,          // not started (or stopped): link down
   JOIN_DISCOVERING,   // an MLE discovery scan for the network's name
+  JOIN_COMMISSIONING, // a joiner attempt: looking for a commissioner that admits this node
   JOIN_ATTACHING,     // Thread enabled with a dataset: attaching or attached
 } join_state_t;
 
@@ -94,7 +100,9 @@ static otInstance *s_instance;
 static join_state_t s_join;
 static char s_name[COPROC_LINK_THREAD_NAME_MAX + 1];
 static uint8_t s_dataset[COPROC_LINK_DATASET_MAX];
-static uint8_t s_dataset_len;        // 0: join by name
+static uint8_t s_dataset_len;        // 0: the network admitted to before, a joiner, or by name
+static bool s_admitted;              // a commissioner admitted this node (NV_JOINED): rejoin its network
+static atomic_int s_joiner_result;   // the joiner callback's error, for joiner_done
 static uint32_t s_discover_seq;      // stale retry timers compare against it
 #if !defined(NODESCALE_SECURE_BUILD)
 static bool s_discover_all;          // this pass scans the rest of the band
@@ -154,11 +162,14 @@ void sl_ot_create_instance(void)
 }
 
 static int cli_output(void *ctx, const char *format, va_list args);
+static const otCliCommand s_cli_commands[2];
 
-// Called by sl_ot_init(): the CLI writes to the link's ot_cli reply, never a UART.
+// Called by sl_ot_init(): the CLI writes to the link's ot_cli reply, never a
+// UART, and has this image's two commands beside OpenThread's (coproc_link.h).
 void sl_ot_cli_init(void)
 {
   otCliInit(s_instance, cli_output, NULL);
+  (void)otCliSetUserCommands(s_cli_commands, 2, NULL);
 }
 
 // The sleep driver asks whether the platform UART holds input before it lets
@@ -187,7 +198,7 @@ static net_link_state_t read_link_state(void)
   if (s_join == JOIN_IDLE) {
     return NET_LINK_DOWN;
   }
-  if (s_join == JOIN_DISCOVERING) {
+  if (s_join == JOIN_DISCOVERING || s_join == JOIN_COMMISSIONING) {
     return NET_LINK_JOINING;
   }
   switch (otThreadGetDeviceRole(s_instance)) {
@@ -210,7 +221,10 @@ static net_link_state_t read_link_state(void)
   }
 }
 
+#if !defined(NODESCALE_SECURE_BUILD)
 static void begin_discovery(bool all);
+#endif
+static void begin_join(void);
 static otError enable_thread(void);
 
 static void link_check(void *arg)
@@ -240,10 +254,10 @@ static void link_check(void *arg)
   if (s_join == JOIN_ATTACHING && state != NET_LINK_UP && state != NET_LINK_ROUTING) {
     if (s_detached_since_ms == 0) {
       s_detached_since_ms = now;
-    } else if (s_dataset_len == 0 && now - s_detached_since_ms >= REDISCOVER_AFTER_MS) {
-      app_log_info("Thread: detached %lu s, scanning for \"%s\" again\n",
-                   (unsigned long)((now - s_detached_since_ms) / 1000U), s_name);
-      begin_discovery(false);
+    } else if (s_dataset_len == 0 && !s_admitted && now - s_detached_since_ms >= REDISCOVER_AFTER_MS) {
+      app_log_info("Thread: detached %lu s, looking for the network again\n",
+                   (unsigned long)((now - s_detached_since_ms) / 1000U));
+      begin_join();
       state = NET_LINK_JOINING;
     }
   } else {
@@ -327,6 +341,155 @@ static otError enable_thread(void)
   return err;
 }
 
+// --- the joiner (MeshCoP): a commissioner on the network, given this node's
+// EUI-64 and joining code, sends the network key encrypted to this node alone.
+
+// This image's own NVM3 records, in the user key range (OpenThread's settings
+// start at 0x20000). The joining code never leaves this chip but as the
+// `pskd` command's output; the flag says the network OpenThread keeps is one a commissioner
+// admitted this node to, so a start without a dataset rejoins it.
+#define NV_PSKD    0x00001U
+#define NV_JOINED  0x00002U
+
+// The joining code: the stored one, else one made now from OpenThread's
+// cryptographic random source and stored. False, @p out empty, when there is
+// none: the node then cannot join as a joiner.
+static bool pskd_make(char out[THREAD_PSKD_MAX + 1])
+{
+  uint8_t random[THREAD_PSKD_LEN];
+  memset(out, 0, THREAD_PSKD_MAX + 1);
+  lock();
+  otError err = otRandomCryptoFillBuffer(random, sizeof random);
+  unlock();
+  if (err == OT_ERROR_NONE) {
+    thread_pskd_make(random, out);
+  }
+  secure_zero(random, sizeof random);   // what the code is made from, or a failed fill's part of it
+  if (err != OT_ERROR_NONE) {
+    app_log_level(APP_LOG_LEVEL_ERROR, "Thread: no random bytes for a joining code (%d)\n", (int)err);
+    return false;
+  }
+  Ecode_t ec = nvm3_writeData(nvm3_defaultHandle, NV_PSKD, out, strlen(out) + 1);
+  if (ec != ECODE_NVM3_OK) {
+    secure_zero(out, THREAD_PSKD_MAX + 1);
+    app_log_level(APP_LOG_LEVEL_ERROR, "Thread: the joining code was not stored (0x%lx)\n", (unsigned long)ec);
+    return false;
+  }
+  return true;
+}
+
+static bool pskd_get(char out[THREAD_PSKD_MAX + 1])
+{
+  uint32_t type;
+  size_t len;
+  memset(out, 0, THREAD_PSKD_MAX + 1);
+  if (nvm3_getObjectInfo(nvm3_defaultHandle, NV_PSKD, &type, &len) == ECODE_NVM3_OK && len <= THREAD_PSKD_MAX + 1 &&
+      nvm3_readData(nvm3_defaultHandle, NV_PSKD, out, len) == ECODE_NVM3_OK && thread_pskd_valid(out)) {
+    return true;
+  }
+  return pskd_make(out);
+}
+
+static void set_admitted(bool admitted)
+{
+  s_admitted = admitted;
+  if (admitted) {
+    uint8_t one = 1;
+    (void)nvm3_writeData(nvm3_defaultHandle, NV_JOINED, &one, sizeof one);
+  } else {
+    (void)nvm3_deleteObject(nvm3_defaultHandle, NV_JOINED);
+  }
+}
+
+static void joiner_retry(void *arg)
+{
+  if ((uint32_t)(uintptr_t)arg == s_discover_seq && s_join == JOIN_COMMISSIONING) {
+    begin_join();
+  }
+}
+
+// AppMain: the attempt's end, as joiner_cb left it.
+static void joiner_done(void *arg)
+{
+  if ((uint32_t)(uintptr_t)arg != s_discover_seq || s_join != JOIN_COMMISSIONING) {
+    return;   // stopped or restarted since
+  }
+  otError result = (otError)atomic_load(&s_joiner_result);
+  if (result == OT_ERROR_NONE) {
+    lock();
+    sync_radio_frame_counter();
+    otError err = enable_thread();
+    unlock();
+    if (err == OT_ERROR_NONE) {
+      app_log_info("Thread: admitted by the commissioner; attaching\n");
+      set_admitted(true);
+      s_join = JOIN_ATTACHING;
+      s_detached_since_ms = 0;
+      post_link_check();
+      return;
+    }
+    app_log_level(APP_LOG_LEVEL_ERROR, "Thread: admitted, but Thread did not start (%d)\n", (int)err);
+  } else if (result == OT_ERROR_NOT_FOUND) {
+    app_log_info("Thread: no commissioner admits this node yet\n");
+  } else {
+    // OT_ERROR_SECURITY: a commissioner answered and the joining code did not match.
+    app_log_level(APP_LOG_LEVEL_WARNING, "Thread: joiner attempt failed (%d)\n", (int)result);
+  }
+#if !defined(NODESCALE_SECURE_BUILD)
+  if (s_name[0] != '\0') {
+    begin_discovery(false);   // and the joiner again once the name is not heard
+    return;
+  }
+#endif
+  post_event_handler_delayed(joiner_retry, (void *)(uintptr_t)s_discover_seq, COPROC_LINK_JOINER_RETRY_MS);
+  post_link_check();
+}
+
+// Stack task: posts the outcome to AppMain.
+static void joiner_cb(otError error, void *ctx)
+{
+  atomic_store(&s_joiner_result, (int)error);
+  (void)post_event_handler(joiner_done, ctx);
+}
+
+static void begin_joiner(void)
+{
+  s_join = JOIN_COMMISSIONING;
+  s_discover_seq++;
+  char pskd[THREAD_PSKD_MAX + 1];
+  otError err = pskd_get(pskd) ? OT_ERROR_NONE : OT_ERROR_FAILED;
+  lock();
+  if (otThreadGetDeviceRole(s_instance) != OT_DEVICE_ROLE_DISABLED) {
+    (void)otThreadSetEnabled(s_instance, false);
+  }
+  otJoinerStop(s_instance);
+  // The joiner's discovery keeps only answers from the PAN ID the MAC holds. A dataset
+  // left from an earlier network (or a discovery by name) sets one, and the commissioner's
+  // network would never be heard; broadcast hears every network. Setting the PAN ID also
+  // erases OpenThread's stored active and pending datasets: a joiner runs only on a node
+  // with no network to keep (start_thread, and a node joined by name that has been
+  // detached for REDISCOVER_AFTER_MS).
+  if (err == OT_ERROR_NONE) {
+    err = otLinkSetPanId(s_instance, OT_PANID_BROADCAST);
+  }
+  if (err == OT_ERROR_NONE && !otIp6IsEnabled(s_instance)) {
+    err = otIp6SetEnabled(s_instance, true);
+  }
+  if (err == OT_ERROR_NONE) {
+    err = otJoinerStart(s_instance, pskd, NULL, "NodeScale", "node", NULL, NULL, joiner_cb,
+                        (void *)(uintptr_t)s_discover_seq);
+  }
+  unlock();
+  secure_zero(pskd, sizeof pskd);
+  if (err != OT_ERROR_NONE) {
+    app_log_level(APP_LOG_LEVEL_WARNING, "Thread: joiner did not start (%d), retrying\n", (int)err);
+    post_event_handler_delayed(joiner_retry, (void *)(uintptr_t)s_discover_seq, COPROC_LINK_JOINER_RETRY_MS);
+  } else {
+    app_log_info("Thread: looking for a commissioner that admits this node\n");
+  }
+  post_link_check();
+}
+
 #if !defined(NODESCALE_SECURE_BUILD)
 // The join by name, which builds its dataset with the public default key
 // (COPROC_LINK_THREAD_DEFAULT_KEY). A secure build has none of it: see the #else.
@@ -350,7 +513,7 @@ static void discover_cb(otActiveScanResult *result, void *ctx);
 static void discover_retry(void *arg)
 {
   if ((uint32_t)(uintptr_t)arg == s_discover_seq && s_join == JOIN_DISCOVERING) {
-    begin_discovery(false);
+    begin_join();
   }
 }
 
@@ -447,21 +610,22 @@ static void discover_cb(otActiveScanResult *result, void *ctx)
   }
 }
 #else
-// A secure build joins only with the dataset typed at the node's USB
-// (`thread join`), never by name: anyone can join a network formed with the
-// public default key, so no secure image holds it. handle_ot_start refuses
-// a start without a dataset, so nothing reaches these.
+// A secure build never joins by name: anyone can join a network formed with
+// the public default key, so no secure image holds it. It joins with the
+// dataset typed at the node's USB (`thread join`), or as a joiner a
+// commissioner admits; handle_ot_start drops the name.
 static bool stored_matches_name(void)
 {
   return false;
 }
-
-static void begin_discovery(bool all)
-{
-  (void)all;
-  app_log_level(APP_LOG_LEVEL_ERROR, "Thread: a secure build joins only with a dataset\n");
-}
 #endif
+
+// With no dataset: a joiner attempt, then (a build that joins by name) a
+// discovery for the name between attempts (joiner_done). AppMain.
+static void begin_join(void)
+{
+  begin_joiner();
+}
 
 // Stop joining and leave the network. AppMain.
 static void stop_thread(void)
@@ -469,14 +633,33 @@ static void stop_thread(void)
   s_join = JOIN_IDLE;
   s_discover_seq++;
   lock();
+  otJoinerStop(s_instance);
   (void)otThreadSetEnabled(s_instance, false);
   unlock();
   post_link_check();
 }
 
+// Whether OpenThread holds the network a commissioner admitted this node to.
+// Until the first attach the joiner has stored only the network key, PAN ID and
+// channel (otDatasetIsCommissioned is false then), and that is enough to attach.
+// Stack lock held.
+static bool admitted_network_stored(void)
+{
+  otOperationalDataset ds;
+  bool held = otDatasetGetActive(s_instance, &ds) == OT_ERROR_NONE && ds.mComponents.mIsNetworkKeyPresent &&
+              ds.mComponents.mIsPanIdPresent && ds.mComponents.mIsChannelPresent;
+  // The network key: no copy left on the stack. A memset of a local read no more is
+  // a dead store the compiler may drop; secure_zero's stores it keeps.
+  secure_zero(&ds, sizeof ds);
+  return held;
+}
+
 static int start_thread(void)
 {
   s_discover_seq++;
+  lock();
+  otJoinerStop(s_instance);
+  unlock();
   if (s_dataset_len > 0) {
     otOperationalDatasetTlvs tlvs;
     memcpy(tlvs.mTlvs, s_dataset, s_dataset_len);
@@ -489,28 +672,31 @@ static int start_thread(void)
       err = enable_thread();
     }
     unlock();
-    memset(&tlvs, 0, sizeof tlvs);   // the network key: no copy left on the stack
+    secure_zero(&tlvs, sizeof tlvs);  // the network key: no copy left on the stack
     if (err != OT_ERROR_NONE) {
       app_log_level(APP_LOG_LEVEL_ERROR, "Thread: dataset refused (%d)\n", (int)err);
       return COPROC_LINK_E_STACK;
     }
     app_log_info("Thread: attaching with the dataset given\n");
+    set_admitted(false);   // the typed network replaces an admitted one
     s_join = JOIN_ATTACHING;
     s_detached_since_ms = 0;
     post_link_check();
     return COPROC_LINK_OK;
   }
   lock();
-  bool stored = stored_matches_name();
+  // The network a commissioner admitted this node to, which OpenThread keeps;
+  // else, joining by name, the one of that name it joined before.
+  bool stored = (s_admitted && admitted_network_stored()) || stored_matches_name();
   otError err = stored ? enable_thread() : OT_ERROR_NONE;
   unlock();
   if (stored && err == OT_ERROR_NONE) {
-    app_log_info("Thread: rejoining \"%s\"\n", s_name);
+    app_log_info("Thread: rejoining the network it joined before\n");
     s_join = JOIN_ATTACHING;
     s_detached_since_ms = 0;
     post_link_check();
   } else {
-    begin_discovery(false);
+    begin_join();
   }
   return COPROC_LINK_OK;
 }
@@ -526,12 +712,9 @@ static void handle_ot_start(QCBORDecodeContext *args)
     return;
   }
 #if defined(NODESCALE_SECURE_BUILD)
-  if (dataset.len == 0) {
-    link_reply(id, COPROC_LINK_E_ARGS);   // no name join in a secure build: see begin_discovery
-    return;
-  }
+  name[0] = '\0';   // no name join in a secure build: see stored_matches_name
 #endif
-  if (dataset.len > sizeof s_dataset || (dataset.len == 0 && (name[0] == '\0' || strlen(name) > COPROC_LINK_THREAD_NAME_MAX))) {
+  if (dataset.len > sizeof s_dataset || strlen(name) > COPROC_LINK_THREAD_NAME_MAX) {
     link_reply(id, COPROC_LINK_E_ARGS);
     return;
   }
@@ -550,6 +733,62 @@ static void handle_ot_start(QCBORDecodeContext *args)
 }
 
 // ------------------------------------------------------------------- the CLI
+
+// `pskd [new]`: the joining code, made the first time. Run by otCliInputLine
+// in AppMain (handle_ot_cli), the stack lock held; the lock is recursive.
+static otError cli_pskd(void *ctx, uint8_t argc, char *argv[])
+{
+  (void)ctx;
+  bool fresh = argc == 1 && strcmp(argv[0], "new") == 0;
+  if (argc > 1 || (argc == 1 && !fresh)) {
+    return OT_ERROR_INVALID_ARGS;
+  }
+  char pskd[THREAD_PSKD_MAX + 1];
+  bool ok = fresh ? pskd_make(pskd) : pskd_get(pskd);
+  if (ok) {
+    otCliOutputFormat("%s\r\n", pskd);   // into s_cli.out, which cli_finish clears once sent
+  }
+  secure_zero(pskd, sizeof pskd);
+  return ok ? OT_ERROR_NONE : OT_ERROR_FAILED;
+}
+
+// After `forget`, on a node that was on Thread: start again as ot_start last
+// asked, with the dataset it was given, else as a joiner. AppMain.
+static void rejoin_after_forget(void *arg)
+{
+  (void)arg;
+  if (s_join == JOIN_IDLE) {
+    (void)start_thread();
+  }
+}
+
+// `forget`: leave the network and forget the one a commissioner admitted this
+// node to. A node that was on Thread starts again at once: with the dataset the
+// FG25 gave it, else as a joiner; one that was not, at its next start. AppMain,
+// lock held.
+static otError cli_forget(void *ctx, uint8_t argc, char *argv[])
+{
+  (void)ctx;
+  (void)argv;
+  if (argc != 0) {
+    return OT_ERROR_INVALID_ARGS;
+  }
+  bool was_on_thread = s_join != JOIN_IDLE;
+  stop_thread();
+  otError err = otInstanceErasePersistentInfo(s_instance);
+  if (err == OT_ERROR_NONE) {
+    set_admitted(false);
+    if (was_on_thread) {
+      (void)post_event_handler(rejoin_after_forget, NULL);
+    }
+  }
+  return err;
+}
+
+static const otCliCommand s_cli_commands[2] = {
+  { "pskd", cli_pskd },
+  { "forget", cli_forget },
+};
 
 // Stack lock held. Watch the lines going by for the one that ends a command.
 static bool cli_scan(const char *text, size_t len)
@@ -618,6 +857,12 @@ static void cli_finish(void *arg)
   QCBOREncodeContext *e = link_reply_begin(s_cli.id, COPROC_LINK_OK);
   QCBOREncode_AddText(e, (UsefulBufC){ s_cli.out, s_cli.len });
   QCBOREncode_AddBool(e, s_cli.truncated);
+  // The output is in the reply now: none of it (a joining code, say) stays here.
+  // The link clears its own copies once the frame is sent (coproc_link_send).
+  secure_zero(s_cli.out, sizeof s_cli.out);
+  secure_zero(s_cli.line, sizeof s_cli.line);
+  s_cli.len = 0;
+  s_cli.line_len = 0;
   unlock();
   link_send();
 }
@@ -1097,6 +1342,8 @@ bool svc_net_handle(const char *cmd, QCBORDecodeContext *args)
 
 void svc_net_init(void)
 {
+  uint8_t admitted = 0;
+  s_admitted = nvm3_readData(nvm3_defaultHandle, NV_JOINED, &admitted, sizeof admitted) == ECODE_NVM3_OK && admitted == 1;
   lock();
   otError err = otSetStateChangedCallback(s_instance, ot_state_changed, NULL);
   unlock();

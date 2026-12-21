@@ -111,6 +111,14 @@ configuration:
 - {name: CIRCULAR_QUEUE_LEN_MAX, value: 16}
 - {name: OPENTHREAD_CONFIG_LOG_OUTPUT, value: OPENTHREAD_CONFIG_LOG_OUTPUT_NONE}
 - {name: OPENTHREAD_CONFIG_TMF_NETDIAG_CLIENT_ENABLE, value: 0}
+# The Thread joiner (svc_net.c): a node with no dataset is admitted by a
+# commissioner on the network that knows its joining code.
+- {name: OPENTHREAD_CONFIG_JOINER_ENABLE, value: 1}
+# The joiner brings in mbedTLS's DTLS handshake, whose server half calls a
+# certificate check that mbedTLS compiles only with a certificate key
+# exchange on. MBEDTLS_SSL_CIPHERSUITES still offers only the joiner's
+# EC-JPAKE suite, so this adds code and no suite anyone can use.
+- {name: SL_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED, value: 1}
 # A whole IPv6 datagram (1280) plus its envelope crosses the link in one
 # frame; the receive buffer holds what arrives while AppMain is busy.
 - {name: SL_IOSTREAM_USART_FG_UART_RX_BUFFER_SIZE, value: 2048}

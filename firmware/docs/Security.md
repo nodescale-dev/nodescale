@@ -184,10 +184,25 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
 - **Covers:** a secure image carries none of the credentials this repository ships, all of them
   public: the default Thread network key and the Wi-SUN demonstration certificate chain the
   vendor SDK publishes. A secure
-  Thread node joins only with the dataset typed at its USB (`thread join`) and refuses the join
-  by name; a secure Wi-SUN build needs the owner's certificate chain at build time and refuses the
-  demonstration one. `secure_build.sh` scans every secure image for those bytes and for the join
-  by name's text, and the same scan finds them in every dev image. On the gateway, `gw-site-join`
+  Thread node joins only with the dataset typed at its USB (`thread join`), or as a Thread joiner
+  a commissioner on the network admits by the node's own joining code, and refuses the join by
+  name. The joining code is made on the coprocessor from its cryptographic random source, kept
+  there, and shown only by `ot pskd` at the node's USB (`ot` is USB-only over the mesh in a
+  secure build); the joiner proves it with EC-JPAKE, so no one can test guesses offline, and the
+  network key reaches the node encrypted to it alone. In a secure build the firmware's own
+  copies of the code in RAM are cleared once used, with stores the compiler cannot drop
+  (`firmware/core/secure_zero.h`): on the coprocessor, where it is made, read for the joiner and
+  printed for `ot pskd`; the link's message and frame buffers on both chips; and the main SoC's
+  `ot` reply and console reply. Other copies stay in RAM until later data overwrites them, with
+  no firm limit on how long on a quiet node: the main SoC's UART driver receive ring for the link
+  (the SDK's, never cleared on read), a link frame kept after a write that failed or timed
+  out, the dev-kit image's loopback ring between its two halves, the console's output stream,
+  and OpenThread's own copies (a local in its joiner start, and the one in its secure transport
+  until the next join replaces it). Reading any of them takes a debug cable on the chip, or code
+  running on it. A dev build also runs `ot pskd` from the gateway's `cmd`, which sends the answer
+  over the mesh, and from `nodescale.cli.run()`, and keeps those answers uncleared. A secure
+  Wi-SUN build needs the owner's certificate chain at build time and refuses the demonstration
+  one. `secure_build.sh` scans every secure image for those bytes and for the join by name's text, and the same scan finds them in every dev image. On the gateway, `gw-site-join`
   prints the lines to type at a node's USB, and warns when the network still uses the default
   key.
 - **Does not cover:** a captured node. Its flash holds the network's credentials (the Thread
@@ -200,8 +215,12 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   whole network.
 - **Proof:** `firmware/tools/check_no_default_creds.py::self_test`,
   `firmware/python/tests/test_wisun_credentials.py::test_any_demo_block_is_refused`,
-  `gateway/gateway-server/tests/unit/cli/site/test_join.py::test_the_default_key_is_printed_with_a_warning`
-- **Board:** `board:owner-wisun-credentials`, `board:thread-join-string`
+  `gateway/gateway-server/tests/unit/cli/site/test_join.py::test_the_default_key_is_printed_with_a_warning`,
+  `firmware/core/tests/test_thread_pskd.c::valid`, `firmware/core/tests/test_thread_pskd.c::made`,
+  `firmware/core/tests/test_uart_frame.c::test_frames_cleared`,
+  `firmware/core/tests/test_coproc_core.c::test_a_sent_message_leaves_nothing_in_the_link_buffer`,
+  `firmware/core/tests/test_cli_vm.c::main` (its last checks)
+- **Board:** `board:owner-wisun-credentials`, `board:thread-join-string`, `board:thread-joiner`
 
 ## 9. What holds the gateway, or the mesh, can still do
 
@@ -209,7 +228,8 @@ Someone with the gateway holds the site key and the network's credentials. They 
 application on every node (signed bytecode, no native code), write any data-model property, and
 point a node at any firmware image signed by the firmware key, including an older one. They
 cannot install a core or radio image the firmware key did not sign, run a USB-only command, or
-set a node's site key or credentials, since those take a cable.
+set a node's site key or credentials, since those take a cable. Their commissioner admits only a
+Thread node that holds no network yet and whose joining code they were given.
 
 Someone on the mesh, with a node's credentials or a published default, can do the same
 data-model writes: a write is gated only by the mesh's own link security. That includes
@@ -293,6 +313,11 @@ the board it names. None is marked done anywhere until then.
   demonstration chain.
 - `board:thread-join-string`: a Thread node joins with the dataset typed at its USB, and a node
   with the default key cannot join.
+- `board:thread-joiner`: a Thread node with no dataset joins when the gateway's commissioner is
+  given its EUI-64 and joining code, keeps the network across a reboot of either chip, and is
+  not admitted with a wrong code or after the commissioner's window ends. A node whose
+  coprocessor still holds another network's partial dataset joins too, and `ot forget` leaves
+  the network and starts joining again at once.
 - `board:lockdown-radio-path`: on the real radio path, a secure build refuses code-changing
   commands over the mesh and still answers the read-only ones.
 - `board:production-parts`: every claim above on the parts' secure hardware holds on the

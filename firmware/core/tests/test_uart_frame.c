@@ -15,8 +15,13 @@
 // - What the receiver drops: a bad CRC, a frame too short for a CRC, a frame
 //   longer than its buffer, and a partial frame older than 200 ms; each costs
 //   only itself, and the next frame arrives.
+// - What stays: nothing. Once a frame is written, handled or dropped, its bytes
+//   are in none of the sender's or the receiver's buffers (a frame may carry a
+//   secret, the coprocessor's joining code).
 
+#define _GNU_SOURCE   // memmem
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -390,6 +395,65 @@ static void test_receiver_drops_and_recovers(void)
   printf("uart_receiver: drops and recovers ok (largest frame %zu bytes)\n", biggest);
 }
 
+// The sender's and the receiver's buffers (uart_sender.c, uart_receiver.c).
+extern uint8_t cobs_encoded_buffer[];
+extern uint8_t decoded_buffer[];
+
+static bool holds(const uint8_t *buf, size_t size, const char *marker)
+{
+  return memmem(buf, size, marker, strlen(marker)) != NULL;
+}
+
+static void test_frames_cleared(void)
+{
+  // A command named like a joining code, so its text is in the frame as it is.
+  static const char marker[] = "J01NMEXY";
+  static const uint8_t cbor[] = { 0x82, 0x68, 'J', '0', '1', 'N', 'M', 'E', 'X', 'Y', 0x81, 0x05 };
+  static uint8_t frame[64];
+  uint8_t tmp[sizeof cbor + 2];
+  memcpy(tmp, cbor, sizeof cbor);
+  size_t frame_n = uart_frame_encode(tmp, sizeof cbor, frame);
+  size_t cobs_size = MAX_PAYLOAD_SIZE + (MAX_PAYLOAD_SIZE / 254) + 2;
+
+  // Written: the sender's frame buffer no longer holds it.
+  static uint8_t pkt[MAX_PAYLOAD_SIZE + 2];
+  memcpy(pkt, cbor, sizeof cbor);
+  wire_clear();
+  uart_send_packet(s_wire, pkt, sizeof cbor);
+  assert(holds(s_wire, s_wire_len, marker));
+  assert(!holds(cobs_encoded_buffer, cobs_size, marker));
+
+  // Handled: neither the frame nor its decoded copy stays.
+  s_dispatched = 0;
+  poll_all();
+  assert(s_dispatched == 1 && strcmp(s_cmd, marker) == 0);
+  assert(!holds(s_ctx->frame_buffer, MAX_COBS_FRAME_SIZE, marker));
+  assert(!holds(decoded_buffer, MAX_COBS_FRAME_SIZE, marker));
+
+  // Dropped for a bad CRC, and as a stale partial frame: the same.
+  wire_clear();
+  s_errors = 0;
+  static uint8_t bad[64];
+  memcpy(bad, frame, frame_n);
+  bad[1 + sizeof cbor - 1] ^= 0x40;   // the argument (no zero in the CBOR: COBS copies it as it is)
+  wire_put(bad, frame_n);
+  poll_all();
+  assert(s_errors == 1 && strstr(s_last_error, "CRC") != NULL);
+  assert(!holds(s_ctx->frame_buffer, MAX_COBS_FRAME_SIZE, marker));
+  assert(!holds(decoded_buffer, MAX_COBS_FRAME_SIZE, marker));
+  wire_clear();
+  s_errors = 0;
+  s_now_ms = 5000;
+  wire_put(frame, frame_n - 1);   // no delimiter
+  poll_all();
+  assert(holds(s_ctx->frame_buffer, MAX_COBS_FRAME_SIZE, marker));
+  s_now_ms += 201;
+  poll_all();
+  assert(s_errors == 1 && strstr(s_last_error, "stale") != NULL);
+  assert(!holds(s_ctx->frame_buffer, MAX_COBS_FRAME_SIZE, marker));
+  printf("uart_rpc: frames cleared ok\n");
+}
+
 int main(void)
 {
   test_fixed_frames();
@@ -398,6 +462,7 @@ int main(void)
   assert(s_ctx != NULL);
   test_round_trip();
   test_receiver_drops_and_recovers();
+  test_frames_cleared();
   free(s_ctx);
   printf("test_uart_frame: ok\n");
   return 0;

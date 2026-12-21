@@ -11,7 +11,9 @@
 // lock, AppMain's timers, the CLI, NVM3 and the reset cause are stubbed;
 // the generated node set and the policy (node/tx_power.h) are the real ones.
 // Each case runs in a process of its own, since coproc_core.c keeps its
-// state in statics, as on the node.
+// state in statics, as on the node. One case is the link's own (coproc_link.c,
+// linked here): a message, which may carry the joining code, leaves nothing in
+// the link's buffer once sent.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -121,11 +123,13 @@ Ecode_t nvm3_writeData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, const void *value
   return ECODE_NVM3_OK;
 }
 
+static const char LINK_SECRET[] = "J01NC0DE";
+static bool s_sent_secret;   // the last packet carried LINK_SECRET
+
 void uart_send_packet(uart_hal_handle_t uart_handle, uint8_t *payload, size_t length)
 {
   (void)uart_handle;
-  (void)payload;
-  (void)length;
+  s_sent_secret = memmem(payload, length, LINK_SECRET, strlen(LINK_SECRET)) != NULL;
 }
 
 bool coproc_link_client_up(void) { return s_link_up; }
@@ -428,6 +432,18 @@ static void run(const char *name, void (*fn)(void))
   }
 }
 
+static void test_a_sent_message_leaves_nothing_in_the_link_buffer(void)
+{
+  coproc_link_t link;
+  uart_rpc_context_t rpc = { 0 };
+  coproc_link_init(&link, &rpc);
+  QCBOREncodeContext *e = coproc_link_begin(&link, "re");
+  QCBOREncode_AddSZString(e, LINK_SECRET);
+  CHECK(coproc_link_send(&link) == 0);
+  CHECK(s_sent_secret);   // sent whole ...
+  CHECK(memmem(link.buf, sizeof link.buf, LINK_SECRET, strlen(LINK_SECRET)) == NULL);   // ... then cleared
+}
+
 #define RUN(t) run(#t, t)
 
 int main(void)
@@ -446,6 +462,7 @@ int main(void)
   RUN(test_an_unanswered_power_is_sent_again);
   RUN(test_the_bit_waits_for_the_data_model);
   RUN(test_the_bit_leaves_the_wisun_bit_alone);
+  RUN(test_a_sent_message_leaves_nothing_in_the_link_buffer);
   if (s_failures) {
     printf("test_coproc_core: %d failure(s)\n", s_failures);
     return 1;

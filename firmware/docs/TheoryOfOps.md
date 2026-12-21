@@ -522,7 +522,9 @@ bit 1 Thread), so the gateway sees one.
   and `THREAD_DEFAULT_NAME` in `net/net_mesh.h`: `NodeScale`, which
   `deploy/openthread/entrypoint.sh` forms a Thread network with when given no name, unless the
   board's port builds in a name of its own), or `thread join <dataset TLV hex>` to store a full
-  active dataset in place of the name (`thread clear` drops it). `ot <command>` passes a line to
+  active dataset in place of the name (`thread clear` drops it). With no dataset, the coprocessor
+  first tries to join as a Thread joiner, which a commissioner on the network admits when it was
+  given the node's EUI-64 and joining code (7.2, "Joining"); `ot pskd` shows the code. `ot <command>` passes a line to
   the coprocessor's OpenThread CLI and prints its reply (7.2), so everything else OpenThread offers
   during development needs no command of its own. **One network at a time**: Wi-SUN and Thread are never
   both up. The core starts the configured one at boot, before Python runs, and a change takes
@@ -541,8 +543,8 @@ bit 1 Thread), so the gateway sees one.
 - **A secure build carries no default credential.** The defaults this repository ships are
   public: the default Thread key (section 12) and the SDK's Wi-SUN demonstration certificates
   and key. So a secure build joins Thread only with the dataset typed at its USB
-  (`thread join <hex>`): `thread name` is refused, and the coprocessor has no join by name (it refuses
-  an `ot_start` without a dataset). A secure Wi-SUN build is built with the owner's chain, from
+  (`thread join <hex>`) or as a joiner a commissioner admits: `thread name` is refused, and the
+  coprocessor has no join by name. A secure Wi-SUN build is built with the owner's chain, from
   the folder `NODESCALE_WISUN_CREDENTIALS` names (`ca.pem`, `device.pem`, `device.key`;
   `ports/wisun/node/wisun_creds.h`), and its configure fails with no folder or with the demonstration
   chain in it. `tools/secure_build.sh` scans every secure image and fails on any of those bytes
@@ -1469,14 +1471,26 @@ comes from `state`, read every 5 s, with the gateway's address so the coprocesso
 router.
 
 **Joining (section 12, Thread credentials).** `ot_start` with a dataset joins exactly that one (`thread join <hex>`).
-Without one, the coprocessor rejoins the network it holds in OpenThread's settings when that one has
-the name asked for; otherwise it runs an MLE discovery scan for the name on channels 15, 20 and
-25, then the rest of the band, every 30 s until it hears the network, and joins it with a
+Without one, the coprocessor rejoins the network a commissioner admitted it to before, which
+OpenThread keeps in its settings (a flag in the coprocessor's own NVM3 says so), or, joining by
+name, the network of that name it holds. Otherwise it starts OpenThread's joiner with its joining
+code: a commissioner on the network that was given this node's EUI-64 and code (the gateway's,
+through its joiners route) runs a DTLS handshake with it over EC-JPAKE, through any router in
+radio range, and sends the network key encrypted to it alone; the coprocessor then attaches and
+keeps the network. The joining code (`core/thread_pskd.h`: 8 characters of 32, 40 bits) is made
+from OpenThread's cryptographic random source the first time it is needed and kept in the
+coprocessor's NVM3; `ot pskd` shows it at the node's USB, `ot pskd new` replaces it, and
+`ot forget` leaves the network and forgets the one admitted to, so a node with no dataset joins
+as a joiner again (one given a dataset attaches with it again). Joining stores only the network
+key, PAN ID and channel until the first attach completes the dataset; a node that resets in
+between attaches with those. A start with a dataset forgets that the node was admitted. With no
+name, a joiner attempt that finds no commissioner admitting the node is tried again every 30 s.
+Between attempts, a build that joins by name runs an MLE discovery scan for the name on channels 15, 20 and
+25, then the rest of the band, and joins what it hears with a
 partial dataset (name, channel, PAN ID, extended PAN ID, the default key and the
 gateway's mesh-local prefix) that the leader completes. Detached 3 minutes after joining by
-name, it scans again: the gateway may have re-formed. A secure build has none of the join by
-name: it refuses an `ot_start` without a dataset (`COPROC_LINK_E_ARGS`), so its image never holds
-the default key (5.6).
+name, it looks again: the gateway may have re-formed. A secure build has none of the join by
+name, so its image never holds the default key (5.6): with no dataset it is only a joiner.
 
 **The frame counter.** When the network key changes, `svc_net.c` raises the radio's MAC frame
 counter to OpenThread's (`sync_radio_frame_counter`): a new key zeroes the radio's counter
@@ -1914,7 +1928,9 @@ mesh-local prefix and gateway address.
   (`COPROC_LINK_THREAD_DEFAULT_KEY` in `core/coproc_link/coproc_link.h`). It is not OpenThread's example key,
   so nodes and dev kits left at OpenThread defaults never meet. It is an insecure development
   default: it is public, so anyone can join a network formed with it. An owner sets a key of their
-  own with `OT_NETWORK_KEY`, and the nodes must then carry it. A product whose nodes carry a
+  own with `OT_NETWORK_KEY`, and the nodes must then carry it: typed at a node's USB as a dataset,
+  or delivered by the gateway's commissioner to a node it admits by EUI-64 and joining code
+  (7.2, "Joining"), so the key never leaves the mesh. A product whose nodes carry a
   default of their own names it at the firmware's configure (`NODESCALE_THREAD_DEFAULT_KEY`, read
   by `cmake/thread_key.cmake`), and its gateways form with that key.
 - **Channels.** A gateway forms on the quietest of channels 15, 20 and 25 (between and above Wi-Fi
@@ -1925,4 +1941,4 @@ mesh-local prefix and gateway address.
   nodes on the air switch to it when the delay runs out, and a node off the air during the change
   must still be re-provisioned, as with a Wi-SUN rename.
 - **A secure build** has no default credentials and no join by name: it joins only with the
-  dataset typed at its USB (5.6).
+  dataset typed at its USB, or as a joiner a commissioner admits (5.6, 7.2).

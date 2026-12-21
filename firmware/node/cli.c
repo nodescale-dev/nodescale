@@ -11,6 +11,7 @@
 #include "coproc_link_client.h"
 #include "core_port.h"
 #include "reset.h"
+#include "secure_zero.h"
 #include "sl_memory_manager.h"
 #include "vm.h"
 #include "sl_iostream.h"
@@ -241,6 +242,9 @@ static void reply_handler(void *arg)
       putchar(*p);
     }
   }
+  // Printed: none of it (the coprocessor's joining code from `ot pskd`, say)
+  // stays here until a longer answer overwrites it.
+  secure_zero(s_reply, sizeof s_reply);
   prompt();
 }
 

@@ -6,4 +6,4 @@
 
 // The coprocessor's version, which the FG25 reports in node.fwCoprocCur. A float
 // stepping by 0.1 (firmware/CLAUDE.md).
-#define FW_COPROC_VERSION  0.6f
+#define FW_COPROC_VERSION  0.7f

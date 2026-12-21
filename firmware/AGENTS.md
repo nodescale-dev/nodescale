@@ -148,7 +148,9 @@ and the port's build generates into `sl_wisun_config.c`. `tools/check_no_default
 by `secure_build.sh` on every secure image, is the proof: it fails on those bytes and on the
 Thread join by name's text, and it fails on every dev image, which shows it can see them.
 
-- A secure Thread node joins only with the dataset typed at its USB (`thread join`). Code that
+- A secure Thread node joins only with the dataset typed at its USB (`thread join`), or as a
+  Thread joiner a commissioner admits by the node's joining code, which never leaves the
+  coprocessor but for `ot pskd` at the USB and is never logged. Code that
   joins by name, or builds a dataset with the default key, stays behind
   `#if !defined(NODESCALE_SECURE_BUILD)`.
 - A secure Wi-SUN build needs `NODESCALE_WISUN_CREDENTIALS`, a folder with the owner's
