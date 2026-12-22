@@ -96,10 +96,12 @@ void ble_core_init(void);
 // at the next session and returns COPROC_LINK_OK, a stop returns
 // COPROC_LINK_OK (a new session starts with nothing running), and a listen
 // returns COPROC_LINK_E_STATE. COPROC_LINK_E_NO_SPACE is either AppMain's
-// queue full, where the call never reached the core, changes nothing and no
-// look follows it, or the link's request table full, where the core holds the
-// new listen and looks; the caller cannot tell them apart, so the application
-// makes the call again. Returns COPROC_LINK_OK or a COPROC_LINK_E_* status.
+// queue full, where the call was not queued and no look follows it (an earlier
+// call that timed out and still waits there is applied with this one's
+// arguments, as they share one buffer), or the link's request table full,
+// where the core holds the new listen and looks. The caller cannot tell them
+// apart, so the application makes the call again. Returns COPROC_LINK_OK or a
+// COPROC_LINK_E_* status.
 int ble_core_set_scan(const ble_scan_cfg_t *cfg);
 int ble_core_set_listen(const ble_listen_cfg_t *cfg);
 int ble_core_set_adv(const ble_adv_cfg_t *cfg);

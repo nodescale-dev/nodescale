@@ -110,7 +110,7 @@ def test_a_sensor_not_heard_for_the_timeout_is_dropped():
 
 def test_the_age_steps_and_the_timeout_stops_where_it_can_show():
     """sens_age is a uint8: a timeout longer than AGE_MAX is taken as AGE_MAX,
-    so no sensor's age is ever capped short of the truth."""
+    so no sensor's age is ever capped below the real one."""
     seen = {}
     blesensel.heard(seen, (report(),), 0, -90)
     assert select(seen, 9999)[0][6] == [0]
@@ -574,6 +574,49 @@ def test_listen_en_off_while_a_listen_is_refused_sends_the_stop(blesens, clock):
         clock.now += blesens._RESEND_MS
         blesens.apply_listen()
     assert len(ble.listens) == 4 and alarms() == 0
+
+
+def test_a_stop_the_coprocessor_always_refuses_is_not_sent_for_good(blesens, clock):
+    """A coprocessor too old to know the request refuses the stop as well. Each
+    refusal makes the core look once more, so the calls end after _TRIES, and
+    the looks with them; turning listen_en on starts the count again."""
+    nodescale = sys.modules["nodescale"]
+    blesns = fakes.feature("blesns")
+    ble = nodescale.ble
+    ble.fail = EIO
+    blesens.apply_listen()
+    nodescale.dm.write(blesns, blesns.LISTEN_EN, False)
+    looks = 0
+    for _ in range(600):
+        blesens.apply_listen()
+        looks += ble.look()
+        clock.now += 1000
+    assert ble.listens == [(UUID,)] + [None] * blesens._TRIES
+    assert looks == blesens._TRIES and not ble.look()
+    nodescale.dm.write(blesns, blesns.LISTEN_EN, True)
+    blesens.apply_listen()
+    assert ble.listens[-1] == (UUID,)
+    nodescale.dm.write(blesns, blesns.LISTEN_EN, False)
+    del ble.listens[:]
+    for _ in range(60):
+        blesens.apply_listen()
+        clock.now += 1000
+    assert ble.listens == [None] * blesens._TRIES
+
+
+def test_a_stop_answered_with_valueerror_is_not_sent_again(blesens, clock):
+    """ValueError is the coprocessor's answer, so the call reached the core."""
+    nodescale = sys.modules["nodescale"]
+    blesns = fakes.feature("blesns")
+    ble = nodescale.ble
+    ble.fail = EIO
+    blesens.apply_listen()
+    nodescale.dm.write(blesns, blesns.LISTEN_EN, False)
+    ble.fail = ValueError("refused")
+    for _ in range(10):
+        blesens.apply_listen()
+        clock.now += blesens._RESEND_MS
+    assert ble.listens == [(UUID,), None]
 
 
 def test_a_stop_that_never_reaches_the_core_is_sent_again(blesens, clock):

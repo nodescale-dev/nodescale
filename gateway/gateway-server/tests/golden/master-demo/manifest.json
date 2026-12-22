@@ -5,7 +5,7 @@
     "db_end_state": "1e00f6d8b13fb759808bc775e98a04d510ec4924d13714d8ded934f2b70c4bff"
   },
   "captured_at": "2026-11-24T02:17:45.202692+00:00",
-  "features_desc_sha256": "8a53d152207e9fda1515ca83e4e62dad672d25cacbb9664872785a95595ba9ff",
+  "features_desc_sha256": "511f22a0c7f4e3ff30acea330fe22918a6a841af85b232e353950bdb612ac9ec",
   "lineage": [
     {
       "entry": "baseline of the reference application's golden master",
@@ -41,7 +41,7 @@
     },
     {
       "entry": "the BLE sensor timeout stops at what the age can show",
-      "note": "sens_timeout (blesns key 2) takes 10 to 250 seconds instead of 10 to 3600, so sens_age, a uint8 capped at 250, never reads less than the truth. In api_corpus each environmental sensor's schema shows the setting's max as 250, and the descriptions of sens_timeout and sens_age say so. Nothing else moves; db_end_state is unchanged."
+      "note": "sens_timeout (blesns key 2) takes 10 to 250 seconds instead of 10 to 3600, so sens_age, a uint8 in ten-second steps, is the real age rounded down and never reaches a cap. In api_corpus each environmental sensor's schema shows the setting's max as 250, and the descriptions of sens_timeout and sens_age say so. Nothing else moves; db_end_state is unchanged."
     }
   ],
   "openapi_snapshot_sha256": "50e5e24e6d7114b194c0a7b2207cc655c454c95c59edd4835f14769ed48beb76",

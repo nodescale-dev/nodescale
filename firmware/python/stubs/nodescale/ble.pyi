@@ -92,10 +92,9 @@ def listen(uuids: list[int] | tuple[int, ...] | None, *, window_ms: int = 1000, 
     been applied, and a coprocessor that restarts forgets the listen. Read
     :func:`listening` for what runs. A stop made while the link is down
     returns without an error: a new link session starts with no listen. A
-    call that raises ``EIO`` may never have reached the core (its event queue
-    full): the core then holds the listen it held before and does not look
-    because of it, so make the call again a few seconds later until one
-    returns.
+    call that raises ``EIO`` may not have reached the core (its event queue
+    full): the core may then hold the listen it held before, and does not look
+    because of it, so make the call again, a few times, a few seconds apart.
     """
 
 def listening() -> bool:
@@ -114,8 +113,9 @@ def listening() -> bool:
 
     The core does not keep a listen across a coprocessor restart. An
     application that wants one keeps it by comparing this with what it wants
-    and calling :func:`listen` again, or ``listen(None)``, while they differ
-    or the last call raised, a few seconds apart, and once whenever what it
+    and calling :func:`listen` again, or ``listen(None)``, while they differ,
+    a few seconds apart, a few times more after a call that raised
+    ``OSError``, and once whenever what it
     wants changes, even while they agree: this may still show a listen whose
     stop never landed, which the core stops at its next look unless a listen
     is wanted, and a listen the coprocessor refused stays wanted, and looked

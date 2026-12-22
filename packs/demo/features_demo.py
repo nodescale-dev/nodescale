@@ -179,7 +179,7 @@ ENVSNS_FEATURE = FeatureSet(
 # last heard, in BLESNS_AGE_STEP_S steps, so it moves once every few seconds
 # rather than on every poll. A uint8 holds it because sens_timeout, which no
 # reported sensor's age passes, is at most 250 s: a stale reading's age is
-# never capped short of the truth.
+# the real one rounded down to a step, never a cap.
 #
 # Its three settings persist at (65 << 8) | key (0x4101-0x4103), as envsns's
 # do (the extended NV layout above).

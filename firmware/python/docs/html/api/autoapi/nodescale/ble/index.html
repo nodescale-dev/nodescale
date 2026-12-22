@@ -385,10 +385,9 @@ event queue full.</p></li>
 been applied, and a coprocessor that restarts forgets the listen. Read
 <a class="reference internal" href="#nodescale.ble.listening" title="nodescale.ble.listening"><code class="xref py py-func docutils literal notranslate"><span class="pre">listening()</span></code></a> for what runs. A stop made while the link is down
 returns without an error: a new link session starts with no listen. A
-call that raises <code class="docutils literal notranslate"><span class="pre">EIO</span></code> may never have reached the core (its event queue
-full): the core then holds the listen it held before and does not look
-because of it, so make the call again a few seconds later until one
-returns.</p>
+call that raises <code class="docutils literal notranslate"><span class="pre">EIO</span></code> may not have reached the core (its event queue
+full): the core may then hold the listen it held before, and does not look
+because of it, so make the call again, a few times, a few seconds apart.</p>
 </dd></dl>
 
 <dl class="py function">
@@ -407,8 +406,9 @@ link busy or down) leaves it as it was until a look succeeds. A
 coprocessor too old to know <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> reads false.</p>
 <p>The core does not keep a listen across a coprocessor restart. An
 application that wants one keeps it by comparing this with what it wants
-and calling <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> again, or <code class="docutils literal notranslate"><span class="pre">listen(None)</span></code>, while they differ
-or the last call raised, a few seconds apart, and once whenever what it
+and calling <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> again, or <code class="docutils literal notranslate"><span class="pre">listen(None)</span></code>, while they differ,
+a few seconds apart, a few times more after a call that raised
+<code class="docutils literal notranslate"><span class="pre">OSError</span></code>, and once whenever what it
 wants changes, even while they agree: this may still show a listen whose
 stop never landed, which the core stops at its next look unless a listen
 is wanted, and a listen the coprocessor refused stays wanted, and looked

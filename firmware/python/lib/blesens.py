@@ -23,17 +23,21 @@ _PERIOD_MS = const(1000)        # and the pass without one
 # How long listening may stay off while listen_en is on before it is the fault.
 _FAULT_MS = const(10000)
 # How long after a listen or a stop it is sent again while listening() still
-# differs from listen_en, or after a call that raised. The core looks at the
-# coprocessor every 2 s while a listen is wanted or runs, or a call was not
-# answered OK, and a call waits 2 s at most, so by then listening() has caught
-# up with what the last call did; a coprocessor that refuses the listen (one
-# too old to know it) is asked every 2 s, not on every pass.
+# differs from listen_en, or after a call that raised OSError. The core looks
+# at the coprocessor every 2 s while a listen is wanted or runs, or a call was
+# not answered OK, and a call waits 2 s at most, so by then listening() has
+# caught up with what the last call did; a coprocessor that refuses the listen
+# (one too old to know it) is asked every 2 s, not on every pass.
 _RESEND_MS = const(2000)
+# The calls in a row that raise OSError before one is no longer sent again
+# while the two agree: a coprocessor that refuses every call would otherwise be
+# asked, and looked at, for good.
+_TRIES = const(5)
 
 dm.register(blesns)
 seen = {}
 wished = False          # listen_en on the last pass; the VM starts with no listen (the core stopped it)
-raised = False          # the last listen or stop raised: it may never have reached the core
+tries = 0               # the calls in a row that raised OSError, so may not have reached the core
 sent_for = None         # what the last listen or stop sent asked for; None: none since they agreed
 sent_at = 0             # when it was sent
 off_since = None        # since when listening has been off with listen_en on
@@ -76,30 +80,36 @@ def apply_listen():
     # even if the two agree, so the core holds what is wanted: listening() may
     # be a stop that never landed, which the core's look would otherwise end
     # as unwanted, or a refused listen the core would otherwise keep looking
-    # for. A call that raises may never have reached the core (its event queue
-    # full), which then holds the old listen and may never look again, so that
-    # send is made again every _RESEND_MS until a call returns; any other error
-    # is not acted on, as the pass reads what happened. The fault alarm is
+    # for. A call that raises OSError may not have reached the core (its event
+    # queue full), which may then hold the old listen and never look again, so
+    # that send is made again every _RESEND_MS until a call returns, _TRIES in a
+    # row at most once the two agree. ValueError is an answer: the call did
+    # reach the core, and the pass reads what happened. The fault alarm is
     # listen_en on and listening off for _FAULT_MS; it clears on the pass the
     # two agree, and listen_en off is never a fault.
-    global wished, raised, sent_for, sent_at, off_since
+    global wished, tries, sent_for, sent_at, off_since
     now = ticks_ms()
     want = bool(dm.get(blesns, blesns.LISTEN_EN))
     if not want:
         seen.clear()
     changed = want != wished
     wished = want
-    again = raised or ble.listening() != want
+    if changed:
+        tries = 0
+    again = 0 < tries < _TRIES or ble.listening() != want
     if changed or (again and (want != sent_for or ticks_diff(now, sent_at) >= _RESEND_MS)):
         sent_for = want
         sent_at = now
-        raised = False
         try:
             ble.listen((bthome.UUID,) if want else None, window_ms=_WINDOW_MS, duty=_DUTY)
-        except (OSError, ValueError):
-            raised = True
-    if not raised and ble.listening() == want:
+            tries = 0
+        except ValueError:
+            tries = 0
+        except OSError:
+            tries += 1
+    if not 0 < tries < _TRIES and ble.listening() == want:
         sent_for = None
+        tries = 0
     if want and not ble.listening():
         if off_since is None:
             off_since = now
