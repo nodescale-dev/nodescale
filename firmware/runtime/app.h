@@ -82,8 +82,8 @@ bool post_event_handler(AppEventHandler_t func, void *arg);
  * @param place Where it waits when the queue is full: static, this event's alone
  * @param func Handler function to call (executed in AppMain task context)
  * @param arg Argument to pass to handler
- * @note AppMain runs it after the events that filled the queue, then takes turns
- *       between the events that wait, oldest first, and the queue.
+ * @note It keeps its turn: AppMain runs it after the events that filled the
+ *       queue, and before any posted after it.
  * @note Posted again while it waits, it runs once, with the last @p arg.
  */
 void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg);
@@ -94,7 +94,7 @@ void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg);
  * @param func Handler function to call (executed in AppMain task context)
  * @param arg Argument to pass to handler
  * @param delay_ms Delay in milliseconds before event is posted; 0 is post_event_sure()
- * @note It is never lost, only late: with 16 pending its delay goes on in
+ * @note It is never lost, but may be late: with 16 pending its delay goes on in
  *       @p place until one of them has run, and a full queue holds it as
  *       post_event_sure()'s. Posted again while it waits in @p place, it runs
  *       once, with the last @p arg and delay.

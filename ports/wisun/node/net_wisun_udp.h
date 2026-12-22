@@ -8,6 +8,8 @@
 #include "net_port.h"
 #include "core_port.h"
 
+// Before the join starts (net_wisun.c's port_init()). Not 0: no socket would hear.
+int net_wisun_udp_init(void);
 net_udp_t net_wisun_udp_open(uint16_t port, uint8_t hop_limit, net_udp_rx_cb_t rx_cb, void *ctx);
 int net_wisun_udp_reopen(net_udp_t udp);
 void net_wisun_udp_close(net_udp_t udp);

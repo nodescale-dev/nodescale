@@ -8,7 +8,7 @@
 //
 // It checks that a delayed event whose time comes while the queue is full runs,
 // once; that one posted again while it waits runs once, with the last argument;
-// that the events that wait keep their order and take turns with the queue; that
+// that the events that wait keep their turn, before any posted after them; that
 // nothing runs, the watchdog's feed included, while AppMain is stuck; and that
 // a delayed event is late, not lost, when 16 others are pending; and, with
 // app_rtos.c, that a download (ota/tftp_get.c) ends.
@@ -398,47 +398,50 @@ static void work(void *arg)
   }
 }
 
-static void they_take_turns_with_new_work(void)
+static void new_work_runs_after_them_and_is_not_kept_out(void)
 {
   s_nran = 0;
+  s_work = 40;
+  CHECK(post_event_handler(work, NULL));   // its next is posted after the events that wait
   int n = fill();
   for (int i = 0; i < PLACES; i++) {
     post_event_sure(&s_place[i], note, ID(100 + i));
   }
-  // As soon as the queue has room, one event of new work is always in it.
-  s_work = 40;
-  static app_sure_t s_first;
-  post_event_sure(&s_first, work, NULL);
   run(1000);
-  CHECK(times(200) == 40);
-  int first = -1;
-  int in_a_row = 0;
-  for (int i = 0; i < s_nran; i++) {
-    if (s_ran[i] == 200 && first < 0) {
-      first = i;
-    }
+  CHECK(s_nran == n + PLACES + 40);
+  CHECK(s_ran[0] == 200);
+  for (int i = 0; i < n; i++) {
+    CHECK(s_ran[1 + i] == i + 1);
   }
-  CHECK(first == n + PLACES);
   for (int i = 0; i < PLACES; i++) {
-    CHECK(times(100 + i) == 1);
+    CHECK(s_ran[1 + n + i] == 100 + i);
   }
+  CHECK(times(200) == 40);
+}
 
-  // The same with the work queued before the events that wait.
+// An event that fills the queue and waits again, each time it runs.
+static int s_again;
+static app_sure_t s_again_place;
+static void again(void *arg)
+{
+  note(ID(300));
+  if (--s_again > 0) {
+    (void)fill();
+    post_event_sure(&s_again_place, again, arg);
+  }
+}
+
+static void one_that_waits_again_takes_a_new_turn(void)
+{
   s_nran = 0;
-  s_work = 40;
-  CHECK(post_event_handler(work, NULL));
-  (void)fill();
-  for (int i = 0; i < PLACES; i++) {
-    post_event_sure(&s_place[i], note, ID(100 + i));
-  }
+  int n = fill();
+  s_again = 5;
+  post_event_sure(&s_again_place, again, NULL);
   run(1000);
-  CHECK(times(200) == 40);
-  int longest = 0;
-  for (int i = 0; i < s_nran; i++) {
-    in_a_row = s_ran[i] >= 100 && s_ran[i] < 200 ? in_a_row + 1 : 0;
-    longest = in_a_row > longest ? in_a_row : longest;
+  CHECK(times(300) == 5 && s_nran == 5 * (n + 1));
+  for (int i = 0; i < 5; i++) {
+    CHECK(s_ran[i * (n + 1) + n] == 300);
   }
-  CHECK(longest == 1);
 }
 
 static int s_fed;
@@ -633,7 +636,8 @@ int main(void)
   a_delayed_event_outlives_a_full_queue();
   events_that_wait_keep_their_order();
   one_posted_again_runs_once_with_the_last_argument();
-  they_take_turns_with_new_work();
+  new_work_runs_after_them_and_is_not_kept_out();
+  one_that_waits_again_takes_a_new_turn();
   a_stuck_appmain_stays_stuck();
   one_too_many_is_late_and_not_lost();
   they_wait_for_the_queue_and_for_room_at_once();

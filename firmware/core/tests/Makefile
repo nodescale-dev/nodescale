@@ -80,8 +80,8 @@
 # and a zero-length one.
 # test_app_loop: AppMain's loop (runtime/app.c) with app_rtos.c, and with
 # app_bare.c (test_app_loop_bare), over a queue, timers and a clock of the
-# test's: an event the full queue refuses still runs, once and in its order,
-# takes turns with new work, and does not run while AppMain is stuck; a delayed
+# test's: an event the full queue refuses still runs, once and in its turn,
+# and does not run while AppMain is stuck; a delayed
 # one is late and not lost with 16 pending; and a download (ota/tftp_get.c)
 # over the RTOS loop ends.
 # test_ble_core_listen: the application's BLE listen (node/ble_core.c) against

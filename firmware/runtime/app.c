@@ -221,19 +221,20 @@ bool app_held(void)
 
 void app_run_held(bool empty, uint32_t queue_count)
 {
-  if (!app_held()) {
-    return;
-  }
-  AppEvent_t e = { 0 };
-  CORE_DECLARE_IRQ_STATE;
-  CORE_ENTER_ATOMIC();
-  // Until then, events queued before it are still to run.
-  if (empty || g_taken - g_held.first->mark >= app_port_queue_events) {
-    e = g_held.first->event;
-    leave(&g_held);
-  }
-  CORE_EXIT_ATOMIC();
-  if (e.func != NULL) {
+  while (app_held()) {
+    AppEvent_t e = { 0 };
+    CORE_DECLARE_IRQ_STATE;
+    CORE_ENTER_ATOMIC();
+    // Until then, events queued before it are still to run.
+    if (empty || g_taken - g_held.first->mark >= app_port_queue_events) {
+      e = g_held.first->event;
+      leave(&g_held);
+    }
+    CORE_EXIT_ATOMIC();
+    if (e.func == NULL) {
+      return;
+    }
+    empty = false;         // what it posts may be there now
     app_start_delayed();   // a delayed event waits for the queue in the room it was timed in
     run_event(&e, queue_count);
   }

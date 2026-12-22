@@ -123,6 +123,19 @@ static void test_watchdog_relay_walk(void)
   CHECK(arms_after_regression == 0, "relay walk: churn after the regression never re-arms, so one window bounds it");
 }
 
+// An expired watchdog asks the stack for its state (net_wisun.c's
+// join_watchdog_fired()): up stops it, whatever state was last handled, and
+// nothing else does.
+static void test_watchdog_expiry_when_up(void)
+{
+  for (uint32_t prev = 0; prev <= NET_JOIN_OPERATIONAL; prev++) {
+    CHECK(net_policy_watchdog_action(prev, NET_JOIN_OPERATIONAL) == NET_WD_STOP,
+          "Expiry: a node that is up is not disconnected, whatever was last handled");
+    CHECK(net_policy_watchdog_action(prev, NET_JOIN_DISCONNECTED) != NET_WD_STOP,
+          "Expiry: a node that is down is");
+  }
+}
+
 // A node that disconnects: OPERATIONAL, then DISCONNECTED, then silence.
 static void test_watchdog_disconnect_walk(void)
 {
@@ -222,6 +235,7 @@ int main(void)
   test_watchdog_action();
   test_watchdog_relay_walk();
   test_watchdog_disconnect_walk();
+  test_watchdog_expiry_when_up();
   test_should_escalate();
   test_escalate_after_s();
   test_watchdog_hold();

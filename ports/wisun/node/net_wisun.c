@@ -80,6 +80,7 @@ static void join_state_handle(void *arg);
 static void join_watchdog_timer_cb(void *arg);
 static void join_watchdog_fired(void *arg);
 static void join_watchdog_reconnect(void *arg);
+static void join_state_handle(void *arg);
 static uint32_t join_watchdog_compute_window_ms(uint32_t retry_count);
 static void join_watchdog_arm(void);
 
@@ -241,7 +242,11 @@ static int port_init(net_link_cb_t link_cb, void *ctx)
   s_link_cb = link_cb;
   s_link_ctx = ctx;
 
-  // Register Wi-SUN callbacks
+  // Every registration comes before the join: the SDK's event manager holds the
+  // lock it takes while its task waits in net_wisun_post() for this one.
+  if (net_wisun_udp_init() != 0) {
+    return -1;
+  }
   app_wisun_em_custom_callback_register(SL_WISUN_MSG_JOIN_STATE_IND_ID, join_state_cb);
   app_wisun_em_custom_callback_register(SL_WISUN_MSG_CONNECTION_LOST_IND_ID, connection_lost_cb);
 
@@ -774,11 +779,13 @@ static void join_watchdog_fired(void *arg)
         return;
     }
 
-    // The node is up, and the event that says so is behind this one: it stops
-    // the watchdog. Disconnecting would drop a mesh just joined.
+    // The node is up, and the event that says so is behind this one, or the
+    // SDK had no room for it: act on it here, which stops the watchdog.
+    // Disconnecting would drop a mesh just joined.
     sl_wisun_join_state_t now = SL_WISUN_JOIN_STATE_DISCONNECTED;
-    if (sl_wisun_get_join_state(&now) == SL_STATUS_OK && now == SL_WISUN_JOIN_STATE_OPERATIONAL) {
-        join_watchdog_arm();
+    if (sl_wisun_get_join_state(&now) == SL_STATUS_OK &&
+        net_policy_watchdog_action(s_major_state, (uint32_t)now) == NET_WD_STOP) {
+        join_state_handle((void *)(uintptr_t)now);
         return;
     }
 

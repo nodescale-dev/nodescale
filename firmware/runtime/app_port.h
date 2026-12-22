@@ -36,8 +36,9 @@ void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg);
 /** Whether an event waits: the loop then waits for nothing else. */
 bool app_held(void);
 
-/** One turn for the events that wait: AppMain calls it after each pass, and it
- *  runs the oldest once the events that were queued before it have run.
+/** Run the events that wait whose turn has come, oldest first: the events that
+ *  were queued before them have run, and none queued since. AppMain calls it
+ *  after each pass; an event that waits again takes a new turn.
  *  @p empty: the pass found the queue empty. @p queue_count as app_loop_pass()'s. */
 void app_run_held(bool empty, uint32_t queue_count);
 
