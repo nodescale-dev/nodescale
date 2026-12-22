@@ -480,8 +480,8 @@ static void nv_save(void)
 }
 
 // The application pins each bus's controller drives (machine_pin.c's order).
-#define SPI_PINS   ((1u << 3) | (1u << 4) | (1u << 5))   // SCK, MISO, MOSI
-#define I2C_PINS   ((1u << 10) | (1u << 11))             // SCL, SDA
+#define SPI_PINS   MACHINE_SPI_PINS   // the board's (machine_board.h)
+#define I2C_PINS   MACHINE_I2C_PINS
 
 // The pins other outputs and keepalives drive: their own and their frames'
 // chip selects. @p skip_pin is the declaration's own (being replaced).

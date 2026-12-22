@@ -16,7 +16,7 @@ one and not the other:
   only when the port's configuration enables it: the macros come from
   mp/mpconfigport.h, then the defaults in py/mpconfig.h and extmod/modmachine.h
   (an undefined macro is 0, as in C);
-- the frozen board module (mp/modules/board.py);
+- the frozen board module (the WP2's, ports/wp2/wp2_fg25_app/board.py);
 - the generated nodescale_features.envsns module, names and values.
 
 Dependency-free: the standard library and pytest.
@@ -322,7 +322,7 @@ def _py_constants(path):
 
 
 @pytest.mark.parametrize("module,source", [
-    ("board", os.path.join(PORT, "modules", "board.py")),
+    ("board", os.path.join(FIRMWARE, "..", "ports", "wp2", "wp2_fg25_app", "board.py")),
     ("nodescale_features.envsns", os.path.join(GEN, "envsns.py")),
 ])
 def test_python_module_matches(module, source):

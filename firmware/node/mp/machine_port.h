@@ -5,6 +5,7 @@
 #pragma once
 
 #include "mphalport.h"
+#include "machine_board.h"   // the board's application pins and buses
 
 // Release everything an application constructed: controllers reset, pins
 // back to disabled, Pin interrupts off. Called by the VM at each soft restart

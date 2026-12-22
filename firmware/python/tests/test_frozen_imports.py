@@ -44,6 +44,8 @@ REPO = os.path.dirname(FIRMWARE)
 MPY_DIR = os.path.join(FIRMWARE, "micropython")
 PORT_DIR = os.path.join(FIRMWARE, "node", "mp")
 MANIFEST = os.path.join(PORT_DIR, "manifest.py")
+# The board whose board.py the manifest freezes ($(BOARD_DIR), nodescale_core's BOARD): the WP2's.
+BOARD_DIR = os.path.join(REPO, "ports", "wp2", "wp2_fg25_app")
 MPCONFIGPORT = os.path.join(PORT_DIR, "mpconfigport.h")
 MPCONFIG = os.path.join(MPY_DIR, "py", "mpconfig.h")
 
@@ -83,6 +85,7 @@ def frozen_files(profile_dir):
     m = manifestfile.ManifestFile(manifestfile.MODE_FREEZE, {
         "MPY_DIR": MPY_DIR,
         "PORT_DIR": PORT_DIR,
+        "BOARD_DIR": BOARD_DIR,
         "NODESCALE_PROFILE_DIR": profile_dir,
     })
     m.execute(MANIFEST)

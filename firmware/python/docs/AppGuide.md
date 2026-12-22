@@ -376,7 +376,8 @@ from the stubs in `firmware/python/stubs/`:
 
 The whole reference starts at [html/api/index.html](html/api/index.html). Where the reference and
 the core's C source differ, the source wins: `firmware/node/mp/` (`modnodescale*.c`,
-`machine_*.c`, `mpconfigport.h`, `modules/board.py`). Why the core is built this way is
+`machine_*.c`, `mpconfigport.h`), with the board's pins and buses in its port
+(`ports/wp2/wp2_fg25_app/machine_board.h` and `board.py` on a WP2). Why the core is built this way is
 [TheoryOfOps.md](../../docs/TheoryOfOps.md) 5.10 and 8.3.
 
 ### 1.5 Versions: what an application may count on
@@ -1977,7 +1978,7 @@ with the section of this guide that explains it.
 | Question | Read |
 |---|---|
 | What a `nodescale` call does | `firmware/node/mp/modnodescale.c`, `modnodescale_dm.c`, `modnodescale_ble.c`, `modnodescale_nv.c`, `modnodescale_net.c`; the stubs in `firmware/python/stubs/` and [the API reference](html/api/index.html) |
-| What `machine` and the modules allow | `firmware/node/mp/mpconfigport.h`, `machine_*.c`, `modules/board.py` |
+| What `machine` and the modules allow | `firmware/node/mp/mpconfigport.h`, `machine_*.c`; the board's `machine_board.h` and `board.py` (`ports/wp2/wp2_fg25_app/` on a WP2) |
 | Boot, install, rollback, failures | `firmware/node/mp/modules/_boot.py`, `_install.py`; `firmware/node/bundle_mgr.c`, `supervisor.c`, `mp/vm.c` |
 | The data model | `shared/features_<pack>.py`, `shared/feature_allocation.lock.yaml`; `firmware/core/data_model.c` |
 | The bundle format | `firmware/core/ota/bundle.h`, `firmware/python/tools/bundle.py` |

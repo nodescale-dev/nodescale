@@ -3,10 +3,9 @@
 
 // machine.SPI on the node's main SoC (TheoryOfOps.md 5.10).
 //
-// One bus, SPI(0): EUSART3 on the mikroBUS socket, SCK PB02, MOSI PB01, MISO
-// PB00 (ports/wp2/WP2Hardware.md §4; EUSART3 is one of the two that reach port
-// B). Controller only. Chip select is the application's: a Pin on board.MB1_CS
-// (PB03, pulled up on the board) or on any other application pin. The pins
+// One bus, SPI(0), on the EUSART and pins the board's machine_board.h names
+// (on a WP2, EUSART3 on the mikroBUS socket). Controller only. Chip select is
+// the application's: a Pin on any application pin. The pins
 // stay disabled until an application constructs the bus, and go back to
 // disabled when the VM restarts (machine_spi_deinit_all()).
 //
@@ -33,15 +32,15 @@
 #include "machine_port.h"
 
 #define SPI_DEFAULT_BAUDRATE 1000000
-#define SPI_EUSART           EUSART3
-#define SPI_EUSART_NO        3
-#define SPI_CLOCK            cmuClock_EUSART3
-#define SPI_SCK_PORT         gpioPortB
-#define SPI_SCK_PIN          2
-#define SPI_MOSI_PORT        gpioPortB
-#define SPI_MOSI_PIN         1
-#define SPI_MISO_PORT        gpioPortB
-#define SPI_MISO_PIN         0
+#define SPI_EUSART           MACHINE_SPI_EUSART
+#define SPI_EUSART_NO        MACHINE_SPI_EUSART_NO
+#define SPI_CLOCK            MACHINE_SPI_CLOCK
+#define SPI_SCK_PORT         MACHINE_SPI_SCK_PORT
+#define SPI_SCK_PIN          MACHINE_SPI_SCK_PIN
+#define SPI_MOSI_PORT        MACHINE_SPI_MOSI_PORT
+#define SPI_MOSI_PIN         MACHINE_SPI_MOSI_PIN
+#define SPI_MISO_PORT        MACHINE_SPI_MISO_PORT
+#define SPI_MISO_PIN         MACHINE_SPI_MISO_PIN
 
 enum { FIRSTBIT_MSB = 0, FIRSTBIT_LSB = 1 };
 
@@ -167,9 +166,9 @@ static mp_obj_t machine_spi_make_new(const mp_obj_type_t *type, size_t n_args, s
 {
   mp_arg_check_num(n_args, n_kw, 1, MP_OBJ_FUN_ARGS_MAX, true);
   if (mp_obj_get_int(all_args[0]) != 0) {
-    mp_raise_ValueError(MP_ERROR_TEXT("SPI(0) is the one bus (board.MB1_SPI)"));
+    mp_raise_ValueError(MACHINE_SPI_ONE_BUS);
   }
-  machine_pin_check_bus((1u << 3) | (1u << 4) | (1u << 5));   // SCK, MISO, MOSI
+  machine_pin_check_bus(MACHINE_SPI_PINS);
   machine_spi_obj_t *self = &s_spi;
   self->base.type = type;
   self->baudrate = SPI_DEFAULT_BAUDRATE;
@@ -216,7 +215,7 @@ static void machine_spi_transfer(mp_obj_base_t *self_in, size_t len, const uint8
 
 bool machine_spi_uses_pin(unsigned int index)
 {
-  return s_spi.active && index >= 3 && index <= 5;
+  return s_spi.active && MACHINE_SPI_USES(index);
 }
 
 bool machine_spi_vm_busy(void)

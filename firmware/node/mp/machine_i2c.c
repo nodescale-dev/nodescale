@@ -3,10 +3,9 @@
 
 // machine.I2C on the node's main SoC (TheoryOfOps.md 5.10).
 //
-// One bus: I2C0 on the shared mikroBUS and Qwiic pins, SCL PC09 / SDA PC10
-// (ports/wp2/WP2Hardware.md §5), named board.QWIIC_I2C and board.MB1_I2C. The
-// board pulls both lines up (10 kΩ), so the pins are open drain with no pull
-// of their own. They stay disabled until an application constructs the bus,
+// The board's buses (its machine_board.h: on a WP2 one, I2C0 on the shared
+// mikroBUS and Qwiic pins). The board pulls the lines up, so the pins are
+// open drain with no pull of their own. They stay disabled until an application constructs the bus,
 // and go back to disabled when the VM restarts (machine_i2c_deinit_all()).
 //
 // Transfers run in the VM task, polled with a timeout: a stuck bus costs the
@@ -39,7 +38,7 @@
 #include "app_log.h"
 #include "log_ring.h"
 
-#define I2C_BUS_COUNT        1
+#define I2C_BUS_COUNT        MACHINE_I2C_BUS_COUNT
 #define I2C_DEFAULT_FREQ     100000
 #define I2C_TIMEOUT_MS       100
 #define CLEAR_HALF_PERIOD_US 5      // 100 kHz, whatever the bus's own clock
@@ -64,7 +63,7 @@ typedef struct {
 } i2c_bus_t;
 
 static const i2c_bus_t s_buses[I2C_BUS_COUNT] = {
-  { I2C0, cmuClock_I2C0, gpioPortC, 9, gpioPortC, 10 },
+  MACHINE_I2C_BUSES
 };
 
 static machine_i2c_obj_t s_objs[I2C_BUS_COUNT];
@@ -234,7 +233,7 @@ static mp_obj_t machine_i2c_make_new(const mp_obj_type_t *type, size_t n_args, s
   if (freq > I2C_FREQ_FAST_MAX) {
     freq = I2C_FREQ_FAST_MAX;
   }
-  machine_pin_check_bus((1u << 10) | (1u << 11));   // SCL, SDA
+  machine_pin_check_bus(MACHINE_I2C_PINS);
   s_vm_busy = true;   // before the object changes: the core's write reads it
   machine_i2c_obj_t *self = &s_objs[id];
   self->base.type = type;
@@ -336,7 +335,7 @@ static int machine_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n,
 
 bool machine_i2c_uses_pin(unsigned int index)
 {
-  return s_objs[0].active && (index == 10 || index == 11);
+  return s_objs[0].active && MACHINE_I2C_USES(index);
 }
 
 bool machine_i2c_vm_busy(void)

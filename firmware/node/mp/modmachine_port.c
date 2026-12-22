@@ -3,9 +3,9 @@
 
 // The port's part of the machine module (extmod/modmachine.c includes this
 // file through MICROPY_PY_MACHINE_INCLUDEFILE). TheoryOfOps.md 5.10: the
-// classes for mikroBUS and Qwiic (Pin, I2C, SoftI2C, SPI, UART, ADC, PWM,
-// time_pulse_us, and onewire beside them), each restricted to the pins
-// board.py names. No reset, bootloader, sleep or raw register access: the
+// classes for the board's application pins and buses (Pin, I2C, SoftI2C,
+// SPI, UART, ADC, PWM, time_pulse_us, and onewire beside them; machine_board.h),
+// each restricted to the pins board.py names. No reset, bootloader, sleep or raw register access: the
 // core owns the chip.
 
 #include "mphalport.h"

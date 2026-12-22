@@ -4,8 +4,8 @@
 // machine.ADC on the node's main SoC (TheoryOfOps.md 5.10), included by
 // extmod/machine_adc.c through MICROPY_PY_MACHINE_ADC_INCLUDEFILE.
 //
-// ADC(pin) on any application pin, through IADC0 and the analog bus; the
-// socket's analog pin is board.MB1_AN (PC00). One conversion per read, single
+// ADC(pin) on any application pin, through IADC0 and the analog bus; on a
+// WP2 the socket's analog pin is board.MB1_AN (PC00). One conversion per read, single
 // ended against ground, 12 bits, referenced to the main SoC's AVDD.
 //
 // On the node AVDD is 3.6 V while the pins, and so the mikroBUS signals, are on

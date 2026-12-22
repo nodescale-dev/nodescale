@@ -77,7 +77,7 @@ static vm_status_t s_status = { .gc_total = MICROPY_GC_HEAP_SIZE };
 const char vm_help_text[] =
   "NodeScale core, MicroPython.\n"
   "  nodescale.sys, nodescale.led, nodescale.cli, nodescale.dm, nodescale.ble, nodescale.nv, nodescale.net: the core's services (TheoryOfOps.md 5.10)\n"
-  "  machine: Pin, I2C, SoftI2C, SPI, UART, ADC, PWM on the pins board names (board.MB1_INT, ...)\n"
+  MACHINE_HELP_LINE
   "  Ctrl-D: soft restart (boot.py, then main.py)\n"
   "  Ctrl-X: back to the core's CLI\n";
 

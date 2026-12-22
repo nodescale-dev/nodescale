@@ -96,9 +96,10 @@ target_compile_definitions(slc PUBLIC
 # The node core: the WP2's data model (node, pwr and app compiled in, with
 # thrdnet unless NODESCALE_OPTIONAL_SETS says otherwise; every other set an
 # application registers at run time), both meshes, and the MicroPython VM
+# with the WP2's board.py beside this image's machine_board.h
 # (firmware/cmake/nodescale_core.cmake).
 include(${_fw}/cmake/nodescale_core.cmake)
-nodescale_core(wp2_fg25_app SETS node,pwr,app OPTIONAL_SETS thrdnet NETS wisun thread VM)
+nodescale_core(wp2_fg25_app SETS node,pwr,app OPTIONAL_SETS thrdnet NETS wisun thread VM BOARD ${CMAKE_CURRENT_LIST_DIR}/..)
 
 # Link with slc and write the image's .s37, .hex and .bin (cmake/slc_image.cmake).
 slc_image(wp2_fg25_app)

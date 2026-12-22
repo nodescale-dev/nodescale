@@ -27,7 +27,7 @@ SDK = os.path.dirname(HERE)
 PYDIR = os.path.dirname(SDK)
 STUBS = os.path.join(PYDIR, "stubs")
 FAKES = os.path.join(SDK, "src", "nodescale_sdk", "fakes")
-FROZEN_BOARD = os.path.join(PYDIR, "..", "node", "mp", "modules", "board.py")
+FROZEN_BOARD = os.path.join(PYDIR, "..", "..", "ports", "wp2", "wp2_fg25_app", "board.py")
 NO_STUB = {"asyncio.py", "micropython.py", "__init__.py"}
 
 

@@ -97,9 +97,9 @@ every seam.
 | Coprocessor link (only on a board with two chips) | [`core/uart_rpc/uart_hal.h`](../firmware/core/uart_rpc/uart_hal.h) | A UART that the coprocessor link (`core/coproc_link/`, the core's framed RPC in `core/uart_rpc/`) runs over: init, a non-blocking read, a blocking write | `runtime/efr32/uart_hal.c` |
 
 A node that runs Python applications also needs the MicroPython port: `mphalport`,
-`mpconfigport.h` and the `machine` classes for the pins and buses an application may drive, plus
-a frozen `board.py` that names them. Every pin it does not name is the core's, and `machine`
-refuses it.
+`mpconfigport.h` and the `machine` classes (`firmware/node/mp/`), which drive the pins and buses
+the board's `machine_board.h` gives applications, plus the board's frozen `board.py` that names
+them. Every pin it does not name is the core's, and `machine` refuses it.
 
 What every node reports, whatever its hardware, is the data model's always-on feature sets
 (`always_on` in [`shared/features_core.py`](../shared/features_core.py)). A port reports the
@@ -135,9 +135,10 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
    the image's include path, so each image names its own board's, while a source compiled from
    another image's folder reads that folder's headers first, so a board fact placed in a shared
    header silently becomes another board's fact.
-3. **Decide what applications may drive.** Name the application's pins and buses in `board.py`
-   and give each a fixed peripheral instance in the `machine` classes. Everything else stays the
-   core's.
+3. **Decide what applications may drive.** List the application's pins and give each bus a
+   fixed peripheral instance in the board's `machine_board.h`, on the image's include path, and
+   name them in its `board.py`, which `nodescale_core`'s `BOARD` freezes
+   (`ports/wp2/wp2_fg25_app/` has the WP2's). Everything else stays the core's.
 4. **Pick its networks.** Link the mesh adapters the board's radios support. With more than one,
    go through `net_port_select` and let NV choose at boot.
 5. **Give it a product ID and a flash layout.** The core arms only an update whose product ID is
