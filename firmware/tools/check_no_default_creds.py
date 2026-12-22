@@ -71,10 +71,35 @@ NAME_JOIN_SOURCES = (
 
 
 def c_strings(path: str) -> list[bytes]:
-    """Every string literal in the C file at `path`, with \\" and \\\\ undone."""
+    """Every string literal in the C file at `path`, with \\" and \\\\ undone: none
+    from a comment or a character literal, so a comment that still quotes an
+    old log line does not count as the line."""
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    return [re.sub(r"\\([\\\"])", r"\1", m).encode() for m in re.findall(r'"((?:[^"\\\n]|\\.)*)"', text)]
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            i = text.find("\n", i)
+            i = n if i < 0 else i
+        elif text.startswith("/*", i):
+            i = text.find("*/", i + 2)
+            i = n if i < 0 else i + 2
+        elif c in "\"'":
+            j, lit = i + 1, []
+            while j < n and text[j] != c and text[j] != "\n":
+                if text[j] == "\\" and j + 1 < n:
+                    lit.append(text[j + 1] if text[j + 1] in "\"\\" else text[j : j + 2])
+                    j += 2
+                else:
+                    lit.append(text[j])
+                    j += 1
+            if c == '"':
+                out.append("".join(lit).encode())
+            i = j + 1
+        else:
+            i += 1
+    return out
 
 
 def thread_default_key(header: str = COPROC_LINK_H) -> bytes:
@@ -154,6 +179,15 @@ def self_test() -> int:
     for what, text in NAME_JOIN:
         got = bool(scan(clean + text + clean, demo=chain))
         print(f"  {'ok' if got else 'FAIL'}: {what} fails")
+        fails += not got
+    # A text quoted only in a comment, or after a character literal, is not logged.
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = os.path.join(tmp, "probe.c")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write('// was: "Thread: scanning %s for \\"%s\\""\n'
+                    "/* \"old\" */ char q = '\"'; log(\"Thread: looking\");\n")
+        got = c_strings(probe) == [b"Thread: looking"]
+        print(f"  {'ok' if got else 'FAIL'}: a comment's text is not read as a string")
         fails += not got
     # Each text is still what its sources log, so the scan would find it in their image.
     repo = os.path.dirname(FIRMWARE)
