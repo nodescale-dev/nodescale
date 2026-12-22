@@ -97,9 +97,9 @@ every seam.
 | Coprocessor link (only on a board with two chips) | [`core/uart_rpc/uart_hal.h`](../firmware/core/uart_rpc/uart_hal.h) | A UART that the coprocessor link (`core/coproc_link/`, the core's framed RPC in `core/uart_rpc/`) runs over: init, a non-blocking read, a blocking write | `runtime/efr32/uart_hal.c` |
 
 A node that runs Python applications also needs the MicroPython port: `mphalport`,
-`mpconfigport.h` and the `machine` classes for the pins and buses an application may drive, plus
-a frozen `board.py` that names them. Every pin it does not name is the core's, and `machine`
-refuses it.
+`mpconfigport.h` and the `machine` classes (`firmware/node/mp/`), which drive the pins and buses
+the board's `machine_board.h` gives applications, plus the board's frozen `board.py` that names
+them. Every pin it does not name is the core's, and `machine` refuses it.
 
 What every node reports, whatever its hardware, is the data model's always-on feature sets
 (`always_on` in [`shared/features_core.py`](../shared/features_core.py)). A port reports the
@@ -135,9 +135,27 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
    the image's include path, so each image names its own board's, while a source compiled from
    another image's folder reads that folder's headers first, so a board fact placed in a shared
    header silently becomes another board's fact.
-3. **Decide what applications may drive.** Name the application's pins and buses in `board.py`
-   and give each a fixed peripheral instance in the `machine` classes. Everything else stays the
-   core's.
+3. **Decide what applications may drive.** List the application's pins and give each bus a
+   fixed peripheral instance in the board's `machine_board.h`, on the image's include path, and
+   name them in its `board.py`, which `nodescale_core`'s `BOARD` freezes
+   (`ports/wp2/wp2_fg25_app/` has the WP2's). Everything else stays the core's. The header
+   defines:
+   - the pins: `MACHINE_PIN_COUNT` (at most 32) and `MACHINE_PINS`, one `PIN(index, name, port,
+     pin)` for each index from 0, once;
+   - the one I2C bus: `MACHINE_I2C_NO` (the controller, as 1 for I2C1), its `_SCL_` and `_SDA_`
+     `PORT` and `PIN`, and `MACHINE_I2C_PINS` and `MACHINE_I2C_USES(i)`, the same pins by index;
+   - the one SPI bus: `MACHINE_SPI_EUSART_NO`, its `_SCK_`, `_MOSI_` and `_MISO_`
+     `PORT` and `PIN`, `MACHINE_SPI_PINS`, `MACHINE_SPI_USES(i)` and `MACHINE_SPI_ONE_BUS`;
+   - the one UART, if it has one (without it `machine.UART` is left out):
+     `MACHINE_UART_EUSART_NO`, its `_TX_` and `_RX_` `PORT` and `PIN`, `MACHINE_UART_PINS`,
+     `MACHINE_UART_USES(i)` and `MACHINE_UART_ONE_PORT`;
+   - `MACHINE_PIN_ID_HINT`, `MACHINE_COUNTER_SRC_HINT` and `MACHINE_HELP_LINE`, the texts that
+     name its pins.
+
+   The build checks that each `_PINS` mask and `_USES` agree and that no index is missing,
+   repeated or past the count. It does not yet check a bus's `PORT` and `PIN` against its
+   entries in `MACHINE_PINS`: they must name the same pins as its mask. The peripherals, clocks
+   and interrupt handlers come from the numbers.
 4. **Pick its networks.** Link the mesh adapters the board's radios support. With more than one,
    go through `net_port_select` and let NV choose at boot.
 5. **Give it a product ID and a flash layout.** The core arms only an update whose product ID is

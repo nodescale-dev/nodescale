@@ -3,9 +3,9 @@
 
 // machine.Pin on the node's main SoC (TheoryOfOps.md 5.10).
 //
-// An application may drive the twelve pins of the mikroBUS socket (MB1), whose
-// I2C pair is also the Qwiic connector's (ports/wp2/WP2Hardware.md §5); board.py
-// names them. Every other pin is the core's. A pin stays disabled, its reset
+// An application may drive the pins the board's machine_board.h lists (on a
+// WP2, the twelve of the mikroBUS socket); its board.py names them. Every
+// other pin is the core's. A pin stays disabled, its reset
 // state, until an application uses it, and goes back to disabled when the VM
 // restarts (machine_pin_deinit_all()). Nothing stops a Pin on a pin a bus
 // class holds (I2C on SCL/SDA, SPI, UART, PWM): that is the application's
@@ -27,7 +27,7 @@
 #include "safe_out.h"
 #include "vm.h"
 
-#define PIN_COUNT        12
+#define PIN_COUNT        MACHINE_PIN_COUNT
 
 enum { MODE_NONE = -1, MODE_IN = 0, MODE_OUT = 1, MODE_OPEN_DRAIN = 2 };
 enum { PULL_NONE = 0, PULL_UP = 1, PULL_DOWN = 2 };
@@ -35,24 +35,26 @@ enum { IRQ_RISING = 1, IRQ_FALLING = 2 };
 
 #define PIN(idx, n, p, i)  [idx] = { { &machine_pin_type }, MP_QSTR_ ## n, gpioPort ## p, i, idx }
 
-// mikroBUS order: AN RST CS SCK MISO MOSI | PWM INT RX TX SCL SDA.
+// MACHINE_PINS gives each index from 0 to MACHINE_PIN_COUNT - 1 once: an
+// index given twice is an error here, and with as many entries as the count
+// and none past it, none is left out.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Woverride-init"
 static const machine_pin_obj_t s_pins[PIN_COUNT] = {
-  PIN( 0, PC00, C, 0),    // MB1_AN
-  PIN( 1, PC01, C, 1),    // MB1_RST, 10 kOhm pull-up on the board
-  PIN( 2, PB03, B, 3),    // MB1_CS, 10 kOhm pull-up
-  PIN( 3, PB02, B, 2),    // MB1_SCK
-  PIN( 4, PB00, B, 0),    // MB1_MISO
-  PIN( 5, PB01, B, 1),    // MB1_MOSI
-  PIN( 6, PC05, C, 5),    // MB1_PWM
-  PIN( 7, PC06, C, 6),    // MB1_INT
-  PIN( 8, PC07, C, 7),    // MB1_RX, the node receives
-  PIN( 9, PC08, C, 8),    // MB1_TX, the node sends
-  PIN(10, PC09, C, 9),    // MB1_SCL, Qwiic SCL, 10 kOhm pull-up
-  PIN(11, PC10, C, 10),   // MB1_SDA, Qwiic SDA, 10 kOhm pull-up
+  MACHINE_PINS
 };
+#pragma GCC diagnostic pop
+#undef PIN
+
+#define PIN(idx, n, p, i)  1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: not MACHINE_PIN_COUNT entries");
+#undef PIN
+#define PIN(idx, n, p, i)  [idx] = 1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: an index past MACHINE_PIN_COUNT");
+#undef PIN
 
 // The handlers of Pin.irq(), by pin. A root pointer, so the GC keeps them.
-MP_REGISTER_ROOT_POINTER(mp_obj_t machine_pin_irq_handler[12]);
+MP_REGISTER_ROOT_POINTER(mp_obj_t machine_pin_irq_handler[MACHINE_PIN_COUNT]);
 
 static int8_t s_mode[PIN_COUNT] = { [0 ... PIN_COUNT - 1] = MODE_NONE };
 static int32_t s_int_no[PIN_COUNT] = { [0 ... PIN_COUNT - 1] = -1 };
@@ -76,7 +78,7 @@ static const machine_pin_obj_t *pin_lookup(mp_obj_t id)
     }
     mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("Pin(%q) is not an application pin"), name);
   }
-  mp_raise_TypeError(MP_ERROR_TEXT("Pin id: a name from board, such as board.MB1_INT"));
+  mp_raise_TypeError(MACHINE_PIN_ID_HINT);
 }
 
 // The same, for a machine class that will drive or configure the pin: never

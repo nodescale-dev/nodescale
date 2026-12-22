@@ -5,7 +5,7 @@
 // extmod/machine_adc.c through MICROPY_PY_MACHINE_ADC_INCLUDEFILE.
 //
 // ADC(pin) on any application pin, through IADC0 and the analog bus; the
-// socket's analog pin is board.MB1_AN (PC00). One conversion per read, single
+// board's board.py names its analog pins. One conversion per read, single
 // ended against ground, 12 bits, referenced to the main SoC's AVDD.
 //
 // On the node AVDD is 3.6 V while the pins, and so the mikroBUS signals, are on
@@ -49,12 +49,28 @@ static uint32_t s_vddio_mv = 3300;
 static uint32_t s_bus_alloc_b;   // the analog bus halves this module allocated
 static uint32_t s_bus_alloc_cd;
 
+// Whether the board lists a pin on port A: a constant, so a board with none
+// carries no code for that port's half of the bus.
+#define PIN(idx, n, p, i)  [(gpioPort##p == gpioPortA) ? MACHINE_PIN_COUNT : (idx)] = 1
+enum { BOARD_HAS_PORT_A = sizeof((char[]){ MACHINE_PINS }) > MACHINE_PIN_COUNT };
+#undef PIN
+
 void machine_adc_deinit_all(void)
 {
   if (s_iadc_on) {
     IADC_reset(IADC0);
     CMU_ClockEnable(cmuClock_IADC0, false);
     s_iadc_on = false;
+  }
+  if (BOARD_HAS_PORT_A) {   // port A's halves this module gave ADC0
+    uint32_t a = GPIO->ABUSALLOC;
+    if ((a & _GPIO_ABUSALLOC_AEVEN0_MASK) == GPIO_ABUSALLOC_AEVEN0_ADC0) {
+      a &= ~_GPIO_ABUSALLOC_AEVEN0_MASK;
+    }
+    if ((a & _GPIO_ABUSALLOC_AODD0_MASK) == GPIO_ABUSALLOC_AODD0_ADC0) {
+      a &= ~_GPIO_ABUSALLOC_AODD0_MASK;
+    }
+    GPIO->ABUSALLOC = a;
   }
   GPIO->BBUSALLOC &= ~s_bus_alloc_b;
   GPIO->CDBUSALLOC &= ~s_bus_alloc_cd;
@@ -108,11 +124,14 @@ static void iadc_start(void)
   s_vddio_mv = convert(iadcPosInputVddio, ADC_CFG_SUPPLY) * ADC_BANDGAP_MV * 4U / ADC_MAX;
 }
 
-// The analog bus reaches a pin through its port's even or odd half.
+// The analog bus reaches a pin through its port's even or odd half: port A's,
+// port B's, or ports C and D's.
 static void bus_allocate(mp_hal_pin_obj_t pin)
 {
   bool odd = pin->pin & 1U;
-  if (pin->port == gpioPortB) {
+  if (BOARD_HAS_PORT_A && pin->port == gpioPortA) {
+    GPIO->ABUSALLOC |= odd ? GPIO_ABUSALLOC_AODD0_ADC0 : GPIO_ABUSALLOC_AEVEN0_ADC0;
+  } else if (pin->port == gpioPortB) {
     uint32_t bit = odd ? GPIO_BBUSALLOC_BODD0_ADC0 : GPIO_BBUSALLOC_BEVEN0_ADC0;
     GPIO->BBUSALLOC |= bit;
     s_bus_alloc_b |= bit;

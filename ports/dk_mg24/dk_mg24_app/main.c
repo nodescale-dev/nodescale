@@ -6,9 +6,8 @@
 #include "reset.h"
 
 // Latch why we rebooted before any other code can clear EMU_RSTCAUSE. It is
-// an accumulating register, and SDK components classify it before main() runs
-// (OpenThread's crash handler reads and clears it in sl_main_init()), so it is
-// latched from the first hook sl_main_init() offers.
+// an accumulating register, and SDK components may classify it before main()
+// runs, so it is latched from the first hook sl_main_init() offers.
 void app_init_pre_clock(void)
 {
   reset_capture_cause();

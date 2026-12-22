@@ -11,7 +11,7 @@ A secure image takes its network credentials from the owner, so it must hold
 none of the ones this repository ships, all of them public:
 
   - the default Thread network key (COPROC_LINK_THREAD_DEFAULT_KEY), which the
-    coprocessor's join by name builds its dataset with: anyone can join a network
+    join by name builds its dataset with: anyone can join a network
     formed with it. That is the framework's key in core/coproc_link/coproc_link.h and,
     with --thread-key-header, a product's own, from the header
     cmake/thread_key.cmake writes into the build folder (secure_build.sh passes
@@ -20,9 +20,9 @@ none of the ones this repository ships, all of them public:
     (tools/wisun_credentials.py's demo_blocks()), as DER or as any line of its
     PEM text.
 
-It must also hold none of the join by name (NAME_JOIN): the coprocessor's scan
-for a network by its name and the main SoC's `thread name`, each found by text
-only it logs or prints. A secure node joins Thread only with the dataset
+It must also hold none of the join by name (NAME_JOIN): the scan for a network
+by its name, on the coprocessor or a one-chip node, and the main SoC's `thread
+name`, each found by text only it logs or prints. A secure node joins Thread only with the dataset
 typed at its USB. The release images are stripped and built with LTO, so their
 symbols say nothing; the text is in the image that ships. A dev image holds all
 of these, which is how the check shows it can see them. tools/secure_build.sh
@@ -49,14 +49,57 @@ from wisun_credentials import CredentialError, demo_blocks  # noqa: E402
 
 COPROC_LINK_H = os.path.join(FIRMWARE, "core", "coproc_link", "coproc_link.h")
 
-# The join by name, by text only it has: wp2_mg24_app/svc_net.c's scan for the
-# network's name (begin_discovery, discover_done), which builds its dataset
-# with the default key, and ports/thread/node/net_thread_mesh.c's `thread name`.
+# The join by name, by text only it has: the scan for the network's name
+# (begin_discovery, discover_done), which builds its dataset with the default
+# key, in wp2_mg24_app/svc_net.c and, on one chip, ports/thread/node/
+# net_thread_ot.c, which log the same lines; and
+# ports/thread/node/net_thread_mesh.c's `thread name`.
 NAME_JOIN = (
-    ("the coprocessor's join by name", b'Thread: scanning %s for "%s"'),
-    ("the coprocessor's join by name", b'" not heard; scanning again in'),
+    ("the join by name", b'Thread: scanning %s for "%s"'),
+    ("the join by name", b'" not heard; scanning again in'),
     ("the main SoC's thread name", b"Thread network name set to"),
 )
+
+# Where each NAME_JOIN text is logged or printed, relative to the repository.
+# The self-test reads each C string in these files, so a line reworded in one
+# of them, and no longer what the scan looks for, fails the self-test.
+NAME_JOIN_SOURCES = (
+    ("ports/wp2/wp2_mg24_app/svc_net.c", "ports/thread/node/net_thread_ot.c"),
+    ("ports/wp2/wp2_mg24_app/svc_net.c", "ports/thread/node/net_thread_ot.c"),
+    ("ports/thread/node/net_thread_mesh.c",),
+)
+
+
+def c_strings(path: str) -> list[bytes]:
+    """Every string literal in the C file at `path`, with \\" and \\\\ undone: none
+    from a comment or a character literal, so a comment that still quotes an
+    old log line does not count as the line."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            i = text.find("\n", i)
+            i = n if i < 0 else i
+        elif text.startswith("/*", i):
+            i = text.find("*/", i + 2)
+            i = n if i < 0 else i + 2
+        elif c in "\"'":
+            j, lit = i + 1, []
+            while j < n and text[j] != c and text[j] != "\n":
+                if text[j] == "\\" and j + 1 < n:
+                    lit.append(text[j + 1] if text[j + 1] in "\"\\" else text[j : j + 2])
+                    j += 2
+                else:
+                    lit.append(text[j])
+                    j += 1
+            if c == '"':
+                out.append("".join(lit).encode())
+            i = j + 1
+        else:
+            i += 1
+    return out
 
 
 def thread_default_key(header: str = COPROC_LINK_H) -> bytes:
@@ -137,6 +180,22 @@ def self_test() -> int:
         got = bool(scan(clean + text + clean, demo=chain))
         print(f"  {'ok' if got else 'FAIL'}: {what} fails")
         fails += not got
+    # A text quoted only in a comment, or after a character literal, is not logged.
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = os.path.join(tmp, "probe.c")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write('// was: "Thread: scanning %s for \\"%s\\""\n'
+                    "/* \"old\" */ char q = '\"'; log(\"Thread: looking\");\n")
+        got = c_strings(probe) == [b"Thread: looking"]
+        print(f"  {'ok' if got else 'FAIL'}: a comment's text is not read as a string")
+        fails += not got
+    # Each text is still what its sources log, so the scan would find it in their image.
+    repo = os.path.dirname(FIRMWARE)
+    for (what, text), sources in zip(NAME_JOIN, NAME_JOIN_SOURCES, strict=True):
+        for src in sources:
+            got = any(text in line for line in c_strings(os.path.join(repo, src)))
+            print(f"  {'ok' if got else 'FAIL'}: {src} logs {what}'s text {text.decode()!r}")
+            fails += not got
     print(f"check_no_default_creds --self-test: {'ok' if not fails else f'{fails} failed'}")
     return 1 if fails else 0
 

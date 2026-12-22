@@ -33,7 +33,8 @@ sdk_pin(boards/hardware/board/config/brd4270b_brd4002a/sl_rail_util_pti_config.h
 # the SLC-generated dk_fg25_app.cmake compiles them into the slc target.
 # Everything else is the node core (nodescale_core, below), as wp2_fg25_app
 # builds it, with that board's headers (device_config.h, flash_layout.h,
-# fw_slot_owner.h): this image is that application on the dev kit's board.
+# fw_slot_owner.h, machine_board.h) and board.py: this image is that
+# application on the dev kit's board.
 set(_wp2 ${_ports}/wp2/wp2_fg25_app)
 target_include_directories(slc PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/..
@@ -75,7 +76,7 @@ target_compile_definitions(slc PUBLIC
 # thrdnet unless NODESCALE_OPTIONAL_SETS says otherwise), both meshes, and the
 # MicroPython VM (firmware/cmake/nodescale_core.cmake).
 include(${_fw}/cmake/nodescale_core.cmake)
-nodescale_core(dk_fg25_app SETS node,pwr,app OPTIONAL_SETS thrdnet NETS wisun thread VM)
+nodescale_core(dk_fg25_app SETS node,pwr,app OPTIONAL_SETS thrdnet NETS wisun thread VM BOARD ${_wp2})
 
 # Link with slc and write the image's .s37, .hex and .bin (cmake/slc_image.cmake).
 slc_image(dk_fg25_app)

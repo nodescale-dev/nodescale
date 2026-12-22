@@ -16,7 +16,13 @@
 #include "app_log.h"
 #include "em_device.h"
 #include "features.h"
+#include "sl_component_catalog.h"
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+#include "FreeRTOS.h"   // FreeRTOS kernel (a one-chip kit): the running task
+#include "task.h"
+#else
 #include "kernel/include/os.h"
+#endif
 #include "nv_keys.h"
 #include "nvm3_default.h"
 #include "reset.h"
@@ -86,6 +92,16 @@ __attribute__((noreturn, used)) void fault_record(uint32_t *sp, uint32_t exc_ret
   bool frame_ok = in_ram((uint32_t)sp, 32u);
   if ((exc_return & 0x4u) != 0u) {
     r->flags |= F_PSP;
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+    // FreeRTOS gives the running task's name, not its stack's bounds; its
+    // Cortex-M33 port sets PSPLIM, so an overflow faults as STKOF (below).
+    const char *name = pcTaskGetName(NULL);
+    if (in_ram((uint32_t)name, sizeof r->task)) {
+      for (size_t i = 0; i < sizeof r->task - 1u && name[i] != '\0'; i++) {
+        r->task[i] = name[i];
+      }
+    }
+#else
     const OS_TCB *tcb = OSTCBCurPtr;
     if (in_ram((uint32_t)tcb, sizeof *tcb)) {
       const char *name = tcb->NamePtr;
@@ -102,6 +118,7 @@ __attribute__((noreturn, used)) void fault_record(uint32_t *sp, uint32_t exc_ret
         frame_ok = false;   // stacking went past the stack: the frame is not there
       }
     }
+#endif
   } else {
     strcpy(r->task, (exc_return & 0x8u) != 0u ? "main" : "ISR");
   }
@@ -136,7 +153,22 @@ __attribute__((noreturn, used)) void fault_record(uint32_t *sp, uint32_t exc_ret
   }
 
 FAULT_VECTOR(HardFault_Handler, 3)
+#if defined(SL_CATALOG_MPU_PRESENT)
+// The SDK's MPU service, which OpenThread's platform layer requires (the MG24
+// kit's image), owns MemManage_Handler and calls this hook from C, when the
+// EXC_RETURN is gone. With no other exception active the fault came from a
+// task, whose frame is on its stack (PSP); otherwise from a handler, whose
+// frame lies under the MPU handler's own, so none is read.
+void mpu_fault_handler(void)
+{
+  if ((SCB->ICSR & SCB_ICSR_RETTOBASE_Msk) != 0u) {
+    fault_record((uint32_t *)__get_PSP(), 0xFFFFFFFDu, 4u);   // thread mode, PSP
+  }
+  fault_record(NULL, 0xFFFFFFF1u, 4u);   // handler mode, MSP
+}
+#else
 FAULT_VECTOR(MemManage_Handler, 4)
+#endif
 FAULT_VECTOR(BusFault_Handler, 5)
 FAULT_VECTOR(UsageFault_Handler, 6)
 

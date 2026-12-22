@@ -6,7 +6,7 @@
 # lists its own files and settings, then calls
 #
 #   nodescale_core(<target> SETS <set,set,...> [OPTIONAL_SETS <set,set,...>]
-#                  NETS <mesh>... [VM] [INCLUDE_BEFORE])
+#                  NETS <mesh>... [VM BOARD <dir>] [INCLUDE_BEFORE] [ONECHIP])
 #
 # after add_executable(<target> ...) and before linking it to the generated
 # project's library (the `slc` target). It adds:
@@ -27,7 +27,14 @@
 # - each mesh NETS names (wisun, thread): its node code in ports/<mesh>/node,
 #   and for Wi-SUN the release-only `rf` test and the event task's settings;
 # - VM: the MicroPython VM and what the core runs it with (the application
-#   supervisor and area, bundles, the port, `sys`, the VM's own sources);
+#   supervisor and area, bundles, the port, `sys`, the VM's own sources), and
+#   BOARD, the folder of the board's board.py, frozen as the board module. The
+#   board's machine_board.h (the pins and buses the machine classes drive) is
+#   found on the include path, as its device_config.h is;
+# - ONECHIP, for a board with no coprocessor: the coprocessor link, its RPC,
+#   its firmware update and BLE through it are left out, node/coproc_none.c
+#   answers for them as a link that is never up, and Thread runs on the chip
+#   itself (ports/thread/node/net_thread_ot.c) instead of through the link;
 # - debug builds at -Os for what is not stepped through (QCBOR, the portable
 #   OTA modules, the shared core's and the node's own C, the generated
 #   data model, the generated project's output, the SDK, MicroPython),
@@ -42,9 +49,12 @@ include_guard(GLOBAL)
 get_filename_component(_nodescale_core_fw ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 
 macro(nodescale_core _nc_target)
-    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE" "SETS;OPTIONAL_SETS" "NETS" ${ARGN})
+    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE;ONECHIP" "SETS;OPTIONAL_SETS;BOARD" "NETS" ${ARGN})
     if(NOT _nc_SETS)
         message(FATAL_ERROR "nodescale_core(${_nc_target}): SETS names no data-model set")
+    endif()
+    if(_nc_VM AND NOT _nc_BOARD)
+        message(FATAL_ERROR "nodescale_core(${_nc_target}): VM needs BOARD, the folder of the board's board.py")
     endif()
     set(_fw ${_nodescale_core_fw})
     set(_node ${_fw}/node)
@@ -126,12 +136,12 @@ macro(nodescale_core _nc_target)
         ${_node}/dm_core.c
         ${_node}/net_core.c
         ${_node}/nv_text.c
-        ${_node}/ble_core.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_node}/ble_core.c>
         # Firmware updates: the image slot's owner, the goals, the coprocessor's
         # DFU and the multicast receiver
         ${_node}/fw_slot.c
         ${_node}/ota_mgr.c
-        ${_node}/coproc_dfu.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_node}/coproc_dfu.c>
         ${_fw}/core/ota/mfota_rx.c
         ${_fw}/core/ota/mfota_asm.c
         ${_fw}/core/ota/crc32.c
@@ -143,13 +153,15 @@ macro(nodescale_core _nc_target)
         ${_fw}/core/rpc_frame.c
         ${_fw}/net/net_port_select.c
         # The coprocessor link (core/coproc_link) and its RPC (core/uart_rpc)
-        ${_fw}/core/coproc_link/coproc_link.c
-        ${_fw}/core/coproc_link/coproc_link_client.c
-        ${_fw}/core/uart_rpc/cobs.c
-        ${_fw}/core/uart_rpc/crc16.c
-        ${_fw}/core/uart_rpc/uart_receiver.c
-        ${_fw}/core/uart_rpc/uart_rpc.c
-        ${_fw}/core/uart_rpc/uart_sender.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/coproc_link/coproc_link.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/coproc_link/coproc_link_client.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/cobs.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/crc16.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_receiver.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_rpc.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_sender.c>
+        # A board with no coprocessor: the link is never up (coproc_none.c)
+        $<$<BOOL:${_nc_ONECHIP}>:${_node}/coproc_none.c>
         # The data model: the engine, its compiled-in sets, NV
         ${_fw}/core/data_model.c
         ${_fw}/core/dm_schema.c
@@ -180,7 +192,9 @@ macro(nodescale_core _nc_target)
 
     if("thread" IN_LIST _nc_NETS)
         target_sources(${_nc_target} PRIVATE
-            ${_ports}/thread/node/net_thread_link.c
+            # Thread through the coprocessor link, or on this chip itself
+            $<IF:$<BOOL:${_nc_ONECHIP}>,${_ports}/thread/node/net_thread_ot.c,${_ports}/thread/node/net_thread_link.c>
+            $<$<BOOL:${_nc_ONECHIP}>:${_ports}/thread/node/thread_radio_ot.c>
             ${_ports}/thread/node/net_thread_mesh.c
         )
     endif()
@@ -328,6 +342,8 @@ macro(nodescale_core_vm_ _nc_target)
     get_filename_component(MICROPY_DIR ${_fw}/micropython ABSOLUTE)
     get_filename_component(MICROPY_PORT_DIR ${_node}/mp ABSOLUTE)
     set(MICROPY_FROZEN_MANIFEST ${MICROPY_PORT_DIR}/manifest.py)
+    # The manifest's $(BOARD_DIR): the board's board.py.
+    get_filename_component(MICROPY_BOARD_DIR ${_nc_BOARD} ABSOLUTE)
     # No manifest here uses require(); mkrules.cmake only checks the directory
     # has a README, so point it at the vendored tree rather than vendor
     # micropython-lib.

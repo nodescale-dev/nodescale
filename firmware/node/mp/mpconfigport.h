@@ -138,8 +138,11 @@
 #define MICROPY_PY_TIME_GMTIME_LOCALTIME_MKTIME (1)
 #define MICROPY_PY_TIME_INCLUDEFILE         "modtime_port.c"
 #define MICROPY_EPOCH_IS_1970               (1)
-// machine (5.10): the classes for mikroBUS and Qwiic, each restricted to the
-// pins board.py names, and none of the raw-register, reset or sleep functions.
+// machine (5.10): the classes for the board's application pins and buses
+// (its machine_board.h; machine_pin_irq_handler's size is its pin count),
+// each restricted to the pins board.py names, and none of the raw-register,
+// reset or sleep functions.
+#include "machine_board.h"
 #define MICROPY_PY_MACHINE                  (1)
 #define MICROPY_PY_MACHINE_INCLUDEFILE      "modmachine_port.c"
 #define MICROPY_PY_MACHINE_EXTRA_GLOBALS    { MP_ROM_QSTR(MP_QSTR_Pin), MP_ROM_PTR(&machine_pin_type) }, \
@@ -155,9 +158,13 @@
 #define MICROPY_PY_MACHINE_SOFTI2C          (1)
 #define MICROPY_PY_MACHINE_SPI              (1)
 #define MICROPY_PY_MACHINE_SOFTSPI          (0)
+#if defined(MACHINE_UART_EUSART_NO)
 #define MICROPY_PY_MACHINE_UART             (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "machine_uart_port.c"
 #define MICROPY_PY_MACHINE_UART_READCHAR_WRITECHAR (1)
+#else
+#define MICROPY_PY_MACHINE_UART             (0)  // the board gives none (machine_board.h)
+#endif
 #define MICROPY_PY_MACHINE_ADC              (1)
 #define MICROPY_PY_MACHINE_ADC_INCLUDEFILE  "machine_adc_port.c"
 #define MICROPY_PY_MACHINE_ADC_READ_UV      (1)

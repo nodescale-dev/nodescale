@@ -541,8 +541,9 @@ bit 1 Thread), so the gateway sees one.
 - **A secure build carries no default credential.** The defaults this repository ships are
   public: the default Thread key (section 12) and the SDK's Wi-SUN demonstration certificates
   and key. So a secure build joins Thread only with the dataset typed at its USB
-  (`thread join <hex>`): `thread name` is refused, and the coprocessor has no join by name (it refuses
-  an `ot_start` without a dataset). A secure Wi-SUN build is built with the owner's chain, from
+  (`thread join <hex>`): `thread name` is refused, and neither the coprocessor nor a one-chip node
+  (`ports/thread/node/net_thread_ot.c`) has a join by name: each refuses to start Thread
+  without a dataset. A secure Wi-SUN build is built with the owner's chain, from
   the folder `NODESCALE_WISUN_CREDENTIALS` names (`ca.pem`, `device.pem`, `device.key`;
   `ports/wisun/node/wisun_creds.h`), and its configure fails with no folder or with the demonstration
   chain in it. `tools/secure_build.sh` scans every secure image and fails on any of those bytes

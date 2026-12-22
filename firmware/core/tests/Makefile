@@ -18,8 +18,6 @@
 # test_ota_mgr: the OTA manager's tick (node/ota_mgr.c) with the trial's port
 # and policy, and the slot stubbed: a goal disarms an armed image it does not
 # name, but not the previous core a revert holds for its install.
-# test_no_trial: the trial port's stand-in on a kit that applies no core
-# defines every function node/fw_trial_port.h declares.
 # test_data_model: the data model engine against the reference node's generated
 # data model and the generator's schema blobs (tests/host/), with only
 # core_port's lock and log line and device_config stubbed. Needs python3.
@@ -202,7 +200,7 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
          $(BUILD)/test_node_proto $(BUILD)/test_node_proto_secure $(BUILD)/test_cli_vm $(BUILD)/test_cli_vm_secure \
          $(BUILD)/test_tftp_get $(BUILD)/test_port_core \
          $(BUILD)/test_coproc_core $(BUILD)/test_coproc_dfu $(BUILD)/test_usb_dfu \
-         $(BUILD)/test_bundle $(BUILD)/test_bundle_secure $(BUILD)/test_identify $(BUILD)/test_tx_power $(BUILD)/test_fw_trial $(BUILD)/test_no_trial \
+         $(BUILD)/test_bundle $(BUILD)/test_bundle_secure $(BUILD)/test_identify $(BUILD)/test_tx_power $(BUILD)/test_fw_trial \
          $(BUILD)/test_ota_mgr \
          $(BUILD)/test_gbl_verify $(BUILD)/test_mfota_asm $(BUILD)/test_utc_sync \
          $(BUILD)/test_qstr_pool \
@@ -329,12 +327,13 @@ $(BUILD)/test_ble_core_listen: test_ble_core_listen.c $(BLE_CORE_SRC) $(NODE)/bl
 $(BUILD)/test_net_mesh: test_net_mesh.c ../../net/net_mesh.h ../../net/net_port_select.h ../net_port.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote ../../net -iquote .. -o $@ $<
 
+# mpconfigport.h includes the board's machine_board.h: the reference board's.
 $(BUILD)/test_qstr_pool: test_qstr_pool.c ../../micropython/py/qstr.h $(NODE)/mp/mpconfigport.h | $(BUILD)
-	$(CC) $(CFLAGS) -DNO_QSTR -I ../../micropython -I $(NODE)/mp -o $@ $<
+	$(CC) $(CFLAGS) -DNO_QSTR -I ../../micropython -I $(NODE)/mp -I $(BOARD) -o $@ $<
 
 # parsenum.c's other functions want the VM: the linker drops them.
 $(BUILD)/test_float_text: test_float_text.c $(NODE)/float_text.h ../../micropython/py/parsenum.c $(NODE)/mp/mpconfigport.h | $(BUILD)
-	$(CC) $(CFLAGS) -Wno-unused-parameter -DNO_QSTR -DMP_QSTRnull=0 -I ../../micropython -I $(NODE)/mp -iquote $(NODE) \
+	$(CC) $(CFLAGS) -Wno-unused-parameter -DNO_QSTR -DMP_QSTRnull=0 -I ../../micropython -I $(NODE)/mp -I $(BOARD) -iquote $(NODE) \
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< ../../micropython/py/parsenum.c -lm
 
 $(BUILD)/test_float_text_novm: test_float_text.c $(NODE)/float_text.h | $(BUILD)
@@ -374,17 +373,6 @@ $(BUILD)/test_ota_mgr: test_ota_mgr.c $(NODE)/ota_mgr.c $(NODE)/ota_mgr.h $(NODE
                        $(LOG_SRC) host/core_log_host.c | $(BUILD)
 	$(CC) $(DM_FLAGS) $(SAN) $(APP_AREA_INC) -o $@ test_ota_mgr.c $(NODE)/fw_trial_port.c ../ota/fw_trial.c \
 	    $(BOARD)/fw_targets.c $(GEN)/features.c host/core_log_host.c $(LOG_SRC) -lm
-
-# The trial port's stand-in on a kit that applies no core defines all of fw_trial_port.h:
-# test_no_trial.c's code, its comments left out, calls each function the header names.
-$(BUILD)/test_no_trial: test_no_trial.c ../../../ports/dk_mg24/dk_mg24_app/no_trial.c ../../node/fw_trial_port.h | $(BUILD)
-	@names=$$(grep -o 'fw_trial_port_[A-Za-z0-9_]*' ../../node/fw_trial_port.h | sort -u); \
-	[ -n "$$names" ] || { echo "fw_trial_port.h names no fw_trial_port_ function"; exit 1; }; \
-	code=$$(python3 -c 'import re, sys; print(re.sub(r"//[^\n]*|/\*.*?\*/", "", open(sys.argv[1]).read(), flags=re.S))' test_no_trial.c); \
-	for f in $$names; do \
-	  printf '%s\n' "$$code" | grep -q "$$f(" || { echo "test_no_trial.c does not call $$f"; exit 1; }; \
-	done
-	$(CC) $(CFLAGS) $(SAN) -iquote ../../node -o $@ test_no_trial.c ../../../ports/dk_mg24/dk_mg24_app/no_trial.c
 
 # The reference node's data model, as wp2_fg25_app generates it.
 $(GEN)/features.c $(GEN)/features.h: $(wildcard $(SHARED)/*.py) | $(BUILD)

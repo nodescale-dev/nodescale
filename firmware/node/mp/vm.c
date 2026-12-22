@@ -29,6 +29,13 @@
 #include "app_log.h"
 #include "bundle_mgr.h"
 #include "cmsis_os2.h"
+#include "sl_component_catalog.h"
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+#include "FreeRTOS.h"
+#include "task.h"
+// FreeRTOS's CMSIS layer takes a static stack only with a static control block.
+static StaticTask_t s_tcb;
+#endif
 #include "cli.h"
 #include "console.h"
 #include "machine_port.h"
@@ -77,7 +84,7 @@ static vm_status_t s_status = { .gc_total = MICROPY_GC_HEAP_SIZE };
 const char vm_help_text[] =
   "NodeScale core, MicroPython.\n"
   "  nodescale.sys, nodescale.led, nodescale.cli, nodescale.dm, nodescale.ble, nodescale.nv, nodescale.net: the core's services (TheoryOfOps.md 5.10)\n"
-  "  machine: Pin, I2C, SoftI2C, SPI, UART, ADC, PWM on the pins board names (board.MB1_INT, ...)\n"
+  MACHINE_HELP_LINE
   "  Ctrl-D: soft restart (boot.py, then main.py)\n"
   "  Ctrl-X: back to the core's CLI\n";
 
@@ -142,8 +149,16 @@ void vm_attach_console(void)
   vm_wake();
 }
 
-// The VM task stack's low-water mark: Micrium zeroes a stack when it creates
-// the task, and the stack grows down, so count the zero words from the bottom.
+// The VM task stack's low-water mark. FreeRTOS fills a stack with its own
+// pattern and keeps the mark itself.
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+static uint32_t stack_unused(void)
+{
+  return s_thread != NULL ? (uint32_t)uxTaskGetStackHighWaterMark((TaskHandle_t)s_thread) * sizeof(StackType_t) : 0u;
+}
+#else
+// Micrium zeroes a stack when it creates the task, and the stack grows down,
+// so count the zero words from the bottom.
 static uint32_t stack_unused(void)
 {
   const uint32_t *p = (const uint32_t *)s_stack;
@@ -153,6 +168,7 @@ static uint32_t stack_unused(void)
   }
   return (uint32_t)((const uint8_t *)p - (const uint8_t *)s_stack);
 }
+#endif
 
 void vm_status(vm_status_t *out)
 {
@@ -546,6 +562,10 @@ void vm_start(void)
     .name       = "VM",
     .stack_mem  = s_stack,
     .stack_size = sizeof(s_stack),
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+    .cb_mem     = &s_tcb,
+    .cb_size    = sizeof(s_tcb),
+#endif
     .priority   = VM_TASK_PRIORITY,
   };
   s_thread = osThreadNew(vm_task, NULL, &attr);

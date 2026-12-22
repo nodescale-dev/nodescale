@@ -34,6 +34,8 @@ static const char *const MESH_READ_PATTERNS[] = {
   "thread",
   "nb",
   "coproc",
+  "radio",
+  "radio antenna",
   "ble",
   "mfota",
   "safe",

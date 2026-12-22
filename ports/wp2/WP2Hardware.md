@@ -24,7 +24,7 @@ this repository ([`GOVERNANCE.md`](../../GOVERNANCE.md)) or sent to Firia throug
 [`README.md`](../../README.md). Peripheral routing limits are from the EFR32FG25 datasheet Rev
 1.1 Table 6.5 and the EFR32MG24 datasheet Table 6.7 (DBUS routing). What the images configure
 is in each image's `.slcp` (`ports/wp2/wp2_*/`) and, for the mikroBUS socket,
-`firmware/node/mp/machine_*.c` and `mp/modules/board.py`.
+`wp2_fg25_app/machine_board.h` and `board.py`, which `firmware/node/mp/machine_*.c` read.
 
 | Ref | Part | Flash / RAM | Crystals |
 |---|---|---|---|

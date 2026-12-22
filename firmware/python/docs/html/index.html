@@ -439,7 +439,7 @@ python3 firmware/python/tools/bundle.py show envsensor-0.1.0.fpk                
 <tr><td><code>time</code></td><td>the boot clock and the gateway's clock</td><td><a href="api/autoapi/time/index.html">time</a></td></tr>
 <tr><td><code>nodescale_features.&lt;name&gt;</code></td><td>one generated module per <em>feature set</em> (3.2)</td><td>this guide</td></tr>
 </tbody></table></div>
-<p>The whole reference starts at <a href="api/index.html">html/api/index.html</a>. Where the reference and the core's C source differ, the source wins: <code>firmware/node/mp/</code> (<code>modnodescale*.c</code>, <code>machine_*.c</code>, <code>mpconfigport.h</code>, <code>modules/board.py</code>). Why the core is built this way is <a href="../../../docs/TheoryOfOps.md">TheoryOfOps.md</a> 5.10 and 8.3.</p>
+<p>The whole reference starts at <a href="api/index.html">html/api/index.html</a>. Where the reference and the core's C source differ, the source wins: <code>firmware/node/mp/</code> (<code>modnodescale*.c</code>, <code>machine_*.c</code>, <code>mpconfigport.h</code>), with the board's pins and buses in its port (<code>ports/wp2/wp2_fg25_app/machine_board.h</code> and <code>board.py</code> on a WP2). Why the core is built this way is <a href="../../../docs/TheoryOfOps.md">TheoryOfOps.md</a> 5.10 and 8.3.</p>
 <h3 id="appguide-15-versions-what-an-application-may-count-on"><a class="anchor" href="#appguide-15-versions-what-an-application-may-count-on" aria-hidden="true">#</a>1.5 Versions: what an application may count on</h3>
 <p><code>nodescale.API_VERSION</code> is an integer that grows when the API grows. This core's is <strong>19</strong>.</p>
 <div class="table-wrap"><table>
@@ -1168,7 +1168,7 @@ python3 firmware/python/tools/bundle.py build envsensor --apps packs/demo/apps -
 <th>Read</th>
 </tr></thead><tbody>
 <tr><td>What a <code>nodescale</code> call does</td><td><code>firmware/node/mp/modnodescale.c</code>, <code>modnodescale_dm.c</code>, <code>modnodescale_ble.c</code>, <code>modnodescale_nv.c</code>, <code>modnodescale_net.c</code>; the stubs in <code>firmware/python/stubs/</code> and <a href="api/index.html">the API reference</a></td></tr>
-<tr><td>What <code>machine</code> and the modules allow</td><td><code>firmware/node/mp/mpconfigport.h</code>, <code>machine_*.c</code>, <code>modules/board.py</code></td></tr>
+<tr><td>What <code>machine</code> and the modules allow</td><td><code>firmware/node/mp/mpconfigport.h</code>, <code>machine_*.c</code>; the board's <code>machine_board.h</code> and <code>board.py</code> (<code>ports/wp2/wp2_fg25_app/</code> on a WP2)</td></tr>
 <tr><td>Boot, install, rollback, failures</td><td><code>firmware/node/mp/modules/_boot.py</code>, <code>_install.py</code>; <code>firmware/node/bundle_mgr.c</code>, <code>supervisor.c</code>, <code>mp/vm.c</code></td></tr>
 <tr><td>The data model</td><td><code>shared/features_&lt;pack&gt;.py</code>, <code>shared/feature_allocation.lock.yaml</code>; <code>firmware/core/data_model.c</code></td></tr>
 <tr><td>The bundle format</td><td><code>firmware/core/ota/bundle.h</code>, <code>firmware/python/tools/bundle.py</code></td></tr>
