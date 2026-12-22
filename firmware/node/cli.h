@@ -34,8 +34,9 @@ void cli_register(const char *name, cli_fn_t fn, const char *help);
 // gateway's `cmd`. Returns 0 when @p out is the whole answer. A command that
 // answers later (cli_defer(): a Python command, or one that asks the coprocessor)
 // returns its number instead, and its answer, or "(no answer)" at its timeout,
-// goes to the cli_on_remote_answer() function with that number. One at a
-// time: a new one drops the answer still to come. Call from AppMain.
+// goes to the cli_on_remote_answer() function with that number. A secure
+// build refuses every Python command here. One at a time: a new one drops the
+// answer still to come. Call from AppMain.
 uint32_t cli_exec_capture(const char *line, char *out, size_t out_len);
 
 // True while cli_exec_capture() or the VM (cli_vm_post()) runs a command: it

@@ -15,10 +15,10 @@
  *   - fg_verify starts the slot's check, which runs in slices (fw_slot.c), and
  *     is answered when the check reports.
  *   - fg_commit is started first and then answered, so a commit the node
- *     refuses is answered as refused and can be sent again. An FG25 image's
- *     commit only posts an event, which sets the image to install and reboots
- *     the node shortly after, so its answer still goes out before the port
- *     does.
+ *     could not start is answered as refused and can be sent again. An FG25
+ *     image's runs as an event, and is answered once that event has either
+ *     set the reboot, which comes late enough for the answer to go out before
+ *     the port does, or failed.
  *
  * A data file (such as another board's image an application sends on) is
  * written as data_fetch.c writes one from the gateway, under its rules: the
@@ -63,11 +63,11 @@
 
 typedef enum {
   ST_OK = 0,
-  ST_REFUSED,     // preconditions not met: the slot busy, the image too big
-  ST_STATE,       // the op does not belong in the session's state
-  ST_ARGS,        // unknown op, or malformed arguments
+  ST_REFUSED,     // preconditions not met: the slot busy, the image too big; a core's commit to send again
+  ST_STATE,       // the op does not belong in the session's state, or the armed image is gone
+  ST_ARGS,        // unknown op, malformed arguments, or a commit of another version
   ST_SEQUENCE,    // the chunk is not where the stream is
-  ST_FLASH,       // the slot write failed
+  ST_FLASH,       // the slot write failed, or the commit did and no reboot follows
   ST_VERIFY,      // the image does not verify
 } status_t;
 
@@ -99,6 +99,8 @@ static struct {
   uint32_t written;
   uint32_t crc;
   int64_t verify_slot;
+  bool committing;           // a core's commit runs: commit_slot is answered when it ends
+  int64_t commit_slot;
   char name[DATA_FETCH_NAME_MAX];   // a data file's, from fg_init
 } s;
 
@@ -447,7 +449,7 @@ static void op_commit(QCBORDecodeContext *d, int64_t slot)
   }
   bool versioned = s.target == FW_IMAGE_MAIN || s.target == FW_IMAGE_COPROC;
   if (!arg_float(d, &version) || (versioned && !fw_version_eq(version, s.version))) {
-    send_status(slot, ST_REFUSED);
+    send_status(slot, ST_ARGS);
     return;
   }
   if (s.target == FW_IMAGE_DATA) {
@@ -458,21 +460,38 @@ static void op_commit(QCBORDecodeContext *d, int64_t slot)
   }
   if (s.target == FW_IMAGE_MAIN) {
     if (!fw_version_eq(fw_slot_armed_version(), s.version)) {
-      send_status(slot, ST_REFUSED);
+      send_status(slot, ST_STATE);
       return;
     }
-    // Posted, then answered: the commit runs from AppMain's queue after this
-    // reply and leads to the node's reboot. Refused (the queue full), the
-    // image stays armed and the session with it, for the host to send
-    // fg_commit again.
-    bool posted = fw_slot_commit_if_armed(s.version);
-    send_status(slot, posted ? ST_OK : ST_REFUSED);
-    s.done = posted;
+    // The commit runs from AppMain's queue: commit_poll() answers it. Refused
+    // (the queue full), the image stays armed and the session with it, for the
+    // host to send fg_commit again.
+    s.committing = fw_slot_commit_if_armed(s.version);
+    s.commit_slot = slot;
+    if (!s.committing) {
+      send_status(slot, ST_REFUSED);
+    }
     return;
   }
   bool started = s.target == FW_IMAGE_COPROC ? ota_mgr_apply_coproc(s.version) : bundle_mgr_install_staged();
   send_status(slot, started ? ST_OK : ST_REFUSED);
   s.done = started;
+}
+
+// A core's commit has ended once its reboot is set, or once the slot commits
+// no more: the bootloader did not take the image, or the trial's record did not
+// write, and the node runs on.
+static void commit_poll(void)
+{
+  if (fw_slot_rebooting()) {
+    s.committing = false;
+    s.done = true;
+    send_status(s.commit_slot, ST_OK);
+  } else if (!fw_slot_committing()) {
+    s.committing = false;
+    s.state = SESS_IDLE;
+    send_status(s.commit_slot, ST_FLASH);
+  }
 }
 
 static void dispatch(const char *cmd, QCBORDecodeContext *d)
@@ -559,6 +578,11 @@ void usb_dfu_poll(void)
     end(EXIT_DTR);
     return;
   }
+  if (s.committing) {
+    s.last_ms = now;
+    commit_poll();   // no more input is read until it has answered, nor does the cap end it
+    return;
+  }
   if (now - s.start_ms >= CAP_MS) {
     end(EXIT_CAP);
     return;
@@ -573,7 +597,7 @@ void usb_dfu_poll(void)
   }
   s_last.polls++;
   int c;
-  for (int i = 0; i < PUMP_MAX && !s_pend.busy && !s.done && (c = console_dfu_getc()) >= 0; i++) {
+  for (int i = 0; i < PUMP_MAX && !s_pend.busy && !s.committing && !s.done && (c = console_dfu_getc()) >= 0; i++) {
     s.last_ms = now;
     s_last.rx_bytes++;
     if (c != 0) {

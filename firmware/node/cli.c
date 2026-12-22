@@ -504,6 +504,12 @@ uint32_t cli_exec_capture(const char *line, char *out, size_t out_len)
       snprintf(out, out_len, "%s: unknown command; try ?", argv[0]);
       return 0;
     }
+#if defined(NODESCALE_SECURE_BUILD)
+    // cli_policy.h names the core's lines: an application's command of the same
+    // name, on a board without the core's, is not one of them.
+    snprintf(out, out_len, "%s", CLI_POLICY_REFUSAL);
+    return 0;
+#endif
     // The VM answers it, through cli_reply().
     if (!vm_post_cli((uint8_t)slot, s_seq + 1, stmt != NULL ? stmt : line)) {
       snprintf(out, out_len, "%s: the VM is busy", argv[0]);

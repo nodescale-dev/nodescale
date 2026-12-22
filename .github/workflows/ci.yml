@@ -188,6 +188,11 @@ jobs:
       - name: Build the coprocessor application
         run: firmware/build.sh wp2_mg24_app
 
+      - name: Build the one-chip dev kit's application
+        # The one image built with nodescale_core's ONECHIP, so what only it compiles
+        # (coproc_none.c, net_thread_ot.c) is built on every change.
+        run: firmware/build.sh dk_mg24_app
+
       - name: Build the main SoC's application (debug, held to its flash margin)
         # --require-margin: the step fails unless the build measured the image and held its
         # margin, so neither FLASH_MARGIN_MIN=0 nor a lost margin entry passes it quietly.

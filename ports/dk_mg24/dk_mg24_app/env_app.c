@@ -7,18 +7,17 @@
  * core reaches it through vm.h. This image has no VM: this task stands where
  * the VM's does (below AppMain, so a slow application never delays the
  * gateway protocol), implements vm.h for the core, and does what envsensor
- * does with the core's own interfaces, the way nodescale.dm and nodescale.ble do:
+ * does with the core's own interfaces, the way nodescale.dm does:
  *
  *   - every sample_interval seconds, or at once when the gateway writes
  *     envsns, a reading from the simulated SHT40 (python/lib/sht4x_sim.py:
  *     a 20-minute drift around 22 C and 45 %RH, warmed by the heater) goes
  *     into envsns with its threshold alarms (packs/demo/apps/envsensor/
  *     envalarms.py: latched, with hysteresis);
- *   - it advertises its own AltBeacon (tags.py: "FWP2", the chip's EUI-64,
- *     eight zero bytes; every second);
  *   - `env` shows the last reading.
  *
- * Unlike envsensor it does not scan for tags (tagctl is not in the image).
+ * Unlike envsensor it neither advertises a beacon nor scans for tags: the
+ * image has no BLE.
  * envsns is compiled into this image's data model rather than registered.
  */
 
@@ -28,12 +27,10 @@
 
 #include "app.h"
 #include "app_log.h"
-#include "ble_core.h"
 #include "cli.h"
 #include "cmsis_os2.h"
 #include "console.h"
 #include "data_model.h"
-#include "em_system.h"
 #include "features.h"
 #include "vm.h"
 
@@ -46,12 +43,6 @@
 #define SIM_HEAT_C      1.5f
 #define SIM_HEAT_TAU_MS 60000.0f
 #define TWO_PI          6.2831853f
-
-// tags.py's beacon, and nodescale.ble.advertise()'s defaults
-static const uint8_t NODE_ORG[4] = { 'F', 'W', 'P', '2' };
-#define ADVERTISE_MS      1000u
-#define BEACON_REF_RSSI   (-59)
-#define BEACON_MFG_ID     0x005Au
 
 static osThreadId_t s_thread;
 static volatile uint32_t s_heartbeat;
@@ -126,32 +117,11 @@ static uint32_t sample(void)
   return interval_s * 1000u;
 }
 
-static void advertise(void)
-{
-  ble_adv_cfg_t adv = {
-    .enable = true,
-    .ref_rssi = BEACON_REF_RSSI,
-    .mfg_id = BEACON_MFG_ID,
-    .interval_ms = ADVERTISE_MS,
-    .tx_dbm = 0,
-  };
-  uint64_t uid = SYSTEM_GetUnique();
-  memcpy(adv.id, NODE_ORG, sizeof NODE_ORG);
-  for (int i = 0; i < 8; i++) {
-    adv.id[sizeof NODE_ORG + i] = (uint8_t)(uid >> (56 - 8 * i));
-  }
-  int rc = ble_core_set_adv(&adv);
-  if (rc != COPROC_LINK_OK) {
-    app_log_level(APP_LOG_LEVEL_WARNING, "env: beacon not advertised yet (%d); it follows the MG24 side's next session\n", rc);
-  }
-}
-
 static void app_task(void *arg)
 {
   (void)arg;
   s_t0_ms = now_ms();
   app_log_info("env: simulated envsensor running\n");
-  advertise();
   for (;;) {
     s_heartbeat++;
     uint32_t wait_ms = sample();

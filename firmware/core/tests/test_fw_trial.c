@@ -205,6 +205,7 @@ static bool step(node_t *n, const scenario_t *sc);
 static void save(node_t *n);
 
 static bool g_drop_fails;  // the runs in which each boot's first drop of a staged commit fails
+static bool g_drop_late;   // the runs in which it fails until the boot's restore would have armed that commit
 static int g_commit_fails;  // the runs in which this commit's trial record does not write (1: the first; 0: none)
 
 // The port's drop (fw_slot_drop_staged()): the staged image gone, as NV keeps
@@ -215,6 +216,9 @@ static bool drop(node_t *n)
 {
   if (g_drop_fails && !n->drop_failed) {
     n->drop_failed = true;
+    return false;
+  }
+  if (g_drop_late && n->uptime_ms < RESTORE_MS + CHECK_MS + 2u * TICK_MS) {
     return false;
   }
   if (n->staged_since_boot || n->slot_staged != n->t.drop_version) {
@@ -460,8 +464,8 @@ static bool tick(node_t *n, const scenario_t *sc)
     boot(n, sc);  // the bad core's crash
     return true;
   }
-  // The boot's restore: the staged image armed again once its check passes.
-  if (n->slot_checking && n->uptime_ms >= RESTORE_MS + CHECK_MS) {
+  // The boot's restore: the staged image armed again once its check passes. It waits for the trial's drop.
+  if (n->slot_checking && !n->t.drop_staged && n->uptime_ms >= RESTORE_MS + CHECK_MS) {
     n->slot_checking = false;
     n->slot_armed = n->slot_staged;
   }
@@ -608,7 +612,7 @@ static bool tick(node_t *n, const scenario_t *sc)
     case FW_TRIAL_DO_DROP_STAGED: {  // the boot's drop failed: the port's tick runs the steps again
       boot_ctx_t ctx = {n, sc, false};
       fw_trial_boot_steps(&n->t, &BOOT_STEPS, &ctx);
-      if (!ctx.reset && n->t.drop_staged) {
+      if (!ctx.reset && n->t.drop_staged && !g_drop_late) {
         FAIL("the drop failed twice in one boot");
       }
       return ctx.reset;
@@ -665,6 +669,9 @@ static const char *mode_name(void)
   if (g_commit_fails != 0) {
     snprintf(name, sizeof name, ", commit %d's trial record not writing", g_commit_fails);
     return name;
+  }
+  if (g_drop_late) {
+    return ", each boot's drop failing past its restore";
   }
   return g_drop_fails ? ", each boot's first drop failing" : "";
 }
@@ -1237,9 +1244,10 @@ int main(void)
 {
   printf("fw_trial:\n");
   long runs = 0;
-  for (int fails = 0; fails < 5; fails++) {
+  for (int fails = 0; fails < 6; fails++) {
     g_drop_fails = fails == 1;
-    g_commit_fails = fails > 1 ? fails - 1 : 0;   // the rollout's commit, the next, the one after
+    g_drop_late = fails == 5;
+    g_commit_fails = fails > 1 && fails < 5 ? fails - 1 : 0;   // the rollout's commit, the next, the one after
     for (size_t s = 0; s < sizeof SCENARIOS / sizeof SCENARIOS[0]; s++) {
       const scenario_t *sc = &SCENARIOS[s];
       int steps = run(sc, -1, -1);
@@ -1259,6 +1267,7 @@ int main(void)
              pairs, mode_name());
     }
   }
+  g_drop_late = false;
   test_goal_after_revert();
   test_keeps_armed();
   test_records();

@@ -96,6 +96,12 @@
 # test_net_mesh: net_core's mesh table (net/net_mesh.h): `net use`'s word
 # against each port's name, the NV kind, and `net`'s help and usage lines
 # built from the table, on a two-mesh table and a one-mesh one.
+# test_net_thread_ot: Thread on a one-chip node (ports/thread/node/net_thread_ot.c)
+# against a stand-in for OpenThread (host/ot_fake.h): the receive ring, also
+# after AppMain's queue refused its drain, the join by name and `nb`'s table;
+# test_net_thread_ot_secure, the same as a secure build, where a name alone joins
+# nothing. The link then checks that the dev binary holds the default key and the
+# join by name's text and the secure one neither (tools/check_no_default_creds.py).
 # test_utc_s: nodescale.sys.utc_s()'s arithmetic (node/utc_s.h) at both
 # ends: None before sync, 2026, and the 2060 edge of a 32-bit SoC's small ints.
 # test_app_area: the code that keeps those bounds (node/app_area.c and
@@ -218,7 +224,7 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
          $(BUILD)/test_app_area $(BUILD)/test_bundle_mgr $(BUILD)/test_bundle_mgr_secure $(BUILD)/test_fw_target \
          $(BUILD)/test_uart_frame $(BUILD)/test_uart_frame_link $(BUILD)/test_uart_frame_boot \
          $(BUILD)/test_hex_decode $(BUILD)/test_ble_ad $(BUILD)/test_ble_core_listen \
-         $(BUILD)/test_net_mesh $(BUILD)/test_console_busy $(BUILD)/test_lzma_enc \
+         $(BUILD)/test_net_mesh $(BUILD)/test_net_thread_ot $(BUILD)/test_net_thread_ot_secure $(BUILD)/test_console_busy $(BUILD)/test_lzma_enc \
          $(BUILD)/test_app_loop $(BUILD)/test_app_loop_bare
 
 # The SDK's NVM3 itself, configured as the image's (host/nvm3_default_config.h
@@ -235,16 +241,19 @@ ifeq ($(and $(SISDK),$(wildcard $(NVM3_SDK)/emdrv/nvm3/src/nvm3.c)),)
 TESTS := $(filter-out $(BUILD)/test_nv_reserve,$(TESTS))
 endif
 
-.PHONY: all test clean
+# test_app_area's bundles, deltas and cores, in the order its main() reads them.
+APP_AREA_FILES := $(BUILD)/bulk-0.0.0-test.fpk $(BUILD)/bulk-0.0.0-test.fpz \
+    $(BUILD)/bulk-0.0.0-test.fpd $(BUILD)/bulk-0.0.0-base.romfs $(BUILD)/bulk-0.0.0-bad.fpds \
+    $(BUILD)/core-base.core $(BUILD)/core-test.core $(BUILD)/core-test.gbd $(BUILD)/core-bad.gbds \
+    $(BUILD)/core-big.gbds $(BUILD)/bulk-0.0.0-test.sfpk $(BUILD)/bulk-0.0.0-signed.fpz \
+    $(BUILD)/bulk-0.0.0-signed.fpd $(BUILD)/bulk-0.0.0-signed-base.romfs $(BUILD)/core-gap.gbds
+
+.PHONY: all test clean fuzz-transit
 all: test
 
 test: $(TESTS) $(BUILD)/envsensor-0.0.0-test.fpk $(BUILD)/bulk-0.0.0-test.fpz $(BUILD)/bulk-0.0.0-test.fpd $(BUILD)/core-test.gbd
 	@set -e; for t in $(filter-out $(BUILD)/test_bundle $(BUILD)/test_bundle_secure $(BUILD)/test_bundle_mgr $(BUILD)/test_bundle_mgr_secure $(BUILD)/test_gbl_verify $(BUILD)/test_utc_sync $(BUILD)/test_app_area,$(TESTS)); do ./$$t; done
-	@./$(BUILD)/test_app_area $(BUILD)/bulk-0.0.0-test.fpk $(BUILD)/bulk-0.0.0-test.fpz \
-	    $(BUILD)/bulk-0.0.0-test.fpd $(BUILD)/bulk-0.0.0-base.romfs $(BUILD)/bulk-0.0.0-bad.fpds \
-	    $(BUILD)/core-base.core $(BUILD)/core-test.core $(BUILD)/core-test.gbd $(BUILD)/core-bad.gbds \
-	    $(BUILD)/core-big.gbds $(BUILD)/bulk-0.0.0-test.sfpk $(BUILD)/bulk-0.0.0-signed.fpz \
-	    $(BUILD)/bulk-0.0.0-signed.fpd $(BUILD)/bulk-0.0.0-signed-base.romfs $(BUILD)/core-gap.gbds
+	@./$(BUILD)/test_app_area $(APP_AREA_FILES)
 	@./$(BUILD)/test_bundle $(BUILD)/envsensor-0.0.0-test.fpk $(SHARED)/bundle/vectors
 	@./$(BUILD)/test_bundle_secure $(BUILD)/envsensor-0.0.0-test.fpk $(SHARED)/bundle/vectors
 	@./$(BUILD)/test_bundle_mgr $(BUILD)/envsensor-0.0.0-test.fpk
@@ -275,6 +284,15 @@ test: $(TESTS) $(BUILD)/envsensor-0.0.0-test.fpk $(BUILD)/bulk-0.0.0-test.fpz $(
 	@python3 ../../tools/check_security_claims.py --self-test
 	@python3 ../../tools/check_optional_sets.py
 	@python3 ../../tools/check_optional_sets.py --self-test
+
+# The transit and delta decoders over FUZZ_ROUNDS changed files, from
+# FUZZ_SEED (the time by default): test_app_area with its two seeded passes made
+# long, half the files each. A failure prints its bundle, round and seed, and the
+# same rounds and seed repeat it.
+FUZZ_ROUNDS ?= 1000000
+FUZZ_SEED ?= $(shell date +%s)
+fuzz-transit: $(BUILD)/test_app_area $(BUILD)/bulk-0.0.0-test.fpz $(BUILD)/bulk-0.0.0-test.fpd $(BUILD)/core-test.gbd
+	FUZZ_ROUNDS=$(FUZZ_ROUNDS) FUZZ_SEED=$(FUZZ_SEED) ./$(BUILD)/test_app_area $(APP_AREA_FILES)
 
 # The ring's records against shared/log_record.py's, by the vectors it emits.
 $(GEN)/log_vectors.h: host/log_vectors.py $(SHARED)/log_record.py | $(BUILD)
@@ -438,16 +456,16 @@ NP_SRC := ../node_proto.c ../rpc_frame.c
 # a program that only returns 0 never starts, so every test built with it hangs
 # instead of failing. Probe once with a five-second limit; a host whose ASan
 # binary cannot start gets UBSan alone, and says so. Linux (CI) and any host
-# whose ASan starts keep both.
+# whose ASan starts keep both. A report of either ends the test, failed.
 ASAN_STARTS := $(shell d=$$(mktemp -d) && printf 'int main(void) { return 0; }\n' >$$d/p.c \
 	&& $(CC) -fsanitize=address -o $$d/p $$d/p.c >/dev/null 2>&1 \
 	&& { $$d/p & p=$$!; (sleep 5; kill -9 $$p) >/dev/null 2>&1 & k=$$!; \
 	     wait $$p && echo yes; kill $$k; } 2>/dev/null; rm -rf $$d)
 ifeq ($(ASAN_STARTS),yes)
-SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
+SAN    := -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 else
 $(info AddressSanitizer binaries cannot start on this host; building with UBSan only)
-SAN    := -fsanitize=undefined -fno-omit-frame-pointer
+SAN    := -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 endif
 
 $(BUILD)/test_node_proto: test_node_proto.c $(NP_SRC) $(DM_DEPS) ../node_proto.h
@@ -503,6 +521,29 @@ $(BUILD)/test_uart_frame_boot: $(UART_DEPS) | $(BUILD)
 $(BUILD)/test_port_core: test_port_core.c $(PORT_SRC) $(NODE)/port_core.h host/cmsis_os2.h $(LOG_SRC) | $(BUILD)
 	$(CC) $(DM_FLAGS) $(PORT_INC) $(SAN) -o $@ test_port_core.c $(PORT_SRC) $(LOG_SRC) host/core_log_host.c \
 	    $(QCBOR_SRC) -lm
+
+# OpenThread's headers and the SDK's two that net_thread_ot.c includes, each host/ot_fake.h.
+THREAD_NODE := ../../../ports/thread/node
+OT_HEADERS := $(addprefix $(GEN)/ot/,$(addsuffix .h,em_assert sl_ot_rtos_adaptation $(addprefix openthread/,dataset \
+              instance ip6 link message thread thread_ftd udp platform/radio)))
+$(OT_HEADERS): | $(BUILD)
+	@mkdir -p $(@D)
+	@echo '#include "ot_fake.h"' > $@
+
+NET_THREAD_OT_SRC := $(THREAD_NODE)/net_thread_ot.c $(LOG_SRC) host/core_log_host.c host/core_port_host.c
+NET_THREAD_OT_DEPS := test_net_thread_ot.c $(NET_THREAD_OT_SRC) $(wildcard $(THREAD_NODE)/*.h) host/ot_fake.h $(OT_HEADERS) \
+                      $(GEN)/features.h ../coproc_link/coproc_link.h
+NET_THREAD_OT_CC = $(CC) $(DM_FLAGS) $(DM_INC) $(PORT_INC) -iquote ../../net -iquote $(THREAD_NODE) -iquote $(GEN)/ot \
+                   -I $(GEN)/ot -I host $(SAN) -o $@ test_net_thread_ot.c $(NET_THREAD_OT_SRC)
+$(BUILD)/test_net_thread_ot: $(NET_THREAD_OT_DEPS)
+	$(NET_THREAD_OT_CC)
+
+$(BUILD)/test_net_thread_ot_secure: $(NET_THREAD_OT_DEPS) $(BUILD)/test_net_thread_ot ../../tools/check_no_default_creds.py
+	$(NET_THREAD_OT_CC) -DNODESCALE_SECURE_BUILD
+	@python3 -B -c 'import sys; sys.path.insert(0, "../../tools"); from check_no_default_creds import scan; \
+	dev, secure = (scan(open(f, "rb").read(), demo=[]) for f in sys.argv[1:]); \
+	sys.exit(f"the scan finds only {dev} in the dev build" if len(dev) < 3 else f"the secure build holds {secure}" if secure else 0)' \
+	    $(BUILD)/test_net_thread_ot $@ || { rm -f $@; exit 1; }
 
 COPROC_CORE_SRC := $(NODE)/coproc_core.c ../coproc_link/coproc_link.c $(GEN)/features.c $(LOG_SRC) \
                    host/core_log_host.c host/core_port_host.c $(QCBOR_SRC)

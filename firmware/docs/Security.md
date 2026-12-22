@@ -312,8 +312,8 @@ the board it names. None is marked done anywhere until then.
   20 dBm in use and "fallback: the default until the next restart, -20 dBm stored", the node
   rejoins, and `dm node txPwrMain` still reads -20. On Thread (a WP2 on `net use thread`, and a
   dk_mg24 kit), with `dm node txPwrCoproc -20` and the border router out of reach at that power:
-  30 minutes after contact is lost `coproc` shows 10 dBm in use and the fallback line, the node
-  rejoins without restarting, and the setting still reads -20. A restart forced by the rejoin
+  30 minutes after contact is lost `coproc` (on the kit, `radio`) shows 10 dBm in use and the
+  fallback line, the node rejoins without restarting, and the setting still reads -20. A restart forced by the rejoin
   escalation, on Wi-SUN, also boots into the fallback; a restart by `rebootTmo` runs the stored
   settings again.
 
@@ -329,10 +329,11 @@ must settle:
   0 dBm in use, the parent's received signal at the node's neighbour drops by about 20 dB, and the
   setting survives a power cycle. A node on Thread (`net use thread`, or a dk_mg24 kit) stores the
   setting and its Thread power does not move.
-- `board:tx-power-thread`: on a WP2 on Thread and on a dk_mg24 kit, `dm node txPwrCoproc -6`
-  makes `coproc` show "-6 dBm in use" within a second, with `ot txpower` reading -6, and no
-  restart; after `coproc reboot` the new session sends it again and `ot txpower` reads -6 again;
-  it survives a power cycle.
+- `board:tx-power-thread`: on a WP2 on Thread, `dm node txPwrCoproc -6` makes `coproc` show
+  "-6 dBm in use" within a second, with `ot txpower` reading -6, and no restart; after
+  `coproc reboot` the new session sends it again and `ot txpower` reads -6 again; it survives a
+  power cycle. On a dk_mg24 kit, which runs Thread on its one chip, `radio` shows "-6 dBm in use"
+  within a second, and again after a power cycle.
 - `board:tx-power-clamp`: each radio holds a setting to its ceiling and to what its part
   delivers. `dm node txPwrCoproc 20` (stored past the gateway's check) reads back 20, but the
   coprocessor is sent 10 and `ot txpower` reads 10 at most; -20 on either radio reads back the

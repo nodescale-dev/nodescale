@@ -377,10 +377,10 @@ The core's implementation is stack-independent, in `firmware/core/`:
 A radio stack implements `net_port.h` in its mesh's node code: `ports/wisun/node/` on the main
 SoC's own radio (joining, certificates and the join watchdog stay there), `ports/thread/node/` for
 Thread through a coprocessor that runs OpenThread as a full Thread device and proxies UDP
-endpoints to the main SoC (`wp2_mg24_app/svc_net.c`); a one-chip node (`dk_mg24`) runs the same
-adapter and the same OpenThread service in one image, the link between them joined in memory
-(`ports/dk_mg24/dk_mg24_app/link_loopback.c`). An image that links both chooses one at boot
-(`net/net_port_select.c`). No Wi-SUN SDK call appears outside `ports/wisun/node/`, no OpenThread
-call, type or header outside the coprocessor's image (`wp2_mg24_app/`), and core includes no
-header it does not own. A radio coprocessor (RCP) image (`wp2_fg25_rcp_wisun`, `wp2_mg24_rcp_ot`) is outside these rules:
+endpoints to the main SoC (`wp2_mg24_app/svc_net.c`); a one-chip node (`dk_mg24`, built with
+`nodescale_core`'s `ONECHIP`) runs OpenThread on its own chip and implements the same interface
+over it directly (`ports/thread/node/net_thread_ot.c`), with no link. An image that links both
+meshes chooses one at boot (`net/net_port_select.c`). No Wi-SUN SDK call appears outside
+`ports/wisun/node/`, no OpenThread call, type or header outside the coprocessor's image
+(`wp2_mg24_app/`) and the one-chip adapter, and core includes no header it does not own. A radio coprocessor (RCP) image (`wp2_fg25_rcp_wisun`, `wp2_mg24_rcp_ot`) is outside these rules:
 it runs no core, and its radio stack is its whole application.
