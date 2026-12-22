@@ -38,6 +38,16 @@ enum { IRQ_RISING = 1, IRQ_FALLING = 2 };
 static const machine_pin_obj_t s_pins[PIN_COUNT] = {
   MACHINE_PINS
 };
+#undef PIN
+
+// MACHINE_PINS gives each index from 0 to MACHINE_PIN_COUNT - 1 once: as many
+// entries as the count, and none past it, so none is left out or given twice.
+#define PIN(idx, n, p, i)  1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: not MACHINE_PIN_COUNT entries");
+#undef PIN
+#define PIN(idx, n, p, i)  [idx] = 1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: an index past MACHINE_PIN_COUNT");
+#undef PIN
 
 // The handlers of Pin.irq(), by pin. A root pointer, so the GC keeps them.
 MP_REGISTER_ROOT_POINTER(mp_obj_t machine_pin_irq_handler[MACHINE_PIN_COUNT]);

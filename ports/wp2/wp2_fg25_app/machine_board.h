@@ -37,9 +37,11 @@
 // I2C(0): I2C0 on the shared mikroBUS and Qwiic pins, SCL PC09 / SDA PC10
 // (pins 10 and 11), named board.QWIIC_I2C and board.MB1_I2C. The board pulls
 // both lines up (10 kOhm).
-#define MACHINE_I2C_BUS_COUNT 1
-#define MACHINE_I2C_BUSES \
-  { I2C0, cmuClock_I2C0, gpioPortC, 9, gpioPortC, 10 },
+#define MACHINE_I2C_NO         0   // I2C0
+#define MACHINE_I2C_SCL_PORT   gpioPortC
+#define MACHINE_I2C_SCL_PIN    9
+#define MACHINE_I2C_SDA_PORT   gpioPortC
+#define MACHINE_I2C_SDA_PIN    10
 #define MACHINE_I2C_PINS       ((1u << 10) | (1u << 11))   // SCL, SDA
 #define MACHINE_I2C_USES(i)    ((i) == 10 || (i) == 11)
 
@@ -47,9 +49,7 @@
 // (pins 3 to 5; EUSART3 is one of the two that reach port B), named
 // board.MB1_SPI. Chip select is the application's: a Pin on board.MB1_CS
 // (PB03, pulled up on the board) or on any other application pin.
-#define MACHINE_SPI_EUSART     EUSART3
-#define MACHINE_SPI_EUSART_NO  3
-#define MACHINE_SPI_CLOCK      cmuClock_EUSART3
+#define MACHINE_SPI_EUSART_NO  3   // EUSART3
 #define MACHINE_SPI_SCK_PORT   gpioPortB
 #define MACHINE_SPI_SCK_PIN    2
 #define MACHINE_SPI_MOSI_PORT  gpioPortB
@@ -63,13 +63,7 @@
 // UART(0): EUSART2 on the mikroBUS socket, the node's TX on PC08 (board.MB1_TX)
 // and RX on PC07 (board.MB1_RX), pins 9 and 8, named board.MB1_UART. No flow
 // control: the socket has no RTS/CTS.
-#define MACHINE_UART_EUSART        EUSART2
-#define MACHINE_UART_EUSART_NO     2
-#define MACHINE_UART_CLOCK         cmuClock_EUSART2
-#define MACHINE_UART_RX_IRQn       EUSART2_RX_IRQn
-#define MACHINE_UART_TX_IRQn       EUSART2_TX_IRQn
-#define MACHINE_UART_RX_IRQHandler EUSART2_RX_IRQHandler
-#define MACHINE_UART_TX_IRQHandler EUSART2_TX_IRQHandler
+#define MACHINE_UART_EUSART_NO     2   // EUSART2
 #define MACHINE_UART_TX_PORT       gpioPortC
 #define MACHINE_UART_TX_PIN        8
 #define MACHINE_UART_RX_PORT       gpioPortC

@@ -37,11 +37,13 @@
 #include "machine_port.h"
 #include "vm.h"
 
-#define UART_EUSART       MACHINE_UART_EUSART
+#define UART_EUSART       MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, )
 #define UART_EUSART_NO    MACHINE_UART_EUSART_NO
-#define UART_CLOCK        MACHINE_UART_CLOCK
-#define UART_RX_IRQn      MACHINE_UART_RX_IRQn
-#define UART_TX_IRQn      MACHINE_UART_TX_IRQn
+#define UART_CLOCK        MACHINE_NAME(cmuClock_EUSART, MACHINE_UART_EUSART_NO, )
+#define UART_RX_IRQn      MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _RX_IRQn)
+#define UART_TX_IRQn      MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _TX_IRQn)
+#define UART_RX_IRQHandler MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _RX_IRQHandler)
+#define UART_TX_IRQHandler MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _TX_IRQHandler)
 #define UART_TX_PORT      MACHINE_UART_TX_PORT
 #define UART_TX_PIN       MACHINE_UART_TX_PIN
 #define UART_RX_PORT      MACHINE_UART_RX_PORT
@@ -94,7 +96,7 @@ static void rx_drain(void)
   }
 }
 
-void MACHINE_UART_RX_IRQHandler(void)
+void UART_RX_IRQHandler(void)
 {
   bool was_empty = ringbuf_avail(&s_rx) == 0;
   rx_drain();
@@ -110,7 +112,7 @@ void MACHINE_UART_RX_IRQHandler(void)
 // DE, after taking the echo of that last byte out of the RX FIFO. A write that
 // adds to the ring goes back to TXFL (tx_kick()), so TXC is only acted on with
 // the ring empty.
-void MACHINE_UART_TX_IRQHandler(void)
+void UART_TX_IRQHandler(void)
 {
   uint32_t ien = UART_EUSART->IEN;
   if (ien & EUSART_IEN_TXFL) {

@@ -254,8 +254,8 @@
           <section id="module-board">
 <span id="board"></span><h1>board<a class="headerlink" href="#module-board" title="Link to this heading">¶</a></h1>
 <p>The board’s names for what an application may drive, by role.</p>
-<p>Frozen into the core (<code class="docutils literal notranslate"><span class="pre">firmware/node/mp/modules/board.py</span></code>). The names are
-the reference board’s: the pins are the mikroBUS socket’s twelve, and the
+<p>Frozen into the core (the reference board’s is
+<code class="docutils literal notranslate"><span class="pre">ports/wp2/wp2_fg25_app/board.py</span></code>). The names are the reference board’s: the pins are the mikroBUS socket’s twelve, and the
 buses its I2C, SPI and UART. Every other pin is the core’s, and <code class="docutils literal notranslate"><span class="pre">machine</span></code>
 refuses it. The socket’s I2C
 pair is also the Qwiic connector (J7): one bus, with the board’s 10 kOhm
