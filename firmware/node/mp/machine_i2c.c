@@ -3,10 +3,9 @@
 
 // machine.I2C on the node's main SoC (TheoryOfOps.md 5.10).
 //
-// One bus: I2C0 on the shared mikroBUS and Qwiic pins, SCL PC09 / SDA PC10
-// (ports/wp2/WP2Hardware.md §5), named board.QWIIC_I2C and board.MB1_I2C. The
-// board pulls both lines up (10 kΩ), so the pins are open drain with no pull
-// of their own. They stay disabled until an application constructs the bus,
+// The board's buses (its machine_board.h: on a WP2 one, I2C0 on the shared
+// mikroBUS and Qwiic pins). The board pulls the lines up, so the pins are
+// open drain with no pull of their own. They stay disabled until an application constructs the bus,
 // and go back to disabled when the VM restarts (machine_i2c_deinit_all()).
 //
 // Transfers run in the VM task, polled with a timeout: a stuck bus costs the
@@ -39,7 +38,7 @@
 #include "app_log.h"
 #include "log_ring.h"
 
-#define I2C_BUS_COUNT        1
+#define I2C_BUS_COUNT        1   // I2C(0), the board's MACHINE_I2C_NO
 #define I2C_DEFAULT_FREQ     100000
 #define I2C_TIMEOUT_MS       100
 #define CLEAR_HALF_PERIOD_US 5      // 100 kHz, whatever the bus's own clock
@@ -64,8 +63,12 @@ typedef struct {
 } i2c_bus_t;
 
 static const i2c_bus_t s_buses[I2C_BUS_COUNT] = {
-  { I2C0, cmuClock_I2C0, gpioPortC, 9, gpioPortC, 10 },
+  { MACHINE_NAME(I2C, MACHINE_I2C_NO, ), MACHINE_NAME(cmuClock_I2C, MACHINE_I2C_NO, ), MACHINE_I2C_SCL_PORT,
+    MACHINE_I2C_SCL_PIN, MACHINE_I2C_SDA_PORT, MACHINE_I2C_SDA_PIN },
 };
+
+// Bus id's pin route: its controller's, not its index's.
+#define I2C_ROUTE(id) GPIO->I2CROUTE[MACHINE_I2C_NO + (id)]
 
 static machine_i2c_obj_t s_objs[I2C_BUS_COUNT];
 
@@ -87,7 +90,7 @@ static void bus_release(uint8_t id)
   const i2c_bus_t *bus = &s_buses[id];
   I2C_Reset(bus->periph);
   I2C_Enable(bus->periph, false);
-  GPIO->I2CROUTE[id].ROUTEEN = 0;
+  I2C_ROUTE(id).ROUTEEN = 0;
   GPIO_PinModeSet(bus->scl_port, bus->scl_pin, gpioModeDisabled, 0);
   GPIO_PinModeSet(bus->sda_port, bus->sda_pin, gpioModeDisabled, 0);
   s_objs[id].active = false;
@@ -101,11 +104,11 @@ static void bus_init(machine_i2c_obj_t *self)
   // Released high, so the lines do not glitch low on the way in.
   GPIO_PinModeSet(bus->scl_port, bus->scl_pin, gpioModeWiredAndFilter, 1);
   GPIO_PinModeSet(bus->sda_port, bus->sda_pin, gpioModeWiredAndFilter, 1);
-  GPIO->I2CROUTE[self->id].SDAROUTE = ((uint32_t)bus->sda_port << _GPIO_I2C_SDAROUTE_PORT_SHIFT)
+  I2C_ROUTE(self->id).SDAROUTE = ((uint32_t)bus->sda_port << _GPIO_I2C_SDAROUTE_PORT_SHIFT)
                                       | ((uint32_t)bus->sda_pin << _GPIO_I2C_SDAROUTE_PIN_SHIFT);
-  GPIO->I2CROUTE[self->id].SCLROUTE = ((uint32_t)bus->scl_port << _GPIO_I2C_SCLROUTE_PORT_SHIFT)
+  I2C_ROUTE(self->id).SCLROUTE = ((uint32_t)bus->scl_port << _GPIO_I2C_SCLROUTE_PORT_SHIFT)
                                       | ((uint32_t)bus->scl_pin << _GPIO_I2C_SCLROUTE_PIN_SHIFT);
-  GPIO->I2CROUTE[self->id].ROUTEEN = GPIO_I2C_ROUTEEN_SDAPEN | GPIO_I2C_ROUTEEN_SCLPEN;
+  I2C_ROUTE(self->id).ROUTEEN = GPIO_I2C_ROUTEEN_SDAPEN | GPIO_I2C_ROUTEEN_SCLPEN;
 
   I2C_Init_TypeDef init = I2C_INIT_DEFAULT;
   init.freq = self->freq;
@@ -140,7 +143,7 @@ static bool bus_clear(machine_i2c_obj_t *self)
   CMU_ClockEnable(bus->clock, true);
   GPIO_PinModeSet(bus->scl_port, bus->scl_pin, gpioModeWiredAndFilter, 1);
   GPIO_PinModeSet(bus->sda_port, bus->sda_pin, gpioModeWiredAndFilter, 1);
-  GPIO->I2CROUTE[self->id].ROUTEEN = 0;
+  I2C_ROUTE(self->id).ROUTEEN = 0;
 
   bool scl_ok = scl_release(bus);
   for (int i = 0; scl_ok && i < 9; i++) {
@@ -234,7 +237,7 @@ static mp_obj_t machine_i2c_make_new(const mp_obj_type_t *type, size_t n_args, s
   if (freq > I2C_FREQ_FAST_MAX) {
     freq = I2C_FREQ_FAST_MAX;
   }
-  machine_pin_check_bus((1u << 10) | (1u << 11));   // SCL, SDA
+  machine_pin_check_bus(MACHINE_I2C_PINS);
   s_vm_busy = true;   // before the object changes: the core's write reads it
   machine_i2c_obj_t *self = &s_objs[id];
   self->base.type = type;
@@ -336,7 +339,7 @@ static int machine_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n,
 
 bool machine_i2c_uses_pin(unsigned int index)
 {
-  return s_objs[0].active && (index == 10 || index == 11);
+  return s_objs[0].active && MACHINE_I2C_USES(index);
 }
 
 bool machine_i2c_vm_busy(void)

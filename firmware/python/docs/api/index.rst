@@ -15,8 +15,8 @@ This reference is generated from the stubs in ``firmware/python/stubs/``
 source:
 ``firmware/node/mp/`` (``modnodescale.c``, ``modnodescale_dm.c``,
 ``modnodescale_ble.c``, ``modnodescale_nv.c``, ``modnodescale_net.c``, ``machine_*.c``,
-``modmachine_port.c``, ``modtime_port.c``, ``mpconfigport.h``, ``modules/board.py``) and the
-MicroPython it builds on. The source wins if they ever differ;
+``modmachine_port.c``, ``modtime_port.c``, ``mpconfigport.h``), the reference board's
+``ports/wp2/wp2_fg25_app/board.py`` and the MicroPython it builds on. The source wins if they ever differ;
 ``firmware/python/tests/test_stubs_match_natives.py`` fails when a name is
 in one and not the other. Why the core is built this way is
 ``firmware/docs/TheoryOfOps.md`` (5.10, 8.3).

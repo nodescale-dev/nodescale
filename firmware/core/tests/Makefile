@@ -329,12 +329,13 @@ $(BUILD)/test_ble_core_listen: test_ble_core_listen.c $(BLE_CORE_SRC) $(NODE)/bl
 $(BUILD)/test_net_mesh: test_net_mesh.c ../../net/net_mesh.h ../../net/net_port_select.h ../net_port.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote ../../net -iquote .. -o $@ $<
 
+# mpconfigport.h includes the board's machine_board.h: the reference board's.
 $(BUILD)/test_qstr_pool: test_qstr_pool.c ../../micropython/py/qstr.h $(NODE)/mp/mpconfigport.h | $(BUILD)
-	$(CC) $(CFLAGS) -DNO_QSTR -I ../../micropython -I $(NODE)/mp -o $@ $<
+	$(CC) $(CFLAGS) -DNO_QSTR -I ../../micropython -I $(NODE)/mp -I $(BOARD) -o $@ $<
 
 # parsenum.c's other functions want the VM: the linker drops them.
 $(BUILD)/test_float_text: test_float_text.c $(NODE)/float_text.h ../../micropython/py/parsenum.c $(NODE)/mp/mpconfigport.h | $(BUILD)
-	$(CC) $(CFLAGS) -Wno-unused-parameter -DNO_QSTR -DMP_QSTRnull=0 -I ../../micropython -I $(NODE)/mp -iquote $(NODE) \
+	$(CC) $(CFLAGS) -Wno-unused-parameter -DNO_QSTR -DMP_QSTRnull=0 -I ../../micropython -I $(NODE)/mp -I $(BOARD) -iquote $(NODE) \
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< ../../micropython/py/parsenum.c -lm
 
 $(BUILD)/test_float_text_novm: test_float_text.c $(NODE)/float_text.h | $(BUILD)

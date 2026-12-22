@@ -231,7 +231,7 @@ static void counter_init_helper(size_t n_args, const mp_obj_t *pos_args, mp_map_
 
   mp_hal_pin_obj_t src = args[ARG_src].u_obj == mp_const_none ? s_src : mp_hal_get_pin_obj(args[ARG_src].u_obj);
   if (src == NULL) {
-    mp_raise_TypeError(MP_ERROR_TEXT("src: the pin to count, such as board.MB1_INT"));
+    mp_raise_TypeError(MACHINE_COUNTER_SRC_HINT);
   }
   mp_int_t edge = args[ARG_edge].u_int;
   if (edge != EDGE_RISING && edge != EDGE_FALLING) {

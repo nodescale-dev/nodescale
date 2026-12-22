@@ -3,8 +3,8 @@
 
 """The board's names for what an application may drive, by role.
 
-Frozen into the core (``firmware/node/mp/modules/board.py``). The names are
-the reference board's: the pins are the mikroBUS socket's twelve, and the
+Frozen into the core (the reference board's is
+``ports/wp2/wp2_fg25_app/board.py``). The names are the reference board's: the pins are the mikroBUS socket's twelve, and the
 buses its I2C, SPI and UART. Every other pin is the core's, and ``machine``
 refuses it. The socket's I2C
 pair is also the Qwiic connector (J7): one bus, with the board's 10 kOhm

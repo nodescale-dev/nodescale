@@ -4,11 +4,10 @@
 // machine.UART on the node's main SoC (TheoryOfOps.md 5.10), included by
 // extmod/machine_uart.c through MICROPY_PY_MACHINE_UART_INCLUDEFILE.
 //
-// One port, UART(0): EUSART2 on the mikroBUS socket, the node's TX on PC08
-// (board.MB1_TX) and RX on PC07 (board.MB1_RX). No flow
-// control: the socket has no RTS/CTS. The pins stay disabled until an
-// application constructs the port, and go back to disabled when the VM
-// restarts (machine_uart_deinit_all()).
+// One port, UART(0), on the EUSART and pins the board's machine_board.h names
+// (on a WP2, EUSART2 on the mikroBUS socket). No flow control. The pins stay
+// disabled until an application constructs the port, and go back to disabled
+// when the VM restarts (machine_uart_deinit_all()).
 //
 // Reception is interrupt driven: the RX interrupt empties the EUSART's FIFO
 // into a 1 KB ring and wakes the VM, so read() and select/asyncio wait without
@@ -38,15 +37,17 @@
 #include "machine_port.h"
 #include "vm.h"
 
-#define UART_EUSART       EUSART2
-#define UART_EUSART_NO    2
-#define UART_CLOCK        cmuClock_EUSART2
-#define UART_RX_IRQn      EUSART2_RX_IRQn
-#define UART_TX_IRQn      EUSART2_TX_IRQn
-#define UART_TX_PORT      gpioPortC
-#define UART_TX_PIN       8
-#define UART_RX_PORT      gpioPortC
-#define UART_RX_PIN       7
+#define UART_EUSART       MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, )
+#define UART_EUSART_NO    MACHINE_UART_EUSART_NO
+#define UART_CLOCK        MACHINE_NAME(cmuClock_EUSART, MACHINE_UART_EUSART_NO, )
+#define UART_RX_IRQn      MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _RX_IRQn)
+#define UART_TX_IRQn      MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _TX_IRQn)
+#define UART_RX_IRQHandler MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _RX_IRQHandler)
+#define UART_TX_IRQHandler MACHINE_NAME(EUSART, MACHINE_UART_EUSART_NO, _TX_IRQHandler)
+#define UART_TX_PORT      MACHINE_UART_TX_PORT
+#define UART_TX_PIN       MACHINE_UART_TX_PIN
+#define UART_RX_PORT      MACHINE_UART_RX_PORT
+#define UART_RX_PIN       MACHINE_UART_RX_PIN
 #define UART_RXBUF        1024
 #define UART_TXBUF        256
 #define UART_TX_TIMEOUT_MS 100   // the ring stays full this long: the EUSART stopped
@@ -95,7 +96,7 @@ static void rx_drain(void)
   }
 }
 
-void EUSART2_RX_IRQHandler(void)
+void UART_RX_IRQHandler(void)
 {
   bool was_empty = ringbuf_avail(&s_rx) == 0;
   rx_drain();
@@ -111,7 +112,7 @@ void EUSART2_RX_IRQHandler(void)
 // DE, after taking the echo of that last byte out of the RX FIFO. A write that
 // adds to the ring goes back to TXFL (tx_kick()), so TXC is only acted on with
 // the ring empty.
-void EUSART2_TX_IRQHandler(void)
+void UART_TX_IRQHandler(void)
 {
   uint32_t ien = UART_EUSART->IEN;
   if (ien & EUSART_IEN_TXFL) {
@@ -184,7 +185,7 @@ static void uart_release(void)
 
 bool machine_uart_uses_pin(unsigned int index)
 {
-  return s_uart.active && (index == 8 || index == 9 || (s_uart.de != NULL && s_uart.de->index == index));
+  return s_uart.active && (MACHINE_UART_USES(index) || (s_uart.de != NULL && s_uart.de->index == index));
 }
 
 void machine_uart_deinit_all(void)
@@ -250,7 +251,8 @@ static void mp_machine_uart_print(const mp_print_t *print, mp_obj_t self_in, mp_
   } else {
     mp_printf(print, "%d", self->parity);
   }
-  mp_printf(print, ", stop=%u, tx=PC08, rx=PC07", self->stop);
+  mp_printf(print, ", stop=%u, tx=P%c%02u, rx=P%c%02u", self->stop, 'A' + UART_TX_PORT, UART_TX_PIN,
+            'A' + UART_RX_PORT, UART_RX_PIN);
   if (self->de != NULL) {
     mp_printf(print, ", de=%q", self->de->name);
   }
@@ -309,7 +311,7 @@ static void mp_machine_uart_init_helper(machine_uart_obj_t *self, size_t n_args,
   mp_obj_t de = args[ARG_de].u_obj;
   if (de != MP_OBJ_NEW_SMALL_INT(-1)) {
     mp_hal_pin_obj_t pin = de == mp_const_none ? NULL : mp_hal_get_pin_obj(de);
-    if (pin != NULL && pin->port == UART_TX_PORT && (pin->pin == UART_TX_PIN || pin->pin == UART_RX_PIN)) {
+    if (pin != NULL && MACHINE_UART_USES(pin->index)) {
       mp_raise_ValueError(MP_ERROR_TEXT("de: not the UART's own TX or RX"));
     }
     if (self->active && self->de != pin) {
@@ -326,9 +328,9 @@ static mp_obj_t mp_machine_uart_make_new(const mp_obj_type_t *type, size_t n_arg
 {
   mp_arg_check_num(n_args, n_kw, 1, MP_OBJ_FUN_ARGS_MAX, true);
   if (mp_obj_get_int(args[0]) != 0) {
-    mp_raise_ValueError(MP_ERROR_TEXT("UART(0) is the one port (board.MB1_UART)"));
+    mp_raise_ValueError(MACHINE_UART_ONE_PORT);
   }
-  machine_pin_check_bus((1u << 8) | (1u << 9));   // RX, TX
+  machine_pin_check_bus(MACHINE_UART_PINS);
   machine_uart_obj_t *self = &s_uart;
   self->base.type = type;
   self->baudrate = 115200;
