@@ -285,7 +285,8 @@ static void led_apply(void *arg)
 
 static void led_post(uint16_t on_ms, uint16_t off_ms)
 {
-  (void)post_event_handler(led_apply, (void *)(((uintptr_t)on_ms << 16) | off_ms));
+  static app_sure_t s_post;
+  post_event_sure(&s_post, led_apply, (void *)(((uintptr_t)on_ms << 16) | off_ms));
 }
 
 static mp_obj_t led_indicate(mp_obj_t state_in)
@@ -541,7 +542,8 @@ void modnodescale_deinit(void)
   modnodescale_port_deinit();
   cli_py_clear();
   s_ready = false;
-  (void)post_event_handler(show_link, NULL);   // whatever the application indicated
+  static app_sure_t s_post;
+  post_event_sure(&s_post, show_link, NULL);   // whatever the application indicated
 }
 
 static const mp_rom_map_elem_t nodescale_globals_table[] = {

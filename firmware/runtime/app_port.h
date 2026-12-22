@@ -23,6 +23,30 @@ void app_loop_pass(const AppEvent_t *e, uint32_t queue_count);
  *  interrupts, tallies drops there and reports them from AppMain. */
 void app_loop_dropped(uint32_t count);
 
+/** How many events the queue holds: the build's. */
+extern const uint32_t app_port_queue_events;
+
+/** Queue @p e if there is room, counting nothing: the build's. Any context. */
+bool app_port_post(const AppEvent_t *e);
+
+/** Have @p func(@p arg), which the full queue refused, wait in @p place for
+ *  AppMain. Any context. */
+void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg);
+
+/** Whether an event waits: the loop then waits for nothing else. */
+bool app_held(void);
+
+/** One turn for the events that wait: AppMain calls it after each pass, and it
+ *  runs the oldest once the events that were queued before it have run.
+ *  @p empty: the pass found the queue empty. @p queue_count as app_loop_pass()'s. */
+void app_run_held(bool empty, uint32_t queue_count);
+
+/** Start a delayed event: the build's. False when it cannot, with the reason logged. */
+bool app_port_post_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms);
+
+/** @p count delayed events are pending. */
+void app_delayed_pending(uint32_t count);
+
 /** The image set (period_ms > 0) or cleared (0) its loop poll: the build
  *  bounds its wait for an event to @p period_ms. */
 void app_port_set_poll_period(uint32_t period_ms);

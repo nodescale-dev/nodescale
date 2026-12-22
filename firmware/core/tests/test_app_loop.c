@@ -1,0 +1,547 @@
+// SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// AppMain's loop (runtime/app.c) with each of its two builds: app_rtos.c over a
+// message queue and timers that this file plays, and app_bare.c (APP_BARE) over
+// its own ring and a sleeptimer. One thread plays everything: time goes on, and
+// timers fire, where AppMain would sleep, or inside a handler that takes long.
+//
+// It checks that a delayed event whose time comes while the queue is full runs,
+// once; that one posted again while it waits runs once, with the last argument;
+// that the events that wait keep their order and take turns with the queue; that
+// nothing runs, the watchdog's feed included, while AppMain is stuck; and that
+// post_event_sure_delayed() needs neither a free place nor a timer.
+
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "app.h"
+#include "app_port.h"
+#ifdef APP_BARE
+#include "em_device.h"
+#include "sl_sleeptimer.h"
+#define BUILD_NAME "app_bare"
+#else
+#include "cmsis_os2.h"
+#include "sl_sleeptimer.h"
+#define BUILD_NAME "app_rtos"
+#endif
+
+#define PLACES 16   // MAX_PENDING_DELAYED_EVENTS
+
+static int s_failures;
+
+#define CHECK(cond)                                                     \
+  do {                                                                  \
+    if (!(cond)) {                                                      \
+      printf("FAIL %s %s:%d: %s\n", BUILD_NAME, __FILE__, __LINE__, #cond); \
+      s_failures++;                                                     \
+    }                                                                   \
+  } while (0)
+
+// ------------------------------------------------------------ time and timers
+
+typedef struct {
+  void *key;                 // the handle its owner names it by
+  void (*fire)(void *key, void *data);
+  void *data;
+  uint64_t due;              // 0: not running
+  uint32_t period;
+} fake_timer_t;
+
+static uint64_t s_now = 1000;
+static uint64_t s_until;
+static jmp_buf s_out;
+static fake_timer_t s_timers[64];
+static bool s_no_timers;     // a timer does not start
+
+uint64_t sl_sleeptimer_get_tick_count64(void) { return s_now; }
+uint32_t sl_sleeptimer_get_timer_frequency(void) { return 1000; }
+
+static bool timer_start(void *key, void (*fire)(void *, void *), void *data, uint32_t ms, uint32_t period)
+{
+  if (s_no_timers) {
+    return false;
+  }
+  for (size_t i = 0; i < sizeof s_timers / sizeof s_timers[0]; i++) {
+    if (s_timers[i].due == 0) {
+      s_timers[i] = (fake_timer_t){ key, fire, data, s_now + ms, period };
+      return true;
+    }
+  }
+  abort();
+}
+
+static void timer_stop(void *key)
+{
+  for (size_t i = 0; i < sizeof s_timers / sizeof s_timers[0]; i++) {
+    if (s_timers[i].key == key) {
+      s_timers[i].due = 0;
+    }
+  }
+}
+
+// Fires the next timer due by @p until, in the timers' own context. False: none.
+static bool fire_next(uint64_t until)
+{
+  fake_timer_t *next = NULL;
+  for (size_t i = 0; i < sizeof s_timers / sizeof s_timers[0]; i++) {
+    if (s_timers[i].due != 0 && s_timers[i].due <= until && (next == NULL || s_timers[i].due < next->due)) {
+      next = &s_timers[i];
+    }
+  }
+  if (next == NULL) {
+    return false;
+  }
+  if (next->due > s_now) {
+    s_now = next->due;
+  }
+  next->due = next->period != 0 ? next->due + next->period : 0;
+  next->fire(next->key, next->data);
+  return true;
+}
+
+// AppMain would sleep: a timer ends that, or the run's time does.
+static void idle(void)
+{
+  if (!fire_next(s_until)) {
+    s_now = s_until;
+    longjmp(s_out, 1);
+  }
+}
+
+// A handler that takes @p ms.
+static void take_ms(uint32_t ms)
+{
+  uint64_t end = s_now + ms;
+  while (fire_next(end)) {
+  }
+  s_now = end;
+}
+
+#ifdef APP_BARE
+typedef struct {
+  sl_sleeptimer_timer_callback_t callback;
+  void *data;
+} sleeptimer_call_t;
+static sleeptimer_call_t s_calls[256];
+static int s_ncalls;
+
+static void call_fire(void *key, void *data)
+{
+  sleeptimer_call_t *c = data;
+  c->callback(key, c->data);
+}
+
+static sl_status_t start(sl_sleeptimer_timer_handle_t *handle, uint32_t ms, sl_sleeptimer_timer_callback_t callback,
+                         void *data, uint32_t period)
+{
+  sleeptimer_call_t *c = &s_calls[s_ncalls++ % 256];
+  *c = (sleeptimer_call_t){ callback, data };
+  return timer_start(handle, call_fire, c, ms, period) ? SL_STATUS_OK : (sl_status_t)1;
+}
+
+sl_status_t sl_sleeptimer_start_timer_ms(sl_sleeptimer_timer_handle_t *handle, uint32_t ms,
+                                         sl_sleeptimer_timer_callback_t callback, void *data,
+                                         uint8_t priority, uint16_t flags)
+{
+  (void)priority;
+  (void)flags;
+  return start(handle, ms, callback, data, 0);
+}
+
+sl_status_t sl_sleeptimer_start_periodic_timer_ms(sl_sleeptimer_timer_handle_t *handle, uint32_t ms,
+                                                  sl_sleeptimer_timer_callback_t callback, void *data,
+                                                  uint8_t priority, uint16_t flags)
+{
+  (void)priority;
+  (void)flags;
+  return start(handle, ms, callback, data, ms);
+}
+
+sl_status_t sl_sleeptimer_stop_timer(sl_sleeptimer_timer_handle_t *handle)
+{
+  timer_stop(handle);
+  return SL_STATUS_OK;
+}
+
+void __WFI(void) { idle(); }
+#else
+// ------------------------------------------------------------ the RTOS
+
+static struct {
+  uint32_t cap, size, head, count;
+  AppEvent_t item[32];
+} s_queue;
+static bool s_refuse_next;   // the next put finds the queue full, though AppMain has since emptied it
+
+osMessageQueueId_t osMessageQueueNew(uint32_t msg_count, uint32_t msg_size, const osMessageQueueAttr_t *attr)
+{
+  (void)attr;
+  CHECK(msg_count <= 32 && msg_size == sizeof(AppEvent_t));
+  s_queue.cap = msg_count;
+  return &s_queue;
+}
+
+osStatus_t osMessageQueuePut(osMessageQueueId_t queue, const void *msg, uint8_t prio, uint32_t timeout)
+{
+  (void)queue;
+  (void)prio;
+  CHECK(timeout == 0);
+  if (s_refuse_next || s_queue.count == s_queue.cap) {
+    s_refuse_next = false;
+    return osErrorResource;
+  }
+  s_queue.item[(s_queue.head + s_queue.count++) % s_queue.cap] = *(const AppEvent_t *)msg;
+  return osOK;
+}
+
+osStatus_t osMessageQueueGet(osMessageQueueId_t queue, void *msg, uint8_t *prio, uint32_t timeout)
+{
+  (void)queue;
+  (void)prio;
+  if (s_queue.count == 0 && timeout == 0) {
+    return osErrorResource;
+  }
+  while (s_queue.count == 0) {
+    idle();
+  }
+  *(AppEvent_t *)msg = s_queue.item[s_queue.head];
+  s_queue.head = (s_queue.head + 1) % s_queue.cap;
+  s_queue.count--;
+  return osOK;
+}
+
+uint32_t osMessageQueueGetCount(osMessageQueueId_t queue)
+{
+  (void)queue;
+  return s_queue.count;
+}
+
+osThreadId_t osThreadNew(osThreadFunc_t func, void *argument, const osThreadAttr_t *attr)
+{
+  (void)attr;
+  func(argument);
+  return NULL;
+}
+
+uint32_t osKernelGetTickFreq(void) { return 1000; }
+
+typedef struct {
+  osTimerFunc_t func;
+  osTimerType_t type;
+  void *arg;
+  bool used;
+} os_timer_t;
+static os_timer_t s_os_timers[64];
+
+osTimerId_t osTimerNew(osTimerFunc_t func, osTimerType_t type, void *argument, const osTimerAttr_t *attr)
+{
+  (void)attr;
+  for (size_t i = 0; i < sizeof s_os_timers / sizeof s_os_timers[0] && !s_no_timers; i++) {
+    if (!s_os_timers[i].used) {
+      s_os_timers[i] = (os_timer_t){ func, type, argument, true };
+      return &s_os_timers[i];
+    }
+  }
+  return NULL;
+}
+
+static void os_fire(void *key, void *data)
+{
+  (void)data;
+  os_timer_t *t = key;
+  t->func(t->arg);
+}
+
+osStatus_t osTimerStart(osTimerId_t timer, uint32_t ticks)
+{
+  os_timer_t *t = timer;
+  return timer_start(t, os_fire, NULL, ticks, t->type == osTimerPeriodic ? ticks : 0) ? osOK : osError;
+}
+
+osStatus_t osTimerDelete(osTimerId_t timer)
+{
+  timer_stop(timer);
+  ((os_timer_t *)timer)->used = false;
+  return osOK;
+}
+#endif
+
+// ------------------------------------------------------------ the image
+
+void app_start(void) { }
+
+// Runs AppMain for @p ms.
+static void run(uint32_t ms)
+{
+  s_until = s_now + ms;
+  if (setjmp(s_out) == 0) {
+    app_main_start(4096);
+  }
+}
+
+// What ran, in order.
+static int s_ran[256];
+static int s_nran;
+
+static void note(void *arg)
+{
+  if (s_nran == (int)(sizeof s_ran / sizeof s_ran[0])) {
+    printf("FAIL %s: AppMain runs without end\n", BUILD_NAME);
+    exit(1);
+  }
+  s_ran[s_nran++] = (int)(intptr_t)arg;
+}
+
+static int times(int id)
+{
+  int n = 0;
+  for (int i = 0; i < s_nran; i++) {
+    n += s_ran[i] == id;
+  }
+  return n;
+}
+
+#define ID(n) ((void *)(intptr_t)(n))
+
+// Queued events note 1, 2 and so on, until the queue is full: how many it took.
+static int fill(void)
+{
+  int n = 0;
+  while (post_event_handler(note, ID(n + 1))) {
+    n++;
+  }
+  return n;
+}
+
+// ------------------------------------------------------------ the cases
+
+// A handler that keeps AppMain for 20 ms, the queue full from its start.
+static void busy_20(void *arg)
+{
+  (void)arg;
+  (void)fill();
+  take_ms(20);
+}
+
+static void a_delayed_event_outlives_a_full_queue(void)
+{
+  s_nran = 0;
+  post_event_handler_delayed(note, ID(100), 10);
+  CHECK(post_event_handler(busy_20, NULL));
+  run(1000);
+  CHECK(times(100) == 1);
+  post_event_handler_delayed(note, ID(101), 0);
+  run(1000);
+  CHECK(times(101) == 1);
+  (void)fill();
+  post_event_handler_delayed(note, ID(102), 0);
+  run(1000);
+  CHECK(times(102) == 1);
+}
+
+static app_sure_t s_place[PLACES + 4];
+
+static void events_that_wait_keep_their_order(void)
+{
+  s_nran = 0;
+  int n = fill();
+  post_event_sure(&s_place[0], note, ID(100));
+  post_event_sure(&s_place[1], note, ID(101));
+  run(1000);
+  CHECK(s_nran == n + 2);
+  for (int i = 0; i < n; i++) {
+    CHECK(s_ran[i] == i + 1);
+  }
+  CHECK(s_ran[n] == 100 && s_ran[n + 1] == 101);
+}
+
+static void one_posted_again_runs_once_with_the_last_argument(void)
+{
+  s_nran = 0;
+  (void)fill();
+  post_event_sure(&s_place[0], note, ID(100));
+  post_event_sure(&s_place[0], note, ID(101));
+  run(1000);
+  CHECK(times(100) == 0 && times(101) == 1);
+  post_event_sure(&s_place[0], note, ID(102));   // its place is free again
+  run(1000);
+  CHECK(times(102) == 1);
+}
+
+// New work: an event that posts the next, for a while.
+static int s_work;
+static void work(void *arg)
+{
+  note(ID(200));
+  if (--s_work > 0) {
+    CHECK(post_event_handler(work, arg));
+  }
+}
+
+static void they_take_turns_with_new_work(void)
+{
+  s_nran = 0;
+  int n = fill();
+  for (int i = 0; i < PLACES; i++) {
+    post_event_sure(&s_place[i], note, ID(100 + i));
+  }
+  // As soon as the queue has room, one event of new work is always in it.
+  s_work = 40;
+  static app_sure_t s_first;
+  post_event_sure(&s_first, work, NULL);
+  run(1000);
+  CHECK(times(200) == 40);
+  int first = -1;
+  int in_a_row = 0;
+  for (int i = 0; i < s_nran; i++) {
+    if (s_ran[i] == 200 && first < 0) {
+      first = i;
+    }
+  }
+  CHECK(first == n + PLACES);
+  for (int i = 0; i < PLACES; i++) {
+    CHECK(times(100 + i) == 1);
+  }
+
+  // The same with the work queued before the events that wait.
+  s_nran = 0;
+  s_work = 40;
+  CHECK(post_event_handler(work, NULL));
+  (void)fill();
+  for (int i = 0; i < PLACES; i++) {
+    post_event_sure(&s_place[i], note, ID(100 + i));
+  }
+  run(1000);
+  CHECK(times(200) == 40);
+  int longest = 0;
+  for (int i = 0; i < s_nran; i++) {
+    in_a_row = s_ran[i] >= 100 && s_ran[i] < 200 ? in_a_row + 1 : 0;
+    longest = in_a_row > longest ? in_a_row : longest;
+  }
+  CHECK(longest == 1);
+}
+
+static int s_fed;
+static void feed(void *arg)
+{
+  (void)arg;
+  s_fed++;
+}
+
+static int s_ran_while_stuck;
+static void stuck(void *arg)
+{
+  (void)arg;
+  (void)fill();
+  int ran = s_nran;
+  int fed = s_fed;
+  take_ms(60000);
+  s_ran_while_stuck = (s_nran - ran) + (s_fed - fed);
+}
+
+static void a_stuck_appmain_stays_stuck(void)
+{
+  s_nran = 0;
+  app_timer_t t = register_periodic_event(feed, 1000);
+  CHECK(t != NULL);
+  post_event_handler_delayed(note, ID(100), 10);
+  run(5000);
+  CHECK(s_fed >= 4 && times(100) == 1);
+  s_ran_while_stuck = -1;
+  post_event_handler_delayed(note, ID(101), 10);
+  CHECK(post_event_handler(stuck, NULL));
+  post_event_sure(&s_place[0], note, ID(102));
+  run(61000);
+  CHECK(s_ran_while_stuck == 0);
+  CHECK(times(101) == 1 && times(102) == 1);
+  app_timer_cancel(t);
+  run(1000);
+}
+
+static void it_needs_no_free_place_and_no_timer(void)
+{
+  s_nran = 0;
+  clear_event_loop_stats();
+  for (int i = 0; i < PLACES; i++) {
+    post_event_handler_delayed(note, ID(100 + i), 5000);
+  }
+  CHECK(get_event_loop_stats()->delayed_max == PLACES);
+  post_event_sure_delayed(&s_place[0], note, ID(150), 2000);
+  run(1000);
+  CHECK(times(150) == 1);   // early, but not lost
+  run(10000);
+  for (int i = 0; i < PLACES; i++) {
+    CHECK(times(100 + i) == 1);
+  }
+
+  s_no_timers = true;
+  post_event_sure_delayed(&s_place[0], note, ID(151), 2000);
+  s_no_timers = false;
+  run(1000);
+  CHECK(times(151) == 1);
+
+  // With both to be had, at its time.
+  post_event_sure_delayed(&s_place[0], note, ID(152), 2000);
+  run(1999);
+  CHECK(times(152) == 0);
+  run(1);
+  CHECK(times(152) == 1);
+
+  // An event that waits for the queue keeps its place until it has run.
+  s_nran = 0;
+  clear_event_loop_stats();
+  for (int i = 0; i < PLACES; i++) {
+    post_event_handler_delayed(note, ID(100 + i), 10);
+  }
+  CHECK(post_event_handler(busy_20, NULL));
+  run(1000);
+  for (int i = 0; i < PLACES; i++) {
+    CHECK(times(100 + i) == 1);
+  }
+  post_event_handler_delayed(note, ID(120), 10);
+  run(1000);
+  CHECK(times(120) == 1);
+}
+
+#ifndef APP_BARE
+// The queue refused it, and AppMain emptied the queue and slept before the
+// event was linked in.
+static void appmain_wakes_for_an_event_that_waits(void)
+{
+  s_nran = 0;
+  s_refuse_next = true;
+  post_event_sure(&s_place[0], note, ID(100));
+  run(1000);
+  CHECK(times(100) == 1);
+
+  post_event_handler_delayed(note, ID(101), 10);
+  s_refuse_next = true;
+  run(1000);
+  CHECK(times(101) == 1);
+}
+#endif
+
+int main(void)
+{
+  run(0);   // the queue is made as AppMain starts
+  a_delayed_event_outlives_a_full_queue();
+  events_that_wait_keep_their_order();
+  one_posted_again_runs_once_with_the_last_argument();
+  they_take_turns_with_new_work();
+  a_stuck_appmain_stays_stuck();
+  it_needs_no_free_place_and_no_timer();
+#ifndef APP_BARE
+  appmain_wakes_for_an_event_that_waits();
+#endif
+  if (s_failures != 0) {
+    printf("test_app_loop (%s): %d failed\n", BUILD_NAME, s_failures);
+    return 1;
+  }
+  printf("test_app_loop (%s): ok\n", BUILD_NAME);
+  return 0;
+}

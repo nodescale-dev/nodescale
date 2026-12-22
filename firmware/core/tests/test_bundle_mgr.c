@@ -257,6 +257,12 @@ bool post_event_handler(AppEventHandler_t f, void *arg)
   s_qarg[s_qn++] = arg;
   return true;
 }
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  (void)place;
+  (void)post_event_handler(func, arg);
+}
+
 void post_event_handler_delayed(AppEventHandler_t f, void *arg, uint32_t ms)
 {
   (void)ms;

@@ -106,9 +106,8 @@ static void on_formatted(void *arg)
 void fs_layout_formatted(const char *why)
 {
   strncpy(s_formatted_why, why != NULL ? why : "", sizeof s_formatted_why - 1);
-  if (!post_event_handler(on_formatted, NULL)) {
-    post_event_handler_delayed(on_formatted, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_formatted, NULL);
 }
 
 static void load_formats(void)

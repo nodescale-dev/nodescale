@@ -67,6 +67,12 @@ bool post_event_handler(AppEventHandler_t handler, void *arg)
   return true;
 }
 
+void post_event_sure(app_sure_t *place, AppEventHandler_t handler, void *arg)
+{
+  (void)place;
+  handler(arg);
+}
+
 uint64_t get_system_time_ms(void) { return 0; }
 uint64_t core_uptime_ms(void) { return 0; }   // the log's timestamps (cli_register's error line)
 

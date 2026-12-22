@@ -166,6 +166,9 @@ static bool s_join_held = false;
 // so both the window and the delay plateau; the ~25 min plateau cycle is what
 // net_mon's 3 h rejoin escalation is sized against.
 static osTimerId_t s_join_watchdog_timer = NULL;
+// Armed, and not stopped since: an expiry or a reconnect still on its way to
+// AppMain when the node came up is void.
+static bool s_join_watchdog_on = false;
 static uint32_t s_join_watchdog_timeout_ms = 30UL * 60 * 1000 / 3;  // default: pan_timeout_m/3 for SMALL
 static uint32_t s_watchdog_retry_count = 0;
 #define JOIN_WATCHDOG_WIN_BASE_MS   240000U // floor for the 1st window (4 min); raised per network-size params
@@ -696,10 +699,16 @@ static void connection_lost_cb(sl_wisun_evt_t *evt)
 
 // Timer callback runs in RTOS timer-service context — bounce to the
 // application task so all Wi-SUN API calls happen in a single thread.
+#define JOIN_WATCHDOG_REPOST_TICKS 10U
+
 static void join_watchdog_timer_cb(void *arg)
 {
     (void)arg;
-    core_post(join_watchdog_fired, NULL);
+    // With the queue full, the timer comes back: nothing else would, and
+    // stopping it still stops the expiry.
+    if (!core_post(join_watchdog_fired, NULL)) {
+        osTimerStart(s_join_watchdog_timer, JOIN_WATCHDOG_REPOST_TICKS);
+    }
 }
 
 // Returns the no-progress watchdog window for a given retry count.
@@ -739,6 +748,7 @@ static void join_watchdog_arm(void)
     if (s_join_watchdog_timer == NULL || s_join_held) {
         return;
     }
+    s_join_watchdog_on = true;
     s_last_join_progress_ms = osKernelGetTickCount();
     osTimerStart(s_join_watchdog_timer, join_watchdog_compute_window_ms(s_watchdog_retry_count));
 }
@@ -754,8 +764,8 @@ static void join_watchdog_arm(void)
 static void join_watchdog_fired(void *arg)
 {
     (void)arg;
-    if (s_join_held) {
-        return;  // a timer that fired as the RF test took the radio
+    if (s_join_held || !s_join_watchdog_on) {
+        return;  // a timer that fired as the RF test took the radio, or the node came up
     }
     // The window that just expired was sized from the *current* retry_count
     // (pre-increment) -- capture it before bumping the counter.
@@ -807,7 +817,9 @@ static void join_watchdog_fired(void *arg)
         (unsigned long)s_watchdog_fires_since_contact);
     sl_wisun_disconnect();
     // Schedule reconnect directly instead of relying on DISCONNECTED callback
-    // (the callback may never fire if the stack is already disconnected).
+    // (the callback may never fire if the stack is already disconnected). The
+    // watchdog, armed again, retries should the reconnect not come.
+    join_watchdog_arm();
     core_post_delayed(join_watchdog_reconnect, NULL, delay_ms);
 }
 
@@ -816,7 +828,9 @@ static void join_watchdog_fired(void *arg)
 static void join_watchdog_reconnect(void *arg)
 {
     (void)arg;
-    wisun_join_network("Join watchdog");
+    if (s_join_watchdog_on) {
+        wisun_join_network("Join watchdog");
+    }
 }
 
 // Application task: one join-state event, in the order the stack sent them.
@@ -874,6 +888,7 @@ static void join_state_handle(void *arg)
         switch (net_policy_watchdog_action(s_major_state, (uint32_t)join_state)) {
           case NET_WD_STOP:
             osTimerStop(s_join_watchdog_timer);
+            s_join_watchdog_on = false;
             s_watchdog_retry_count = 0;
             break;
           case NET_WD_ARM:

@@ -481,6 +481,12 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  (void)place;
+  (void)post_event_handler(func, arg);
+}
+
 // Runs what was queued, in order; what those post runs at once.
 static void run_posts(void)
 {

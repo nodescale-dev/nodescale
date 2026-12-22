@@ -70,9 +70,8 @@ void dm_core_guard_verdict(int guard, uint32_t generation, uint8_t code)
     return;
   }
   __atomic_store_n(&s_verdicts[guard], ((generation & DM_GUARD_GEN_MASK) << 8) | code, __ATOMIC_RELAXED);
-  if (!post_event_handler(apply_verdicts, NULL)) {
-    post_event_handler_delayed(apply_verdicts, NULL, 20);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, apply_verdicts, NULL);
 }
 
 // ------------------------------------------------------------------- dm

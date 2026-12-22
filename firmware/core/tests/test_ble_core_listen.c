@@ -64,13 +64,10 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
-// Only the bench scan's end, which no test runs.
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
 {
-  (void)func;
-  (void)arg;
-  (void)delay_ms;
-  CHECK(false);
+  (void)place;
+  CHECK(post_event_handler(func, arg));
 }
 
 app_timer_t register_periodic_event(PeriodicEventHandler_t handler, uint32_t period_ms)

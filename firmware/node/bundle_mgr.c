@@ -292,9 +292,8 @@ static bool refetch_signed(const char *why);
 
 static void verify_next(void)
 {
-  if (!post_event_handler(verify_step, NULL)) {
-    post_event_handler_delayed(verify_step, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, verify_step, NULL);
 }
 
 static bool unsettled(void);
@@ -554,9 +553,8 @@ static void fall_back(fetch_form_t form, bool checked, const char *what, const c
   s_fallback = form;
   s_fallback_checked = checked;
   app_log_info("Bundle: %s %s %s %s; fetching it %s\n", s_fallback_for, as[s_fetch_form], what, why, as[form]);
-  if (!post_event_handler(fetch_next, NULL)) {
-    post_event_handler_delayed(fetch_next, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, fetch_next, NULL);
 }
 
 // A form that did not serve: fetch the next at once, in the same attempt. The
@@ -798,9 +796,8 @@ bool bundle_mgr_install_starts(void)
     s_install_pending = false;
     s_unsettled_since = get_system_time_ms();
     s_unsettled_since += s_unsettled_since == 0;
-    if (!post_event_handler(on_install_refused, NULL)) {
-      post_event_handler_delayed(on_install_refused, NULL, 10);
-    }
+    static app_sure_t s_post;
+    post_event_sure(&s_post, on_install_refused, NULL);
     unlock();
     return false;
   }
@@ -943,9 +940,8 @@ void bundle_mgr_installed(bool ok, const char *why)
   strncpy(s_installed.why, why != NULL ? why : "", sizeof s_installed.why - 1);
   s_trial = ok;
   s_install_pending = false;
-  if (!post_event_handler(on_installed, NULL)) {
-    post_event_handler_delayed(on_installed, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_installed, NULL);
   unlock();
 }
 
@@ -1091,9 +1087,8 @@ void bundle_mgr_running(const char *app, const char *version, const char *hash, 
   // On trial, the image failed its check and the copy came back
   // (_install.start()): the trial has nothing to pass.
   s_other = s_trial && !hold && strncmp(s_run_hash, s_hash_hex, 16) != 0;
-  if (!post_event_handler(on_running, NULL)) {
-    post_event_handler_delayed(on_running, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_running, NULL);
   unlock();
 }
 
@@ -1142,9 +1137,8 @@ void bundle_mgr_lost(app_err_t err, const char *why, const char *app, const char
   if (app != NULL && app[0] != '\0') {
     (void)snprintf(s_lost_msg.goal, sizeof s_lost_msg.goal, "%s@%s", app, version != NULL ? version : "");
   }
-  if (!post_event_handler(on_lost, NULL)) {
-    post_event_handler_delayed(on_lost, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_lost, NULL);
 }
 
 bool bundle_mgr_busy(void)
@@ -1907,9 +1901,8 @@ void bundle_mgr_rolled_back(bool ok, const char *why, const char *app, const cha
   (void)snprintf(s_rolled.why, sizeof s_rolled.why, "%s", why);
   (void)snprintf(s_rolled.app, sizeof s_rolled.app, "%s", app);
   (void)snprintf(s_rolled.version, sizeof s_rolled.version, "%s", version);
-  if (!post_event_handler(on_rolled_back, NULL)) {
-    post_event_handler_delayed(on_rolled_back, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_rolled_back, NULL);
   unlock();
 }
 

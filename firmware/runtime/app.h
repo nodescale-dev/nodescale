@@ -46,6 +46,15 @@ typedef struct {
  */
 typedef void (*PeriodicEventHandler_t)(void *);
 
+/** The place an event waits in when the queue is full: post_event_sure()'s
+ *  caller keeps one, static and zeroed, for each event that must run. */
+typedef struct app_sure {
+  struct app_sure *next;
+  AppEvent_t event;
+  uint32_t since;
+  volatile bool waiting;
+} app_sure_t;
+
 /** A periodic event's timer, for app_timer_cancel(); NULL is none. */
 typedef void *app_timer_t;
 
@@ -53,9 +62,10 @@ typedef void *app_timer_t;
  * @brief Post an event to the application event queue
  * @param e Pointer to event structure containing handler and argument
  * @return true if queued; false if the queue was full and the event was lost
- * @note Most callers ignore the result: a dropped periodic tick is caught by the
- *       next one. A caller holding state that only the handler can retire (see
- *       usb_dfu.c's staged chunk write) must check it and re-post.
+ * @note For an event whose loss something else makes up for: a dropped periodic
+ *       tick is caught by the next one. An event nothing would make up for goes
+ *       through post_event_sure(), or its poster checks the result and posts
+ *       again (usb_dfu.c's staged chunk write).
  */
 bool post_event(const AppEvent_t *e);
 
@@ -68,14 +78,35 @@ bool post_event(const AppEvent_t *e);
 bool post_event_handler(AppEventHandler_t func, void *arg);
 
 /**
+ * @brief Post an event that is never lost
+ * @param place Where it waits when the queue is full: static, this event's alone
+ * @param func Handler function to call (executed in AppMain task context)
+ * @param arg Argument to pass to handler
+ * @note AppMain runs it after the events that filled the queue, then takes turns
+ *       between the events that wait, oldest first, and the queue.
+ * @note Posted again while it waits, it runs once, with the last @p arg.
+ */
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg);
+
+/**
  * @brief Post an event handler to be executed after a delay
  * @param func Handler function to call (executed in AppMain task context)
  * @param arg Argument to pass to handler
  * @param delay_ms Delay in milliseconds before posting the event
  * @note The timer is automatically cleaned up after firing
  * @note If delay_ms is 0, the event is posted immediately
+ * @note A full queue does not lose it: it waits as post_event_sure()'s does.
+ *       It is lost, with an error logged, when 16 others are pending or its
+ *       timer does not start.
  */
 void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms);
+
+/**
+ * @brief Post an event after a delay, never losing it
+ * @param place As post_event_sure()'s
+ * @note With no room for another delayed event it runs at once, early.
+ */
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms);
 
 /**
  * @brief Register a periodic event that will be called at regular intervals
@@ -123,6 +154,7 @@ typedef struct {
   uint64_t total_exec_time_us;    ///< Accumulated execution time for average calculation
   uint32_t evt_drops;             ///< Total events lost due to queue full
   uint32_t t_poll_max_us;         ///< Maximum loop poll time (app_set_loop_poll; microseconds)
+  uint32_t delayed_max;           ///< Most delayed events pending at once, of 16
 } EventLoopStats_t;
 
 /**

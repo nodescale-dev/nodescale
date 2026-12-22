@@ -52,6 +52,7 @@ static void cmd_version(int argc, char *argv[])
 // ----------------------------------------------------------------- sys
 
 static bool s_reset_pending;   // `sys reboot` or `nv reset`: one at a time
+static app_sure_t s_reset_post;
 
 static void sys_reboot(void *arg)
 {
@@ -73,7 +74,7 @@ static void cmd_sys(int argc, char *argv[])
     }
     // Late enough that the reply reaches the console or the gateway's `cmd`.
     s_reset_pending = true;
-    post_event_handler_delayed(sys_reboot, NULL, REBOOT_DELAY_MS);
+    post_event_sure_delayed(&s_reset_post, sys_reboot, NULL, REBOOT_DELAY_MS);
     printf("\r\nRebooting in ~2 s...");
     return;
   }
@@ -230,7 +231,7 @@ static void cmd_nv(int argc, char *argv[])
       return;
     }
     s_reset_pending = true;
-    post_event_handler_delayed(nv_reset, NULL, NV_RESET_DELAY_MS);
+    post_event_sure_delayed(&s_reset_post, nv_reset, NULL, NV_RESET_DELAY_MS);
     printf("\r\nnv reset: erasing NVM3 and rebooting in ~2 s...");
   } else {
     // user: keys below 0x10000; sys: 0x10000 up; reset: erase all of NVM3
@@ -313,7 +314,7 @@ static void identify_poll(void *arg)
   }
   if (a.reboot_now && !s_reset_pending) {
     s_reset_pending = true;
-    post_event_handler(identify_reboot, NULL);
+    post_event_sure(&s_reset_post, identify_reboot, NULL);
   }
 }
 
