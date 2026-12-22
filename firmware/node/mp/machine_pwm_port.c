@@ -4,8 +4,8 @@
 // machine.PWM on the node's main SoC (TheoryOfOps.md 5.10), included by
 // extmod/machine_pwm.c through MICROPY_PY_MACHINE_PWM_INCLUDEFILE.
 //
-// PWM(pin, freq=, duty_u16= | duty_ns=) on any application pin; the socket's
-// PWM pin is board.MB1_PWM (PC05). TIMER1, a 32-bit timer clocked at 39 MHz,
+// PWM(pin, freq=, duty_u16= | duty_ns=) on any application pin; on a WP2 the
+// socket's PWM pin is board.MB1_PWM (PC05). TIMER1, a 32-bit timer clocked at 39 MHz,
 // has three channels, so three pins at once, and they share one frequency: a
 // new freq applies to all, each keeping its duty (as a fraction, or in ns).
 // From 1 Hz to a few MHz, the resolution falling as the frequency rises.

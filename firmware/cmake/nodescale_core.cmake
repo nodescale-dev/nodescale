@@ -6,7 +6,7 @@
 # lists its own files and settings, then calls
 #
 #   nodescale_core(<target> SETS <set,set,...> [OPTIONAL_SETS <set,set,...>]
-#                  NETS <mesh>... [VM] [INCLUDE_BEFORE] [ONECHIP])
+#                  NETS <mesh>... [VM BOARD <dir>] [INCLUDE_BEFORE] [ONECHIP])
 #
 # after add_executable(<target> ...) and before linking it to the generated
 # project's library (the `slc` target). It adds:
@@ -27,7 +27,10 @@
 # - each mesh NETS names (wisun, thread): its node code in ports/<mesh>/node,
 #   and for Wi-SUN the release-only `rf` test and the event task's settings;
 # - VM: the MicroPython VM and what the core runs it with (the application
-#   supervisor and area, bundles, the port, `sys`, the VM's own sources);
+#   supervisor and area, bundles, the port, `sys`, the VM's own sources), and
+#   BOARD, the folder of the board's board.py, frozen as the board module. The
+#   board's machine_board.h (the pins and buses the machine classes drive) is
+#   found on the include path, as its device_config.h is;
 # - ONECHIP, for a board with no coprocessor: the coprocessor link, its RPC,
 #   its firmware update and BLE through it are left out, node/coproc_none.c
 #   answers for them as a link that is never up, and Thread runs on the chip
@@ -46,9 +49,12 @@ include_guard(GLOBAL)
 get_filename_component(_nodescale_core_fw ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 
 macro(nodescale_core _nc_target)
-    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE;ONECHIP" "SETS;OPTIONAL_SETS" "NETS" ${ARGN})
+    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE;ONECHIP" "SETS;OPTIONAL_SETS;BOARD" "NETS" ${ARGN})
     if(NOT _nc_SETS)
         message(FATAL_ERROR "nodescale_core(${_nc_target}): SETS names no data-model set")
+    endif()
+    if(_nc_VM AND NOT _nc_BOARD)
+        message(FATAL_ERROR "nodescale_core(${_nc_target}): VM needs BOARD, the folder of the board's board.py")
     endif()
     set(_fw ${_nodescale_core_fw})
     set(_node ${_fw}/node)
@@ -336,6 +342,8 @@ macro(nodescale_core_vm_ _nc_target)
     get_filename_component(MICROPY_DIR ${_fw}/micropython ABSOLUTE)
     get_filename_component(MICROPY_PORT_DIR ${_node}/mp ABSOLUTE)
     set(MICROPY_FROZEN_MANIFEST ${MICROPY_PORT_DIR}/manifest.py)
+    # The manifest's $(BOARD_DIR): the board's board.py.
+    get_filename_component(MICROPY_BOARD_DIR ${_nc_BOARD} ABSOLUTE)
     # No manifest here uses require(); mkrules.cmake only checks the directory
     # has a README, so point it at the vendored tree rather than vendor
     # micropython-lib.

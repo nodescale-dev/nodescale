@@ -138,8 +138,11 @@
 #define MICROPY_PY_TIME_GMTIME_LOCALTIME_MKTIME (1)
 #define MICROPY_PY_TIME_INCLUDEFILE         "modtime_port.c"
 #define MICROPY_EPOCH_IS_1970               (1)
-// machine (5.10): the classes for mikroBUS and Qwiic, each restricted to the
-// pins board.py names, and none of the raw-register, reset or sleep functions.
+// machine (5.10): the classes for the board's application pins and buses
+// (its machine_board.h; machine_pin_irq_handler's size is its pin count),
+// each restricted to the pins board.py names, and none of the raw-register,
+// reset or sleep functions.
+#include "machine_board.h"
 #define MICROPY_PY_MACHINE                  (1)
 #define MICROPY_PY_MACHINE_INCLUDEFILE      "modmachine_port.c"
 #define MICROPY_PY_MACHINE_EXTRA_GLOBALS    { MP_ROM_QSTR(MP_QSTR_Pin), MP_ROM_PTR(&machine_pin_type) }, \
