@@ -414,6 +414,23 @@ static void one_posted_again_with_room_runs_once(void)
   CHECK(s_nran == n + 1 && s_ran[n] == 103);
 }
 
+// Takes the room an event left, then posts again the one that waits.
+static void post_60_and_103(void *arg)
+{
+  CHECK(post_event_handler(note, ID(60)));
+  post_103(arg);
+}
+
+static void one_posted_again_keeps_its_turn(void)
+{
+  s_nran = 0;
+  CHECK(post_event_handler(post_60_and_103, NULL));
+  int n = fill();
+  post_event_sure(&s_place[0], note, ID(100));
+  run(1000);
+  CHECK(s_nran == n + 2 && s_ran[n] == 103 && s_ran[n + 1] == 60);
+}
+
 // The last post says when, whatever the event waits for.
 static void one_posted_again_takes_the_last_delay(void)
 {
@@ -745,6 +762,7 @@ int main(void)
   events_that_wait_keep_their_order();
   one_posted_again_runs_once_with_the_last_argument();
   one_posted_again_with_room_runs_once();
+  one_posted_again_keeps_its_turn();
   one_posted_again_takes_the_last_delay();
   one_that_waits_from_an_empty_pass_keeps_its_turn();
   new_work_runs_after_them_and_is_not_kept_out();

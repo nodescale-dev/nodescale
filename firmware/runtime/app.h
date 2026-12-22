@@ -78,7 +78,7 @@ bool post_event(const AppEvent_t *e);
 bool post_event_handler(AppEventHandler_t func, void *arg);
 
 /**
- * @brief Post an event that is never lost
+ * @brief Post an event that is never lost, once app_main_start() has made the queue
  * @param place Where it waits when the queue is full: static, this event's alone
  * @param func Handler function to call (executed in AppMain task context)
  * @param arg Argument to pass to handler

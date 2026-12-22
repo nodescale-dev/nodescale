@@ -28,7 +28,7 @@
 // The longest registration delay a node draws, whatever an advertisement says:
 // a bound on a corrupt or hostile value, well above what a gateway asks.
 #define REGISTRATION_DELAY_MAX_S             600U
-// How far past its due time a pending registration is presumed lost (s_reg_due_ms).
+// How far past its due time a pending registration is taken as held up (s_reg_due_ms).
 #define REGISTRATION_PENDING_GRACE_MS        30000U
 
 typedef struct _Advertisement {

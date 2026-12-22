@@ -229,16 +229,16 @@ static void wait_for(uint8_t what, app_sure_t *place, AppEventHandler_t func, vo
   w->last = place;
 }
 
-// Linked in first, then the wake: either the wake is queued, or the queue is
-// full. AppMain has a pass to make either way, and never sleeps on an event
-// that waits.
+// The wake is queued next after what the event waits for, or the queue is full.
+// AppMain has a pass to make either way, so it never sleeps on an event that
+// waits, nor runs one queued since before it.
 void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg)
 {
   CORE_DECLARE_IRQ_STATE;
   CORE_ENTER_ATOMIC();
   wait_for(FOR_QUEUE, place, func, arg, g_queued);
-  CORE_EXIT_ATOMIC();
   (void)app_queue(&(AppEvent_t){ .func = wake });
+  CORE_EXIT_ATOMIC();
 }
 
 void app_run_held(uint32_t queue_count)
