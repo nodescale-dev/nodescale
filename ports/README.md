@@ -141,7 +141,7 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
    (`ports/wp2/wp2_fg25_app/` has the WP2's). Everything else stays the core's. The header
    defines:
    - the pins: `MACHINE_PIN_COUNT` (at most 32) and `MACHINE_PINS`, one `PIN(index, name, port,
-     pin)` for each index from 0, none on port A (ADC cannot reach it);
+     pin)` for each index from 0, once;
    - the one I2C bus: `MACHINE_I2C_NO` (the controller, as 1 for I2C1), its `_SCL_` and `_SDA_`
      `PORT` and `PIN`, and `MACHINE_I2C_PINS` and `MACHINE_I2C_USES(i)`, the same pins by index;
    - the one SPI bus: `MACHINE_SPI_EUSART_NO`, its `_SCK_`, `_MOSI_` and `_MISO_`
@@ -152,8 +152,9 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
      name its pins.
 
    The build checks that each `_PINS` mask and `_USES` agree and that no index is missing,
-   repeated or past the count. The peripherals, clocks and interrupt handlers come from the
-   numbers.
+   repeated or past the count. It does not yet check a bus's `PORT` and `PIN` against its
+   entries in `MACHINE_PINS`: they must name the same pins as its mask. The peripherals, clocks
+   and interrupt handlers come from the numbers.
 4. **Pick its networks.** Link the mesh adapters the board's radios support. With more than one,
    go through `net_port_select` and let NV choose at boot.
 5. **Give it a product ID and a flash layout.** The core arms only an update whose product ID is
