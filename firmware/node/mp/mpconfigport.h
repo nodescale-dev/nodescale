@@ -158,9 +158,13 @@
 #define MICROPY_PY_MACHINE_SOFTI2C          (1)
 #define MICROPY_PY_MACHINE_SPI              (1)
 #define MICROPY_PY_MACHINE_SOFTSPI          (0)
+#if defined(MACHINE_UART_EUSART_NO)
 #define MICROPY_PY_MACHINE_UART             (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "machine_uart_port.c"
 #define MICROPY_PY_MACHINE_UART_READCHAR_WRITECHAR (1)
+#else
+#define MICROPY_PY_MACHINE_UART             (0)  // the board gives none (machine_board.h)
+#endif
 #define MICROPY_PY_MACHINE_ADC              (1)
 #define MICROPY_PY_MACHINE_ADC_INCLUDEFILE  "machine_adc_port.c"
 #define MICROPY_PY_MACHINE_ADC_READ_UV      (1)

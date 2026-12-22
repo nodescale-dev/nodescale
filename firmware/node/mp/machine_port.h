@@ -25,8 +25,10 @@ _Static_assert(MACHINE_MASK_OF(MACHINE_I2C_USES) == MACHINE_I2C_PINS, "MACHINE_I
 _Static_assert((MACHINE_I2C_PINS >> MACHINE_PIN_COUNT) == 0, "an I2C pin beyond MACHINE_PIN_COUNT");
 _Static_assert(MACHINE_MASK_OF(MACHINE_SPI_USES) == MACHINE_SPI_PINS, "MACHINE_SPI_USES and _PINS disagree");
 _Static_assert((MACHINE_SPI_PINS >> MACHINE_PIN_COUNT) == 0, "an SPI pin beyond MACHINE_PIN_COUNT");
+#if defined(MACHINE_UART_EUSART_NO)   // a board may have no UART for applications
 _Static_assert(MACHINE_MASK_OF(MACHINE_UART_USES) == MACHINE_UART_PINS, "MACHINE_UART_USES and _PINS disagree");
 _Static_assert((MACHINE_UART_PINS >> MACHINE_PIN_COUNT) == 0, "a UART pin beyond MACHINE_PIN_COUNT");
+#endif
 
 // Release everything an application constructed: controllers reset, pins
 // back to disabled, Pin interrupts off. Called by the VM at each soft restart
@@ -41,7 +43,6 @@ void machine_pin_dispatch(void);
 void machine_pin_deinit_all(void);
 void machine_i2c_deinit_all(void);
 void machine_spi_deinit_all(void);
-void machine_uart_deinit_all(void);
 void machine_adc_deinit_all(void);
 void machine_pwm_deinit_all(void);
 void machine_counter_deinit_all(void);
@@ -63,7 +64,14 @@ void machine_pin_check_bus(uint32_t mask);
 // @p index now, as "PWM", or NULL: nodescale.safe refuses such a pin.
 const char *machine_port_pin_user(unsigned int index);
 bool machine_pwm_uses_pin(unsigned int index);
+#if MICROPY_PY_MACHINE_UART
+void machine_uart_deinit_all(void);
 bool machine_uart_uses_pin(unsigned int index);
+#else
+// A board with no UART (machine_board.h): nothing to release, no pin held.
+static inline void machine_uart_deinit_all(void) {}
+static inline bool machine_uart_uses_pin(unsigned int index) { (void)index; return false; }
+#endif
 bool machine_spi_uses_pin(unsigned int index);
 bool machine_i2c_uses_pin(unsigned int index);
 bool machine_counter_uses_pin(unsigned int index);

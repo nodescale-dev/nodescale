@@ -3,11 +3,10 @@
 
 // Starts the AppMain task, which runs the NodeScale runtime's event loop
 // (firmware/runtime/app.c), and says what it does first. The node core (the
-// data model, the network and the CLI) runs on the kit's one chip beside
-// OpenThread, which it calls directly (ports/thread/node/net_thread_ot.c),
-// with the simulated envsensor (env_app.c) where the VM would be. The kit
-// has no coprocessor and no BLE. The console and the log are on the kit's
-// VCOM.
+// data model, the network, the CLI and the MicroPython VM and its
+// supervisor) runs on the kit's one chip beside OpenThread, which it calls
+// directly (ports/thread/node/net_thread_ot.c). The kit has no coprocessor
+// and no BLE. The console and the log are on the kit's VCOM.
 
 #include <stdio.h>
 
@@ -18,13 +17,23 @@
 #include "app_log.h"
 #include "cli.h"
 #include "console.h"
+#include "core_port.h"
 #include "dm_core.h"
+#include "fault.h"
 #include "features.h"
+#include "fw_trial_port.h"
 #include "led_mgr.h"
+#include "log_ring.h"
+#include "modnodescale.h"
 #include "net_core.h"
 #include "ota_mgr.h"
+#include "port_core.h"
 #include "reset.h"
+#include "safe_out.h"
+#include "site_key.h"
 #include "sl_simple_led_instances.h"
+#include "supervisor.h"
+#include "sys_core.h"
 #include "thread_radio_ot.h"
 #include "uart_console.h"
 #include "vm.h"
@@ -49,8 +58,16 @@ const sl_led_t *const led_mgr_leds[LED_MGR_COUNT] = {
 
 #define APP_STACK_SIZE_BYTES  (8192UL)
 
+// The tokenized log's ring (core/log_ring.h): kept across a reset, so a
+// crash's last records reach the gateway after it.
+#define LOG_RING_BYTES (LOG_RING_HEADER_SIZE + 2048)
+static uint32_t s_log_ring[LOG_RING_BYTES / sizeof(uint32_t)] __attribute__((section(".noinit")));
+
 void app_init(void)
 {
+  // First: an output an application declared safe goes to its safe state
+  // before any task runs (safe_out.h).
+  safe_out_boot();
   // Before the kernel starts the radio stacks' tasks.
   antenna_init();
   app_main_start(APP_STACK_SIZE_BYTES);
@@ -69,6 +86,8 @@ static void loop_poll(void)
 
 void app_start(void)
 {
+  bool log_kept = log_ring_init(s_log_ring, sizeof s_log_ring, core_random32());
+
   // The VCOM carries the log. Unlike USB it needs no host to be attached.
   sl_iostream_t *console = uart_console_init(CONSOLE_UART_NAME);
   const console_vm_hooks_t vm_hooks = { vm_wake, vm_interrupt };
@@ -76,19 +95,37 @@ void app_start(void)
   sl_iostream_set_system_default(console_out_stream());
   app_log_iostream_set(console_log_stream());
 
-  app_log_info("--- MG24 dev kit (BRD2606A): a Thread envsensor node, one chip ---\n");
+  app_log_info("--- MG24 dev kit (BRD2606A): a Thread node with Python, one chip ---\n");
   led_mgr_init();
 
+  fault_report();
   reset_log_cause();
+  // Each boot leaves a record, so the gateway sees a reset in the log's order.
+  char cause[RESET_REASON_LEN];
+  reset_cause_str(cause, sizeof cause);
+  log_ring_put(APP_LOG_LEVEL_INFO, LOG_SRC_CORE, "boot: %s, log %s\n", cause,
+               log_kept ? "kept" : "new");
+  fw_trial_port_init();  // before anything a bad core could hang in: counts its boot
 
-  // envsns is compiled in and its application always runs, so it is reported
-  // whatever the stored mask says, as a core set is.
-  dm_core_init(net_core_sets() | FEATURE_ENVSNS_ENABLED);
+  // The data model, with its NV values, before the VM: an application's
+  // registration finds its compiled-in sets and the feature mask in place.
+  dm_core_init(net_core_sets() | FEATURE_APP_ENABLED);
+  fault_publish();
+  modnodescale_nv_boot();
+
+  // The configured network and the gateway protocol on it, before the VM:
+  // the network never waits on Python.
   net_core_init();
   thread_radio_ot_init();
+  port_core_init();
   ota_mgr_init();
+
+  // The console's input feeds the CLI, or the Python REPL once handed over.
+  sys_core_init();
   cli_init();
-  vm_start();
+  site_key_init();
+  safe_out_init();
+  supervisor_init();
   app_set_loop_poll(loop_poll, LOOP_POLL_MS);
 
   // Armed last: the loop is about to start draining the queue, which is the

@@ -5,11 +5,10 @@
 project_name: dk_mg24_app
 label: dk_mg24_app
 description: |
-  A Thread envsensor node on the Silicon Labs xG24 Channel Sounding dev kit
+  A Thread node with Python on the Silicon Labs xG24 Channel Sounding dev kit
   BRD2606A (EFR32MG24B210), for evaluating NodeScale without a Firia board:
-  the node core (gateway protocol, data model, network, CLI) and OpenThread
-  on one chip, called directly with no coprocessor link, and a simulated
-  environmental sensor. The
+  the node core (gateway protocol, data model, network, CLI, MicroPython VM)
+  and OpenThread on one chip, called directly with no coprocessor link. The
   console is on the kit's VCOM (EUSART0), the log too. Every source but main.c and app_init.c
   and the kit's own glue is compiled in from CMakeLists.txt.
 category: NodeScale
@@ -33,6 +32,7 @@ component:
 - instance: [vcom]
   id: iostream_eusart
 - {id: printf}
+- {id: emlib_i2c}
 - instance: [led0, led1]
   id: simple_led
 - {id: sl_main}
@@ -41,17 +41,19 @@ component:
 - {id: freertos}
 - {id: freertos_heap_3}
 # OpenThread: a full Thread device, a router. Its CLI and factory diagnostics
-# are left out: on a WP2 they are reached through the coprocessor link.
+# are left out: on a WP2 they are reached through the coprocessor link. So is
+# its crash handler: the node core's fault.c records a fault here.
 - {id: ot_stack_ftd}
-- {id: ot_crash_handler}
 - {id: ot_reset_utils}
 - {id: nvm3_lib}
 - {id: nvm3_default}
 requires:
 - {name: cmsis_rtos2}
-# wp2_mg24_app's flash map: the application above the 64 kB
-# wp2_mg24_boot_app. All 256 kB of the kit's RAM: this image carries the
-# node core as well as OpenThread.
+# The core's region: 960 kB above the kit's 64 kB bootloader, up to where
+# LittleFS begins (flash_layout.h). NVM3 is not in it: NVM3_BASE
+# (CMakeLists.txt) puts it at the top of flash, so the linker reserves
+# nothing. All 256 kB of the kit's RAM: this image carries the node core and
+# its VM as well as OpenThread.
 template_contribution:
 - {name: memory_ram_start, priority: 0, value: 536870912}
 - {name: memory_ram_size, priority: 0, value: 262144}
@@ -68,6 +70,9 @@ configuration:
 - {name: SL_CLOCK_MANAGER_DEFAULT_LF_CLOCK_SOURCE, value: SL_CLOCK_MANAGER_DEFAULT_LF_CLOCK_SOURCE_LFXO}
 - {name: SL_STACK_SIZE, value: 4608}
 - {name: configTIMER_TASK_PRIORITY, value: 53}
+# A repack on request starts this far above NVM3's forced one, as in
+# wp2_fg25_app (nv_stage.h, NV_STAGE_RESERVE).
+- {name: NVM3_DEFAULT_REPACK_HEADROOM, value: '1280'}
 - {name: CIRCULAR_QUEUE_LEN_MAX, value: 16}
 - {name: OPENTHREAD_CONFIG_LOG_OUTPUT, value: OPENTHREAD_CONFIG_LOG_OUTPUT_NONE}
 - {name: OPENTHREAD_CONFIG_TMF_NETDIAG_CLIENT_ENABLE, value: 0}

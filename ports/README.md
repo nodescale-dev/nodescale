@@ -146,8 +146,9 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
      `PORT` and `PIN`, and `MACHINE_I2C_PINS` and `MACHINE_I2C_USES(i)`, the same pins by index;
    - the one SPI bus: `MACHINE_SPI_EUSART_NO`, its `_SCK_`, `_MOSI_` and `_MISO_`
      `PORT` and `PIN`, `MACHINE_SPI_PINS`, `MACHINE_SPI_USES(i)` and `MACHINE_SPI_ONE_BUS`;
-   - the one UART: `MACHINE_UART_EUSART_NO`, its `_TX_` and `_RX_` `PORT` and
-     `PIN`, `MACHINE_UART_PINS`, `MACHINE_UART_USES(i)` and `MACHINE_UART_ONE_PORT`;
+   - the one UART, if it has one (without it `machine.UART` is left out):
+     `MACHINE_UART_EUSART_NO`, its `_TX_` and `_RX_` `PORT` and `PIN`, `MACHINE_UART_PINS`,
+     `MACHINE_UART_USES(i)` and `MACHINE_UART_ONE_PORT`;
    - `MACHINE_PIN_ID_HINT`, `MACHINE_COUNTER_SRC_HINT` and `MACHINE_HELP_LINE`, the texts that
      name its pins.
 

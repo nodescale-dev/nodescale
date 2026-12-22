@@ -7,8 +7,8 @@
  * as its code is. The sources compiled from wp2_mg24_app/ read that image's
  * device_config.h whatever the include path says (a quoted include looks in
  * the including file's directory first), so nothing board-specific may live
- * in one: the kit's own facts are in config/ (antenna_config.h). envsns is
- * reported as a core set (app_init.c). */
+ * in one: the kit's own facts are in board/ (antenna_config.h) and in this
+ * directory's flash_layout.h and machine_board.h. */
 #pragma once
 
 #include "../../wp2/wp2_fg25_app/device_config.h"

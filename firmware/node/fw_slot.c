@@ -71,7 +71,7 @@
  * the node's. */
 extern const ApplicationProperties_t sl_app_properties;
 static const uint8_t s_fed_product_id[16] = FW_PRODUCT_ID_COPROC;
-#if defined(FW_SLOT_RAW_BASE)
+#if defined(FW_SLOT_RAW_BASE) && !defined(NODESCALE_ONECHIP)
 static const uint8_t s_self_product_id[16] = FW_PRODUCT_ID_MAIN;
 #else
 #define s_self_product_id (sl_app_properties.app.productId)

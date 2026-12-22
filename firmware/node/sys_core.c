@@ -17,7 +17,13 @@
 #include "nv_keys.h"
 #include "nvm3_default.h"
 #include "reset.h"
+#include "sl_component_catalog.h"
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+#include "FreeRTOS.h"   // FreeRTOS kernel (a one-chip kit): the task list
+#include "task.h"
+#else
 #include "os.h"   // Micrium kernel: the task list
+#endif
 #include "vm.h"
 #include "log_ring.h"
 #include "led_mgr.h"
@@ -111,6 +117,26 @@ static void cmd_sys(int argc, char *argv[])
 
 // ------------------------------------------------------------------ os
 
+#if defined(SL_CATALOG_FREERTOS_KERNEL_PRESENT)
+// Each task's stack, from FreeRTOS's task list. FreeRTOS keeps no task's
+// stack size, only the least it has had free, so that is what is shown.
+#define OS_TASKS_MAX 16
+static void cmd_os(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+  static TaskStatus_t tasks[OS_TASKS_MAX];   // AppMain only
+  printf("\r\nOS Tasks:");
+  printf("\r\n  %-20s %5s %8s", "Name", "Prio", "StkFree");
+  printf("\r\n  -------------------- ----- --------");
+  UBaseType_t n = uxTaskGetSystemState(tasks, OS_TASKS_MAX, NULL);
+  for (UBaseType_t i = 0; i < n; i++) {
+    printf("\r\n  %-20.20s %5u %8u", tasks[i].pcTaskName, (unsigned)tasks[i].uxCurrentPriority,
+           (unsigned)(tasks[i].usStackHighWaterMark * sizeof(StackType_t)));
+  }
+  printf("\r\nTotal tasks: %u", (unsigned)uxTaskGetNumberOfTasks());
+}
+#else
 // Each task's stack, from the kernel's debug list: Micrium's CMSIS layer
 // creates every task with stack checking and a cleared stack, so the used
 // part is the high-water mark.
@@ -140,6 +166,7 @@ static void cmd_os(int argc, char *argv[])
   }
   printf("\r\nTotal tasks: %d", n);
 }
+#endif
 
 // ------------------------------------------------------------------ nv
 
