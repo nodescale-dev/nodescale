@@ -311,7 +311,7 @@ static void mp_machine_uart_init_helper(machine_uart_obj_t *self, size_t n_args,
   mp_obj_t de = args[ARG_de].u_obj;
   if (de != MP_OBJ_NEW_SMALL_INT(-1)) {
     mp_hal_pin_obj_t pin = de == mp_const_none ? NULL : mp_hal_get_pin_obj(de);
-    if (pin != NULL && pin->port == UART_TX_PORT && (pin->pin == UART_TX_PIN || pin->pin == UART_RX_PIN)) {
+    if (pin != NULL && MACHINE_UART_USES(pin->index)) {
       mp_raise_ValueError(MP_ERROR_TEXT("de: not the UART's own TX or RX"));
     }
     if (self->active && self->de != pin) {

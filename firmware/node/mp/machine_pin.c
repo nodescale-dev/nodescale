@@ -43,8 +43,11 @@ enum { IRQ_RISING = 1, IRQ_FALLING = 2 };
 static const machine_pin_obj_t s_pins[PIN_COUNT] = {
   MACHINE_PINS
 };
-#pragma GCC diagnostic pop
 #undef PIN
+#define PIN(idx, n, p, i)  [gpioPort##p * 16 + (i)] = 1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) > 0, "and here, a port and pin given twice is an error");
+#undef PIN
+#pragma GCC diagnostic pop
 
 #define PIN(idx, n, p, i)  1
 _Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: not MACHINE_PIN_COUNT entries");

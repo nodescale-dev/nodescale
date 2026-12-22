@@ -152,9 +152,9 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
      name its pins.
 
    The build checks that each `_PINS` mask and `_USES` agree, that no index is missing,
-   repeated or past the count, and that each bus's `PORT` and `PIN` are those of its indices in
-   `MACHINE_PINS`. The peripherals, clocks
-   and interrupt handlers come from the numbers.
+   repeated or past the count, that no pin is listed twice, and that each bus's `PORT` and `PIN`
+   are those of its indices in `MACHINE_PINS`. It cannot tell a bus's signals apart: SCL and SDA
+   exchanged build. The peripherals, clocks and interrupt handlers come from the numbers.
 4. **Pick its networks.** Link the mesh adapters the board's radios support. With more than one,
    go through `net_port_select` and let NV choose at boot.
 5. **Give it a product ID and a flash layout.** The core arms only an update whose product ID is
