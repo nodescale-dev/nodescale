@@ -44,8 +44,8 @@ static const machine_pin_obj_t s_pins[PIN_COUNT] = {
   MACHINE_PINS
 };
 #undef PIN
-#define PIN(idx, n, p, i)  [gpioPort##p * 16 + (i)] = 1
-_Static_assert(sizeof((char[]){ MACHINE_PINS }) > 0, "and here, a port and pin given twice is an error");
+#define PIN(idx, n, p, i)  [(i) < 16 ? gpioPort##p * 16 + (i) : -1] = 1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) > 0, "and here, a port and pin given twice, or a pin past 15, is one");
 #undef PIN
 #pragma GCC diagnostic pop
 
