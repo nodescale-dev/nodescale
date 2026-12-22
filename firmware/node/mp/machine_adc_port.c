@@ -4,8 +4,8 @@
 // machine.ADC on the node's main SoC (TheoryOfOps.md 5.10), included by
 // extmod/machine_adc.c through MICROPY_PY_MACHINE_ADC_INCLUDEFILE.
 //
-// ADC(pin) on any application pin, through IADC0 and the analog bus; on a
-// WP2 the socket's analog pin is board.MB1_AN (PC00). One conversion per read, single
+// ADC(pin) on any application pin, through IADC0 and the analog bus; the
+// board's board.py names its analog pins. One conversion per read, single
 // ended against ground, 12 bits, referenced to the main SoC's AVDD.
 //
 // On the node AVDD is 3.6 V while the pins, and so the mikroBUS signals, are on
@@ -108,7 +108,12 @@ static void iadc_start(void)
   s_vddio_mv = convert(iadcPosInputVddio, ADC_CFG_SUPPLY) * ADC_BANDGAP_MV * 4U / ADC_MAX;
 }
 
-// The analog bus reaches a pin through its port's even or odd half.
+// The analog bus reaches a pin through its port's even or odd half: port B's,
+// or ports C and D's. ADC does not route port A, so no board lists a pin there.
+#define PIN(idx, n, p, i)  [(gpioPort##p == gpioPortA) ? MACHINE_PIN_COUNT : (idx)] = 1
+_Static_assert(sizeof((char[]){ MACHINE_PINS }) == MACHINE_PIN_COUNT, "MACHINE_PINS: a port A pin, which ADC cannot reach");
+#undef PIN
+
 static void bus_allocate(mp_hal_pin_obj_t pin)
 {
   bool odd = pin->pin & 1U;
