@@ -47,7 +47,8 @@ void fw_slot_disarm_for(float goal)
   s_armed = 0.0f;
   s_disarms++;
 }
-void fw_slot_poll(void) {}
+static int s_polls;
+void fw_slot_poll(void) { s_polls++; }
 bool fw_slot_committing(void) { return false; }
 bool fw_slot_held(void) { return false; }
 bool fw_slot_check_pending(void) { return false; }
@@ -130,6 +131,8 @@ sl_status_t commit_nv(void) { return SL_STATUS_OK; }
 static float s_last_main = NEW;
 static fw_trial_record_t s_trial_rec;
 static bool s_have_trial;
+static bool s_trial_writes_fail;
+static int s_trial_read_fails;   // reads of the trial's record that fail before one lands
 nvm3_Handle_t *nvm3_defaultHandle;
 
 static void *nv_object(nvm3_ObjectKey_t key, size_t *len)
@@ -157,12 +160,21 @@ Ecode_t nvm3_readData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, void *value, size_
   if (obj == NULL || len != have) {
     return ECODE_NVM3_ERR_KEY_NOT_FOUND;
   }
+  if (key == NV_KEY_FW_TRIAL && s_trial_read_fails > 0) {
+    s_trial_read_fails--;
+    return 0xF0FFu;   // any error but "no such object"
+  }
   memcpy(value, obj, len);
   return ECODE_NVM3_OK;
 }
 Ecode_t nvm3_writeData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, const void *value, size_t len)
 {
   (void)h;
+  if (key == NV_KEY_FW_TRIAL && s_trial_writes_fail) {
+    // As NVM3: a write of the bytes the object holds touches no flash, so it cannot fail.
+    bool same = s_have_trial && len == sizeof s_trial_rec && memcmp(value, &s_trial_rec, len) == 0;
+    return same ? ECODE_NVM3_OK : 0xF0FFu;
+  }
   if (key == NV_KEY_FW_TRIAL && len == sizeof s_trial_rec) {
     s_have_trial = true;
   }
@@ -206,7 +218,9 @@ static void tick_with(float cur, float goal, float armed)
   *self.arm = armed;
   s_armed = armed;
   s_disarms = 0;
+  s_polls = 0;
   s_ota_tick(NULL);
+  CHECK(s_polls == 1);   // each tick: a commit's reboot comes from nowhere else
 }
 
 // The next fetch the manager starts for the goal, past the wait between
@@ -394,6 +408,46 @@ int main(void)
   // During a revert, an image other than the previous core still follows the goal.
   tick_with(NEW, NEW, THIRD);
   CHECK(s_armed == 0.0f && s_disarms == 1);
+
+  // A trial's record that does not read at once is read again; one that never
+  // reads is kept for the next boot, not taken for a torn one and deleted.
+  s_trial_read_fails = 2;
+  boot_trial(true);
+  CHECK(fw_trial_port_owns_goal(NEW));
+  s_trial_read_fails = 3;
+  boot_trial(true);
+  CHECK(!fw_trial_port_owns_goal(NEW));
+  CHECK(s_have_trial && s_trial_rec.state == FW_TRIAL_REVERTING && s_trial_read_fails == 0);
+  fw_trial_port_init();
+  CHECK(fw_trial_port_owns_goal(NEW));
+
+  // The port keeps the revert's installs in NV: written as each is committed,
+  // counted as the node reboots into it. A commit whose record does not write
+  // is refused, so no install goes uncounted.
+  boot_trial(true);
+  s_trial_writes_fail = true;
+  CHECK(!fw_trial_port_committing(OLD) && !fw_trial_port_committing(OLD));
+  s_trial_writes_fail = false;
+  CHECK(fw_trial_port_committing(OLD) && (s_trial_rec.from_boots & ~FW_TRIAL_COMMIT_MARK) == 0);
+  fw_trial_port_rebooting();
+  CHECK((s_trial_rec.from_boots & ~FW_TRIAL_COMMIT_MARK) == 1);
+  // The next boot's too, and the one after a reset cut that commit short.
+  for (int i = 0; i < 2; i++) {
+    fw_trial_port_init();
+    s_trial_writes_fail = true;
+    CHECK(!fw_trial_port_committing(OLD));
+    s_trial_writes_fail = false;
+    CHECK(fw_trial_port_committing(OLD) && (s_trial_rec.from_boots & ~FW_TRIAL_COMMIT_MARK) == 1);
+  }
+  // Given up, the node reports the revert pending, and the previous core armed
+  // again by other means follows the goal.
+  s_trial_rec.from_boots = FW_TRIAL_MAX_INSTALLS;
+  fw_trial_port_init();
+  CHECK(s_trial_rec.from_boots == FW_TRIAL_MAX_INSTALLS + 1u && s_trial_rec.state == FW_TRIAL_AWAITING);
+  s_tick(NULL);
+  CHECK(features_get_node()->fwMainErr == FW_OTA_ERR_REVERT_PENDING);
+  tick_with(NEW, NEW, OLD);
+  CHECK(s_armed == 0.0f);
 
   boot_trial(false);
   s_gateway = true;

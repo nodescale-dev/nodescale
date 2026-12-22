@@ -44,6 +44,8 @@ services:
       # Mounted over the image's copies, so start-up logic ships with the compose files.
       - ./openthread/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./openthread/rcp-reset.sh:/usr/local/bin/rcp-reset.sh:ro
+      # nodescale-gateway radio's busy files: the entrypoint waits while its radio's is there.
+      - ./radio-busy:/run/nodescale-radio-busy:ro
     environment:
       - OT_RADIO_URL=${OT_RADIO_URL:-spinel+hdlc+uart:///dev/ttyAMA0?uart-baudrate=460800&uart-flow-control}
       - OT_NETWORK_NAME=${OT_NETWORK_NAME:-}

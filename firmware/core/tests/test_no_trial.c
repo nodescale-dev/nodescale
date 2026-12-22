@@ -20,6 +20,7 @@ int main(void)
     printf("test_no_trial: the stand-in refuses a commit\n");
     return 1;
   }
+  fw_trial_port_rebooting();
   if (fw_trial_port_owns_goal(1.0f)) {
     printf("test_no_trial: the stand-in owns a goal\n");
     return 1;

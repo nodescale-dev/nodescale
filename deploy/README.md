@@ -349,10 +349,99 @@ nodescale-gateway logs gateway-server -f # one service's, following
 nodescale-gateway setup-code             # a new one-time code to claim the gateway, or recover its owner
 nodescale-gateway setup-code status      # whether it has an owner and a code waits to be used
 nodescale-gateway zigbee-coordinator     # start zigbee2mqtt on its coordinator (udev runs it when the coordinator appears)
+nodescale-gateway radio probe 2p4ghz     # whether a HAT radio's bootloader answers
+nodescale-gateway radio flash subghz <image.gbl>  # write an image to a HAT radio
 ```
 
 `status` exits 0 when every service is running (and healthy, where it has a healthcheck) and the
 console answers `/api/health` through caddy, and 1 otherwise, so a monitor can run it.
+
+### Flashing the HAT's radios
+
+A WP2 HAT on the gateway has two radios, each with its own UART to the Raspberry Pi, a reset
+line and a boot line, and each runs a radio co-processor (RCP) behind an XMODEM bootloader:
+`subghz`, the FG25 (Wi-SUN), and `2p4ghz`, the MG24 (Thread or Zigbee). `nodescale-gateway
+radio` flashes them from the gateway with no debug probe. It stops the services that hold the
+radio's UART (wisun-br for `subghz`; openthread and zigbee2mqtt for `2p4ghz`) and runs
+`nodescale-radio` (installed beside it by `install.sh`; it needs python3 and libgpiod v2's
+`gpioset` and `gpioget`, the `gpiod` package on Debian 13 and Raspberry Pi OS).
+
+```bash
+nodescale-gateway radio probe 2p4ghz                      # the bootloader's version, then the RCP again
+nodescale-gateway radio flash 2p4ghz wp2_mg24_rcp_ot.gbl  # switch the MG24 to a Thread RCP
+nodescale-gateway radio flash subghz wp2_fg25_rcp_wisun.gbl
+```
+
+The images are built with `firmware/build.sh <project>` and made into GBL files with Simplicity
+Commander:
+
+```bash
+commander gbl create wp2_mg24_rcp_ot.gbl --app wp2_mg24_rcp_ot.s37              # an RCP, or the relay
+commander gbl create wp2_mg24_boot_rcp-bootloader.gbl --bootloader wp2_mg24_boot_rcp-crc.s37
+```
+
+`flash` writes any GBL the radio's bootloader takes, so it switches a radio between RCPs (Thread
+and Zigbee on the MG24) and puts a newer build on either. A gateway with the secure profile
+needs images signed with its key, and its bootloaders refuse others. A refused or interrupted
+image leaves the radio in its bootloader with no image to run, since the bootloader writes the
+image as it receives it: flash a good one.
+
+An MG24 that runs the standalone node image (`wp2_mg24_app` over `wp2_mg24_boot_app`, as a WP2
+node is built) has no bootloader the Pi can reach: that one listens only on the link to the
+FG25. `convert` puts an RCP bootloader and an RCP on it from the gateway, through the FG25:
+
+```bash
+nodescale-gateway radio convert --relay wp2_fg25_hat_relay.gbl \
+    --bootloader wp2_mg24_boot_rcp-bootloader.gbl --rcp wp2_mg24_rcp_ot.gbl \
+    --subghz wp2_fg25_rcp_wisun.gbl
+```
+
+It flashes the FG25 with a relay between the Pi's UART and the MG24's, asks the MG24's
+application through it to enter its bootloader, sends that bootloader `wp2_mg24_boot_rcp` as an
+upgrade (made with `commander gbl create --bootloader`, of a higher version than the node
+bootloader's; `convert` checks the file first), flashes the RCP through the new bootloader,
+and flashes the FG25 back with `--subghz`, after a failure too. It takes a few minutes and stops the
+Wi-SUN network meanwhile. An MG24 that is blank, or whose application does not answer the FG25, cannot
+be reached from the Pi, since the HAT takes neither chip's SWD to the header: it needs
+`wp2_mg24_boot_rcp` flashed once with a debug probe on its Tag-Connect (J9), and `flash` after
+that.
+
+**Putting things back.** After every radio command, however it ended, one restore step puts the
+HAT and the gateway back: the reset and boot lines of the radios the command drove are inputs
+again (to the HAT's pull resistors; a `gpioset` left holding one is ended first), each of those
+radios is reset to run its image, and the services the command stopped are started again. The
+command names those radios and services in `radio-stopped` beside `.env`, synced to disk,
+before it stops any, and runs the work and the restore in a supervisor in a session of its own:
+a dropped SSH session ends neither (the output is lost; to keep it, run the command detached
+with its output in a file), unless logind is set to end a closed session's processes
+(`KillUserProcesses=yes`, off by default). Ctrl-C sends a TERM to the tool alone while it runs:
+`probe` and `flash` stop, `convert` runs on to its end, since one stopped part-way could leave
+an MG24 that needs a probe, and nothing interrupts the restore (a Ctrl-C in the moment before
+the tool starts is lost, and the work runs on). A KILL or a power cut can stop the restore from
+running and leave `radio-stopped` behind, which `nodescale-gateway status` reports: the next
+radio command restores first, or run `nodescale-gateway radio restore`. A radio whose restore
+fails keeps its services stopped, so the next restore can reset it. Only one radio command runs
+at a time. Nothing else can take a radio meanwhile: before it lists the services to stop, the
+command puts a busy file for each radio it drives in `radio-busy/` beside `.env`, which the
+three radio services see, and their entrypoints wait while their radio's file is there. A
+start from the console ("Start mesh radio"), gateway-server, `zigbee-coordinator` or a reboot
+gives a container that waits, holding no serial port and pulsing no reset, and goes on once
+the restore has reset its radio and removed the file. A radio whose restore fails keeps its
+file, as do its services their wait, until `nodescale-gateway radio restore` succeeds, and a
+command killed just after it wrote the files leaves them too; `nodescale-gateway status`
+reports either. A radio service container created before `radio-busy/` was added to the
+compose files would not wait, so the command refuses to run until it is recreated (`docker
+compose up -d --force-recreate <service>` in the gateway's folder, or install.sh again).
+
+The restore puts back the lines and the services, not an image. A flash cut short leaves the
+radio in its bootloader with part of an image, and flashing it again recovers it. A `convert`
+cut short is recovered by the step it stopped at: `flash subghz` if the FG25 was left on the
+relay, `flash 2p4ghz` if the MG24 has its new bootloader but no RCP, and `convert` again if the
+node bootloader still answers.
+
+A line that libgpiod's `gpioset` set and then released stays an output at its last level, and a
+boot line left high sends its radio to its bootloader at every reset (wsbrd: "RCP is not
+responding"). After driving one by hand, make it an input again with `gpioget <line>`.
 
 ## The site key, and what to back up
 

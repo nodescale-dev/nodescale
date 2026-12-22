@@ -1,0 +1,40 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "project",
+      "displayName": "wp2_fg25_hat_relay, debug and release",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "debug;release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug",
+      "displayName": "wp2_fg25_hat_relay (debug)",
+      "configurePreset": "project",
+      "configuration": "debug",
+      "targets": [
+        "wp2_fg25_hat_relay"
+      ]
+    },
+    {
+      "name": "release",
+      "displayName": "wp2_fg25_hat_relay (release)",
+      "configurePreset": "project",
+      "configuration": "release",
+      "targets": [
+        "wp2_fg25_hat_relay"
+      ]
+    }
+  ]
+}

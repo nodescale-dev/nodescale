@@ -259,9 +259,17 @@ int32_t bootloader_init(void)
 // The bootloader's install: each call is one reboot into it.
 static int s_reboots;
 
+static int s_rebootings;   // the trial's port told of a reboot (fw_trial_port_rebooting())
+
 void bootloader_rebootAndInstall(void)
 {
   s_reboots++;
+  CHECK(s_rebootings == s_reboots);   // told of each, before it
+}
+
+void fw_trial_port_rebooting(void)
+{
+  s_rebootings++;
 }
 
 int32_t bootloader_getStorageSlotInfo(uint32_t slotId, BootloaderStorageSlot_t *slot)
@@ -372,8 +380,7 @@ uint32_t sl_sleeptimer_tick_to_ms(uint32_t tick)
 }
 
 // The RTOS's one-shot timers: a started one runs when the test fires it. With
-// s_timer_refuse set, a start fails, as it does when the timer service's queue
-// is full.
+// s_timer_refuse set, a start fails.
 typedef struct {
   osTimerFunc_t fn;
   void *arg;
@@ -439,6 +446,15 @@ static void drain_timer(void)
   while (timers_pending()) {
     fire_timers();
   }
+}
+
+// The first poll past a commit's delay, which reboots a node that is committing.
+static void poll_reboot(void)
+{
+  drain_timer();
+  s_now_ms += COMMIT_DELAY_MS + 1u;
+  fw_slot_poll();
+  drain_timer();
 }
 
 // AppMain's queue: a post runs at once, or with s_queue_posts waits for
@@ -618,6 +634,7 @@ static void boot(bool keep_nv)
   s_committing = s_check_pending = s_leased = s_held = false;
   s_restore_again = s_restore_quiet = false;
   s_refused_ms = 0;
+  s_reboot_ms = 0;
   memset(&s_staged, 0, sizeof s_staged);
   s_staged_since_boot = false;
   s_staged_delete_fails = false;
@@ -1496,7 +1513,7 @@ static void committing_refuses_every_writer(void)
   fw_slot_disarm_for(2.6f);
   CHECK(!fw_slot_begin(FW_IMAGE_COPROC, PAGE));
   CHECK(fw_slot_low_pages() == 65);
-  drain_timer();
+  poll_reboot();
   CHECK(s_reboots == reboots + 1);   // the reboot into the bootloader
   // A commit the bootloader refuses holds nothing.
   boot(false);
@@ -1505,7 +1522,7 @@ static void committing_refuses_every_writer(void)
   s_set_bootload = -1;
   CHECK(fw_slot_commit_if_armed(2.5f));
   CHECK(fw_slot_begin(FW_IMAGE_APP, PAGE));
-  drain_timer();
+  poll_reboot();
   CHECK(s_reboots == reboots + 1);
 }
 
@@ -1522,7 +1539,7 @@ static void a_commit_whose_trial_does_not_save_is_refused(void)
   int commits = s_trial_commits;
   s_trial_unsaved = true;
   CHECK(fw_slot_commit_if_armed(2.5f));
-  drain_timer();
+  poll_reboot();
   s_trial_unsaved = false;
   CHECK(s_trial_commits == commits + 1);
   CHECK(s_reboots == reboots);
@@ -1592,7 +1609,7 @@ static void a_refused_commits_image_is_armed_again(bool bootload)
   }
   CHECK(s_reboots == reboots);
   CHECK(fw_slot_commit_if_armed(2.5f));
-  drain_timer();
+  poll_reboot();
   CHECK(s_reboots == reboots + 1);
 }
 
@@ -1637,56 +1654,42 @@ static void a_refused_commits_image_that_is_not_armed(void)
   CHECK(fw_slot_armed_version() == 0.0f && w->fwMainArm == 0.0f && !fw_slot_any_staged());
 }
 
-// The reboot waits for the commit's log line, then runs in AppMain. A queue
-// full when it is due, or a timer that cannot start, never loses it: a node
-// whose reboot is lost stays committing, refusing every download.
+// The reboot waits for the commit's log line, then runs from the poll, in
+// AppMain. Neither a full queue nor a timer that cannot start loses it, and no
+// timer makes it: a node whose reboot is lost stays committing, refusing every
+// download.
 static void the_commit_reboot_is_never_lost(void)
 {
-  // Due with room in the queue: one reboot, after the wait.
   boot(false);
   download(FW_IMAGE_MAIN, 65, false);
   CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
   int reboots = s_reboots;
   CHECK(fw_slot_commit_if_armed(2.5f));
-  CHECK(s_reboots == reboots);
-  drain_timer();
-  CHECK(s_reboots == reboots + 1);
-  // Due with the queue full: it waits for room, then reboots.
-  boot(false);
-  download(FW_IMAGE_MAIN, 65, false);
-  CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
-  reboots = s_reboots;
-  CHECK(fw_slot_commit_if_armed(2.5f));
+  uint32_t due = s_reboot_ms + COMMIT_DELAY_MS;
+  s_now_ms = due - 1u;
+  fw_slot_poll();
+  CHECK(s_reboots == reboots && fw_slot_committing());   // too soon
+  s_timer_refuse = true;
   fill_queue();
-  fire_timers();
-  CHECK(s_reboots == reboots);
+  drain_timer();
+  CHECK(s_reboots == reboots);   // a tick lost to the full queue
+  s_now_ms = due + 5000u;
+  fw_slot_poll();
+  CHECK(s_reboots == reboots + 1);   // the next one makes it
+  s_timer_refuse = false;
   run_posts();
   drain_timer();
-  CHECK(s_reboots == reboots + 1);
-  // Due with the queue full and the timer unable to start again: the reboot
-  // runs at once, from the timer.
+  fw_slot_poll();
+  CHECK(s_reboots == reboots + 1);   // once
+  // A poll in the commit's own millisecond, where its time is kept 1 ms ahead.
   boot(false);
+  s_now_ms &= ~1u;
   download(FW_IMAGE_MAIN, 65, false);
   CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
   reboots = s_reboots;
   CHECK(fw_slot_commit_if_armed(2.5f));
-  fill_queue();
-  s_timer_refuse = true;
-  fire_timers();
-  s_timer_refuse = false;
-  CHECK(s_reboots == reboots + 1);
-  run_posts();
-  CHECK(s_reboots == reboots + 1);
-  // A timer that cannot start: the reboot runs at once, without the wait.
-  boot(false);
-  download(FW_IMAGE_MAIN, 65, false);
-  CHECK(check(FW_IMAGE_MAIN, 2.5f, 65));
-  reboots = s_reboots;
-  s_timer_refuse = true;
-  CHECK(fw_slot_commit_if_armed(2.5f));
-  s_timer_refuse = false;
-  drain_timer();
-  CHECK(s_reboots == reboots + 1);
+  fw_slot_poll();
+  CHECK(s_reboots == reboots);
 }
 
 // A check whose next slice neither the timer nor AppMain's queue takes. One
@@ -2736,13 +2739,12 @@ static void fire_check_timer(void)
   check_timer_cb(NULL);
 }
 
-// The commit's reboots since cd_node(): made, or waiting on their timer.
+// The commit's reboots since cd_node(): made, or due.
 static int s_reboots_at_node;
 
 static int reboots_posted(void)
 {
-  bool waiting = s_commit_timer != NULL && ((fake_timer_t *)s_commit_timer)->pending;
-  return s_reboots - s_reboots_at_node + (waiting ? 1 : 0);
+  return s_reboots - s_reboots_at_node + (s_reboot_ms != 0 ? 1 : 0);
 }
 
 // A node running the base core v2.5 with v2.6 its goal, and an application of
@@ -2965,9 +2967,9 @@ static void a_core_delta_arms_and_commits(uint32_t app_pages, bool running)
       CHECK(!s_dl_touched[pg]);
     }
   }
-  // The posted reboot is made, once, when its timer fires.
+  // The reboot that is due is made, once, by the poll.
   int made = s_reboots;
-  drain_timer();
+  poll_reboot();
   CHECK(s_reboots == made + 1 && reboots_posted() == 1);
 }
 
@@ -3245,7 +3247,7 @@ static void a_core_delta_commit_whose_trial_does_not_save(void)
   s_trial_unsaved = false;
   CHECK(s_bootload_sets == 1 && reboots_posted() == 0);
   int made = s_reboots;
-  drain_timer();
+  poll_reboot();
   CHECK(s_reboots == made && !fw_slot_committing());
   CHECK(w->fwMainSta == FW_OTA_ERROR && w->fwMainErr == FW_OTA_ERR_WRITE);
   CHECK(area().image == 0 && s_lost == 1);   // the application was given up for the GBL

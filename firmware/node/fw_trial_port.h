@@ -19,6 +19,10 @@ void fw_trial_port_init(void);
  */
 bool fw_trial_port_committing(float version);
 
+/** The slot reboots into the bootloader's install next, its outputs parked:
+ *  counts the revert's own install in NVM. A write that fails stops nothing. */
+void fw_trial_port_rebooting(void);
+
 /**
  * True while the trial owns the main SoC's update state for the goal @p goal
  * (reverting, awaiting, or the goal names the reverted version): the OTA

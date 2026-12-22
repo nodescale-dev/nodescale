@@ -22,6 +22,7 @@
 #include "tftp_get.h"
 
 #define TICK_MS 1000
+#define READ_TRIES 3   /* reads of the record at boot before it is left for the next one */
 
 static fw_trial_t s_trial;
 
@@ -75,7 +76,7 @@ static void report(node_properties_t *w)
   }
 }
 
-// The take-back's drop: the commit this core made never installed, and its
+// The drop of a take-back, or of a revert given up: the commit this core made never installed, and its
 // image, still staged, goes before the boot's restore arms it again, so a
 // revert can fetch the previous core. True once there is nothing of that
 // commit's to drop (a record that is not its, or one staged since the boot, is
@@ -87,8 +88,10 @@ static bool drop_staged(void *ctx)
     core_log(APP_LOG_LEVEL_ERROR, "ERROR: trial take-back drop failed\n");
     return false;
   }
-  core_log(APP_LOG_LEVEL_WARNING, "Self-recovery: core v%.1f took its trial back\n",
-           (double)FW_MAIN_VERSION);
+  if (!fw_trial_gave_up(&s_trial)) {  // the boot says that a revert was given up
+    core_log(APP_LOG_LEVEL_WARNING, "Self-recovery: core v%.1f took its trial back\n",
+             (double)FW_MAIN_VERSION);
+  }
   return true;
 }
 
@@ -162,16 +165,40 @@ static void tick(void *arg)
   report(w);
 }
 
+// Reads the record NV holds: true with it in @p rec, one of another length
+// with no magic, for the policy to drop. False with none, or with one that
+// does not read: that says nothing of the trial, so the record stays for the
+// next boot to act on, and this one runs with no trial (a core committed in it
+// goes on trial in that record's place).
+static bool load(fw_trial_record_t *rec)
+{
+  uint32_t type;
+  size_t len;
+  Ecode_t err = ECODE_NVM3_OK;
+  for (int i = 0; i < READ_TRIES; i++) {
+    err = nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_FW_TRIAL, &type, &len);
+    if (err == ECODE_NVM3_ERR_KEY_NOT_FOUND) {
+      return false;
+    }
+    if (err == ECODE_NVM3_OK && len != sizeof *rec) {
+      rec->magic = 0;
+      return true;
+    }
+    if (err == ECODE_NVM3_OK) {
+      err = nvm3_readData(nvm3_defaultHandle, NV_KEY_FW_TRIAL, rec, sizeof *rec);
+    }
+    if (err == ECODE_NVM3_OK) {
+      return true;
+    }
+  }
+  core_log(APP_LOG_LEVEL_ERROR, "ERROR: trial record not read (0x%lx)\n", (unsigned long)err);
+  return false;
+}
+
 void fw_trial_port_init(void)
 {
   fw_trial_record_t rec;
-  uint32_t type;
-  size_t len;
-  bool present = nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_FW_TRIAL, &type, &len) == ECODE_NVM3_OK;
-  if (present && (len != sizeof rec ||
-                  nvm3_readData(nvm3_defaultHandle, NV_KEY_FW_TRIAL, &rec, sizeof rec) != ECODE_NVM3_OK)) {
-    rec.magic = 0;  // there, but not a record: dropped
-  }
+  bool present = load(&rec);
   fw_trial_boot(&s_trial, present ? &rec : NULL, FW_MAIN_VERSION);
   fw_trial_boot_steps(&s_trial, &s_steps, NULL);  // the policy's order, host-tested
   switch ((fw_trial_state_t)s_trial.rec.state) {
@@ -181,6 +208,11 @@ void fw_trial_port_init(void)
       break;
     case FW_TRIAL_REVERTING:
     case FW_TRIAL_AWAITING:
+      if (fw_trial_gave_up(&s_trial)) {
+        core_log(APP_LOG_LEVEL_ERROR, "ERROR: v%.1f stays: v%.1f not installed in %u tries\n",
+                 (double)FW_MAIN_VERSION, (double)s_trial.rec.prev_version, (unsigned)FW_TRIAL_MAX_INSTALLS);
+        break;
+      }
       core_log(APP_LOG_LEVEL_WARNING, "Self-recovery: core v%.1f never confirmed; putting back v%.1f\n",
                (double)FW_MAIN_VERSION, (double)s_trial.rec.prev_version);
       break;
@@ -209,6 +241,14 @@ bool fw_trial_port_committing(float version)
   return true;
 }
 
+void fw_trial_port_rebooting(void)
+{
+  fw_trial_rebooting(&s_trial);
+  if (s_trial.dirty) {
+    (void)save();
+  }
+}
+
 void fw_trial_port_show(void)
 {
   const fw_trial_record_t *r = &s_trial.rec;
@@ -219,7 +259,7 @@ void fw_trial_port_show(void)
   printf("\r\ntrial: %s, v%.1f (previous v%.1f), boot %u, %u fetches (%lu this boot)%s",
          fw_trial_state_name((fw_trial_state_t)r->state), (double)r->new_version, (double)r->prev_version,
          (unsigned)r->boots, (unsigned)r->fetch_fails, (unsigned long)s_trial.fetches,
-         s_trial.fetching ? ", fetching" : "");
+         s_trial.fetching ? ", fetching" : fw_trial_gave_up(&s_trial) ? ", given up" : "");
 }
 
 bool fw_trial_port_owns_goal(float goal)

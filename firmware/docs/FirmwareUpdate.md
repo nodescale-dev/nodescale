@@ -145,9 +145,10 @@ previous core a revert holds armed for its install (§2.3), whatever the goal na
 
 The gateway writes `fwMainCmt = <version>`. `fw_slot_commit_if_armed()` accepts only the armed
 version with no check pending; it reports COMMITTING, sets the image to bootload and reboots
-into the bootloader (`bootloader_rebootAndInstall()`) through the runtime's one reset path 200 ms
-after its log line, which names the cause. The reboot cannot be lost: its timer tries again
-whenever the event queue is full, and where the timer cannot run the node reboots at once.
+into the bootloader (`bootloader_rebootAndInstall()`) through the runtime's one reset path,
+0.2 to 1.2 s after its log line, which names the cause. The update manager's one-second
+tick makes it (`fw_slot_poll()`), in the main loop, so a tick lost to a full event queue only
+delays it.
 `fwMainCmt` is not NV, so it is 0 again in the image that boots. The bootloader installs the image
 only at that reboot: setting it to bootload writes nothing, so any other reset before it boots
 the running core again. A reset mid-install installs again only when the bootloader's boot check
@@ -179,7 +180,8 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
 - **At commit** (`fw_slot.c`, after the image is set to bootload, before the reboot), the port
   writes a trial record to NV (`NV_KEY_FW_TRIAL`): the new version and the running one, the
   previous core. A core on trial that commits another keeps the last confirmed one as the
-  previous, and its own boot count until the new core first runs; so does a core putting the
+  previous, and its own boot count until the new core first runs; one that commits itself again keeps
+  its trial, its boots included; so does a core putting the
   previous one back (reverting or awaiting it), its boot count then the full one, so it reverts
   again at its next boot if the new core never runs. A reset before the commit's reboot, or an
   install the bootloader refuses, boots the running core again (§2.2). Its boot drops a record
@@ -209,13 +211,14 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
   core delta's commit gives back the application's place it took. The exception is a commit made
   while a take-back's drop is still owed: a refused one leaves that drop owed, so the tick's next try
   deletes the staged record and a reboot arms nothing from it. A revert's own install refused this way
-  is asked for again by the trial, which fetches the image again on its own backoff rather than wait for it
-  to be armed again.
+  is asked for again by the trial each time the slot arms its image, about once a minute, or once the
+  trial's own backoff has fetched it again. That has no limit, but it reboots nothing.
 - **At boot**, before the coprocessor link and the network (`app_init.c`), the record counts the
-  boot of a core on trial. The fourth boot starts the revert.
+  boot of a core on trial. The fourth boot starts the revert. A record that does not read in 3 tries is
+  kept for the next boot, and this one runs with no trial.
 - **The confirm** clears the record. A confirm that comes late, while the revert is still
   fetching, also cancels it: a core that reaches the gateway is good. From a commit to its
-  reboot (200 ms) the trial does nothing but finish writing its record: the tick that runs then is the outgoing core's, whose
+  reboot (0.2 to 1.2 s) the trial does nothing but finish writing its record: the tick that runs then is the outgoing core's, whose
   registration and uptime say nothing about the new one, so it neither confirms nor starts a revert.
 - **The revert** fetches the previous core by TFTP (`main-v<M>_<m>.gbl`, §2.1) from the gateway
   the node knows, and once the slot holds it checked and armed, commits it as in §2.2. The goal
@@ -236,6 +239,15 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
   revert, so it never boot-loops, and it keeps fetching: within a boot on the backoff, and across
   the boots of a core that keeps crashing, at once on one boot in 1, 2, 4 ... up to 64. A gateway
   outage that clears still recovers it.
+- **A previous core the bootloader refuses.** Each install of the previous core is counted in NV
+  as the node reboots into it, so a reset before that uses up no try. When 5 have booted the new core again, the bootloader does not take that image:
+  the boot deletes its staged record, so that nothing arms and installs it again, and the node stays
+  on the new core, reporting `ERROR`/`REVERT_PENDING`, with no more fetches or installs of its own
+  (`trial: awaiting-previous ... given up` in the console). As with any node awaiting, no core goal is
+  acted on and the gateway holds its target, which it cannot tell from one still fetching: a known
+  limit. A confirm still clears the record, and a core written over USB (§7) or a cable still replaces
+  it. If that core's own commit is cut short, or its install refused, the take-back (above) starts the
+  revert again, with 5 more installs.
 - **Reinstalled.** With the previous core running again, the node reports `ERROR`/`REVERTED`, and
   the goal is dropped (§1: the running version changed to one the goal does not name). While the
   goal is 0 or names the reverted version, no core goal is acted on, so a gateway that sends it

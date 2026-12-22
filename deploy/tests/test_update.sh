@@ -510,6 +510,16 @@ if case_ gateway-status; then
     expect "every service running and healthy, the console answering: exit 0" \
         '[ "$RC" = 0 ] && grep -Eq "^gateway-server +gateway-server +running +healthy" <<< "$OUT" && grep -q "/api/health through caddy: 200" <<< "$OUT"'
     expect "no Zigbee coordinator rule: no warning, nothing said of one" '! grep -q warning <<< "$OUT" && ! grep -q zigbee2mqtt <<< "$OUT"'
+    expect "no radio command pending: nothing said of one" '! grep -q "^radio:" <<< "$OUT"'
+    mkdir -p "$G/radio-busy"; : > "$G/radio-busy/subghz"
+    status
+    expect "a busy file left with no radio-stopped: exit 1, and radio restore named" \
+        '[ "$RC" = 1 ] && grep -q "^radio: .*services wait to start: run nodescale-gateway radio restore" <<< "$OUT"'
+    printf 'radio subghz\n' > "$G/radio-stopped"
+    status
+    expect "radio-stopped left: exit 1, and radio restore named" \
+        '[ "$RC" = 1 ] && grep -q "^radio: .*cut short and left services stopped: run nodescale-gateway radio restore" <<< "$OUT"'
+    rm -rf "$G/radio-busy" "$G/radio-stopped"
     printf 'ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyACM0", TAG+="systemd"\n' > "$S/zigbee.rules"
     status
     expect "a coordinator rule for ZIGBEE_SERIAL_PORT's default port: no warning" '[ "$RC" = 0 ] && ! grep -q warning <<< "$OUT"'

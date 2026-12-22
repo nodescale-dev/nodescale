@@ -119,7 +119,8 @@ INIT_STEPS = "  fw_trial_boot_steps(&s_trial, &s_steps, NULL);  // the policy's 
 TICK_STEPS = "      fw_trial_boot_steps(&s_trial, &s_steps, NULL);  // the boot's drop failed: the same steps again\n"
 DROP_IF = "  if (!fw_slot_drop_staged(s_trial.drop_version)) {\n"
 DROP_FAILS = """took its trial back\\n",
-           (double)FW_MAIN_VERSION);
+             (double)FW_MAIN_VERSION);
+  }
   return true;
 """
 FAULTS = [

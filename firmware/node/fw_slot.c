@@ -84,6 +84,7 @@ static float s_armed_version;
  * and again at the next boot after a power cut mid-install when its boot check
  * rejects the half-written application. */
 static bool s_committing;
+static uint32_t s_reboot_ms;   // the uptime of the commit whose reboot is due (commit_reboot()); 0: none
 
 static bool s_check_pending;
 static bool s_leased;               /* a fed chip's update or a bundle install reads the slot */
@@ -840,8 +841,16 @@ static void check_stalled(void)
   check_finish(FW_SLOT_CHECK_NOT_RUN, 0);
 }
 
+static void commit_reboot(void);
+
 void fw_slot_poll(void)
 {
+  if (s_reboot_ms != 0) {
+    if ((int32_t)((uint32_t)get_system_time_ms() - s_reboot_ms) >= (int32_t)COMMIT_DELAY_MS) {
+      commit_reboot();
+    }
+    return;   // committing: nothing to check or arm
+  }
   if (s_refused_ms != 0 && !s_held && (int32_t)((uint32_t)get_system_time_ms() - s_refused_ms) >= (int32_t)REARM_MS) {
     // As at a boot: checked again, then armed.
     s_refused_ms = 0;
@@ -1927,45 +1936,21 @@ void fw_slot_claim_commit_reset(void)
   }
 }
 
-static void commit_reboot(void *arg)
+// The reboot into the bootloader's install, COMMIT_DELAY_MS or more after the
+// commit, so that its log line goes out. fw_slot_poll() makes it, on the first
+// of its ticks past that time: a tick the queue refuses is only a tick later.
+// Once a commit is under way nothing else ends it, so a reboot that is lost
+// would leave the node committing, refusing every download, until some other
+// reset. reset_prepare() may wait for the outputs' frames, which AppMain may
+// and a timer's callback may not.
+static void commit_reboot(void)
 {
-  (void)arg;
+  s_reboot_ms = 0;
 #if !defined(FW_SLOT_RAW_BASE)
   reset_prepare("OTA commit");   // the bootloader's install resets without reset_reboot()
+  fw_trial_port_rebooting();     // last, so that only a reboot that is made counts
   bootloader_rebootAndInstall();
 #endif
-}
-
-// The reboot runs in AppMain after COMMIT_DELAY_MS, through a timer of its own
-// that tries again a tick later whenever the queue refuses the post (each
-// refusal counts once in the loop's queue-full statistic). Once a commit is
-// under way nothing else ends it, so a reboot that is lost leaves the node
-// committing, refusing every download, until some other reset. Where the timer
-// cannot start, the reboot runs at once: without the wait from the commit, and
-// in the timer's own task when a refused post cannot be tried again.
-static osTimerId_t s_commit_timer;
-
-static void commit_timer_cb(void *arg)
-{
-  (void)arg;
-  if (!post_event_handler(commit_reboot, NULL) && osTimerStart(s_commit_timer, 1) != osOK) {
-    // From the timer service task: reset_prepare() parks the outputs and may
-    // wait for their frames (osDelay), holding every other timer meanwhile. The
-    // outputs are safe to drive from here, as their state changes under a
-    // critical section and their frames go out from a hardware timer.
-    commit_reboot(NULL);
-  }
-}
-
-static void commit_reboot_later(void)
-{
-  if (s_commit_timer == NULL) {
-    s_commit_timer = osTimerNew(commit_timer_cb, osTimerOnce, NULL, NULL);
-  }
-  if (s_commit_timer == NULL ||
-      osTimerStart(s_commit_timer, COMMIT_DELAY_MS * osKernelGetTickFreq() / 1000u) != osOK) {
-    commit_reboot(NULL);
-  }
 }
 
 // A commit refused before its reboot: the running core stays, and the node
@@ -2028,7 +2013,7 @@ static void commit(void *arg)
   (void)snprintf(reason, sizeof reason, "OTA: commit %s v%.1f", self_name(), (double)armed);
   (void)reset_mark_software(reason);
   app_log_info("Rebooting to install the %s image v%.1f\n", self_name(), (double)armed);
-  commit_reboot_later();
+  s_reboot_ms = (uint32_t)get_system_time_ms() | 1u;
 }
 
 bool fw_slot_commit_if_armed(float version)

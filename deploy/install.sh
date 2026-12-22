@@ -508,6 +508,8 @@ step_files() {
 step_command() {
   say "nodescale-gateway and its update units"
   put_file "$GW" 755 < "$HERE/host/nodescale-gateway" || ok "$GW"
+  # nodescale-gateway radio runs it to flash the HAT's radios.
+  put_file "${GW%/*}/nodescale-radio" 755 < "$HERE/host/nodescale-radio" || ok "${GW%/*}/nodescale-radio"
   local u reload=0
   for u in nodescale-update.service nodescale-update.timer nodescale-update-recover.service; do
     put_file "/etc/systemd/system/$u" 644 < "$HERE/host/systemd/$u" && reload=1

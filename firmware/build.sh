@@ -24,6 +24,7 @@
 #   ./build.sh wp2_fg25_app --release   Build optimized release
 #   ./build.sh wp2_mg24_rcp_ot      Build the Thread RCP
 #   ./build.sh wp2_fg25_rcp_wisun   Build the Wi-SUN RCP
+#   ./build.sh wp2_fg25_hat_relay   Build the HAT FG25's relay to its MG24
 #   ./build.sh dk_fg25_app          Build wp2_fg25_app for the xG25 dev kit (BRD4270B)
 #   ./build.sh dk_mg24_app          Build a Thread envsensor node for the xG24 dev kit (BRD2606A)
 #   ./build.sh wp2_fg25_boot_app --clean   Clean then build
@@ -47,17 +48,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # and bootloader images, and its applications on the two chips' dev kits. Their
 # projects are in ports/<board>/, beside this folder.
 FRAMEWORK_PROJECT_NAMES=(wp2_mg24_rcp_ot wp2_fg25_app wp2_mg24_app wp2_fg25_boot_app wp2_mg24_boot_app
-                    wp2_fg25_rcp_wisun wp2_fg25_boot_rcp wp2_mg24_boot_rcp
+                    wp2_fg25_rcp_wisun wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_hat_relay
                     dk_fg25_app dk_mg24_app)
 # Bootloaders first, then the applications.
 FRAMEWORK_BUILD_ORDER=(wp2_mg24_rcp_ot wp2_fg25_boot_app wp2_mg24_boot_app wp2_fg25_app wp2_mg24_app
-                  wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_rcp_wisun
+                  wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_rcp_wisun wp2_fg25_hat_relay
                   dk_fg25_app dk_mg24_app)
 
 framework_project_dir() {
     case "$1" in
         wp2_mg24_rcp_ot)    echo "../ports/wp2/wp2_mg24_rcp_ot/wp2_mg24_rcp_ot_cmake" ;;
         wp2_fg25_rcp_wisun) echo "../ports/wp2/wp2_fg25_rcp_wisun/wp2_fg25_rcp_wisun_cmake" ;;
+        wp2_fg25_hat_relay) echo "../ports/wp2/wp2_fg25_hat_relay/wp2_fg25_hat_relay_cmake" ;;
         wp2_fg25_app)      echo "../ports/wp2/wp2_fg25_app/wp2_fg25_app_cmake" ;;
         wp2_mg24_app)      echo "../ports/wp2/wp2_mg24_app/wp2_mg24_app_cmake" ;;
         wp2_fg25_boot_app) echo "../ports/wp2/wp2_fg25_boot_app/wp2_fg25_boot_app_cmake" ;;
@@ -80,7 +82,7 @@ framework_bootloader_dir() {
 }
 framework_device_part() {
     case "$1" in
-        wp2_fg25_app|wp2_fg25_boot_app|wp2_fg25_rcp_wisun|wp2_fg25_boot_rcp)
+        wp2_fg25_app|wp2_fg25_boot_app|wp2_fg25_rcp_wisun|wp2_fg25_boot_rcp|wp2_fg25_hat_relay)
                      echo "EFR32FG25A221F1920IM56" ;;
         wp2_mg24_rcp_ot|wp2_mg24_app|wp2_mg24_boot_app|wp2_mg24_boot_rcp)
                      echo "EFR32MG24A010F1024IM40" ;;

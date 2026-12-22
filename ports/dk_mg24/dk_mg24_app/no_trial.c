@@ -25,6 +25,10 @@ bool fw_trial_port_committing(float version)
   return true;
 }
 
+void fw_trial_port_rebooting(void)
+{
+}
+
 bool fw_trial_port_owns_goal(float goal)
 {
   (void)goal;

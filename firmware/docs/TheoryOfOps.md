@@ -151,6 +151,7 @@ ports/
   wp2/wp2_fg25_boot_rcp/ its UART XMODEM bootloader, GPIO entry PD03
   wp2/wp2_mg24_rcp_ot/   OpenThread RCP for the board as a gateway's HAT
   wp2/wp2_mg24_boot_rcp/ its UART XMODEM bootloader, GPIO entry PD02
+  wp2/wp2_fg25_hat_relay/  the HAT FG25 as a relay from the Pi to its MG24, while it is converted
   dk_fg25/dk_fg25_app/  dk_mg24/dk_mg24_app/   the node on the two dev kits
   wisun/node/            core/net_port.h on Wi-SUN
   thread/node/           core/net_port.h on Thread, through the coprocessor
@@ -191,11 +192,12 @@ ports/
 | `wp2_fg25_rcp_wisun` | main SoC | SDK `wisun_rcp` | `0x08006000` | Wi-SUN RCP on a gateway's HAT |
 | `wp2_fg25_boot_rcp` | main SoC | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader |
 | `wp2_mg24_rcp_ot` | coprocessor | SDK `ot-rcp` | `0x08006000` | OpenThread RCP on a gateway's HAT |
-| `wp2_mg24_boot_rcp` | coprocessor | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader |
+| `wp2_mg24_boot_rcp` | coprocessor | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader; version 2, so it installs over `wp2_mg24_boot_app` as an upgrade |
+| `wp2_fg25_hat_relay` | main SoC | | `0x08006000` | A byte relay from the Pi's UART to the coprocessor link, run only while `nodescale-gateway radio convert` puts an RCP on the HAT's MG24 |
 | `ports/dk_fg25/dk_fg25_app` | the main SoC's part, on its dev kit | `wp2_fg25_app`'s sources | `0x08006000` | The core on a dev kit, for evaluation |
 | `ports/dk_mg24/dk_mg24_app` | a one-chip dev kit: the core and Thread on one SoC | `wp2_mg24_app`'s and `wp2_fg25_app`'s sources | | A NodeScale Thread node on one chip, for evaluation |
 
-The four standalone images are the platform's; the four RCP images serve the board's other role,
+The four standalone images are the platform's; the four RCP images and the relay serve the board's other role,
 a gateway's radio HAT, and run none of the NodeScale core. Pins per image are the board's
 document ([`WP2Hardware.md`](../../ports/wp2/WP2Hardware.md) §8), and no application image
 configures the RCP bootloaders' entry pins (PD03 on the main SoC, PD02 on the coprocessor) as an

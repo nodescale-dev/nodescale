@@ -33,7 +33,7 @@ status=0
 for t in "test_no_hosted_defaults.sh" "test_no_hosted_defaults.sh --self-test" "test_build_images.sh" \
   "test_compose_base.sh --self-test" "test_dev_defaults.sh" "test_wsbrd_entrypoint.sh" "test_wsbrd_dockerfile.sh" \
   "test_wsbrd_dockerfile.sh --self-test" "test_site_ca.sh" \
-  "test_entrypoint_filter.sh" "test_openthread_scripts.sh" "test_zigbee_entrypoint.sh" "test_mosquitto_entrypoint.sh" "test_zigbee_coordinator.sh" "test_key_statements.sh" "test_update.sh" "it_update.sh" \
+  "test_entrypoint_filter.sh" "test_openthread_scripts.sh" "test_zigbee_entrypoint.sh" "test_mosquitto_entrypoint.sh" "test_zigbee_coordinator.sh" "test_radio_command.sh" "test_radio_busy_wait.sh" "test_nodescale_radio.sh" "test_key_statements.sh" "test_update.sh" "it_update.sh" \
   "test_tftp_mesh_only.sh" "it_tftp_mesh_only.sh" \
   "test_install.sh" "test_socket_proxy.sh" "test_client_address.sh"; do
   echo "== $t"

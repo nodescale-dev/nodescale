@@ -224,8 +224,9 @@ check "docker-proxy's allow-list beside compose.yml, where compose.yml mounts it
   'cmp -s "$H/root$G/proxy/haproxy.cfg" "$DEPLOY/proxy/haproxy.cfg" && [ "$(file_mode "$H/root$G/proxy/haproxy.cfg")" = 644 ]'
 check "the folders the volumes bind, and wsbrd's" \
   'for d in var/lib/iot-gateway/data var/log/iot-gateway srv/tftp opt/nodescale/wsbrd/config; do [ -d "$H/root/$d" ] || false; done'
-check "nodescale-gateway in /usr/local/bin, its units, update.conf" \
+check "nodescale-gateway and nodescale-radio in /usr/local/bin, its units, update.conf" \
   'cmp -s "$H/root/usr/local/bin/nodescale-gateway" "$DEPLOY/host/nodescale-gateway" && [ "$(file_mode "$H/root/usr/local/bin/nodescale-gateway")" = 755 ] &&
+   cmp -s "$H/root/usr/local/bin/nodescale-radio" "$DEPLOY/host/nodescale-radio" && [ "$(file_mode "$H/root/usr/local/bin/nodescale-radio")" = 755 ] &&
    cmp -s "$H/root/etc/systemd/system/nodescale-update.timer" "$DEPLOY/host/systemd/nodescale-update.timer" && [ -f "$H/root$G/update.conf" ]'
 check "the recover unit and the daily timer are enabled" \
   '[ "$(cat "$H/stub/units/nodescale-update-recover.service")" = enabled ] && [ "$(cat "$H/stub/units/nodescale-update.timer")" = enabled ]'

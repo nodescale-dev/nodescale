@@ -136,7 +136,8 @@ bool fw_slot_read_at(uint32_t offset, uint8_t *buf, size_t len);
  *  outcome. Every begin is refused meanwhile. */
 bool fw_slot_check_pending(void);
 
-/** From AppMain, about once a second (ota_mgr.c's tick): a check whose next
+/** From AppMain, about once a second (ota_mgr.c's tick): a commit's reboot,
+ *  once it is due, is made here and nowhere else; a check whose next
  *  slice the timer task could not schedule goes on, or ends (as
  *  FW_SLOT_CHECK_NOT_RUN; a core delta's commit as a failed commit); and a
  *  staged record whose boot check could not be scheduled is checked again. */

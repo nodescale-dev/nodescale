@@ -77,6 +77,8 @@ services:
       # configuration instead of an image rebuild. It execs wsbrd with "$@".
       - ./wsbrd/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./wsbrd/storage:/var/lib/wsbrd
+      # nodescale-gateway radio's busy files: the entrypoint waits while its radio's is there.
+      - ./radio-busy:/run/nodescale-radio-busy:ro
       - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
 
   gateway-server:

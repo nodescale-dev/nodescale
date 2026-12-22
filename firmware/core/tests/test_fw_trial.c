@@ -132,6 +132,13 @@ static const scenario_t SCENARIOS[] = {
      END_REINSTALLED, false, false},
     {"a bad third behind a failing gateway awaits", false, 0, -1, 0, 0.0f, FW_TRIAL_ON_TRIAL, END_AWAITING, false,
      false},
+    // The bootloader refuses the previous core: after its installs are spent the node stays put.
+    {"a refused previous core is given up", false, 0, 0, 0, OLD, 0, END_AWAITING, false, false},
+    {"a refused previous core is given up with the goal naming the new", false, 0, 0, 0, OLD, 0, END_AWAITING, false,
+     true},
+    {"a crash-looping core gives a refused previous one up", false, 50000, 0, 0, OLD, 0, END_AWAITING, false, false},
+    {"a refused previous core after failed fetches is given up", false, 0, 5, 0, OLD, 0, END_AWAITING, false, false},
+    {"a core armed over USB rescues a node that gave up", false, 0, 0, 0, OLD, 0, END_RESCUED, true, false},
     // The goal is 0 here: a goal naming another version would disarm the core
     // armed over USB, as it disarms any image but the previous core a revert
     // holds (FirmwareUpdate.md §2.3).
@@ -430,6 +437,13 @@ static bool commit(node_t *n, const scenario_t *sc, float version)
   if (step(n, sc)) {
     return false;  // a reset in the reboot's delay: the running core again, with the commit's record
   }
+  fw_trial_rebooting(&n->t);
+  if (n->t.dirty) {
+    save(n);
+    if (step(n, sc)) {
+      return false;  // a reset between the install's count and the reboot: a try used up
+    }
+  }
   n->to_bootload = version;
   boot(n, sc);
   return true;
@@ -702,12 +716,20 @@ static int run(const scenario_t *sc, int r0, int r1)
   }
   // An install refused at its record is asked again: no reboot came of it.
   int refused = g_commit_fails != 0 && n.commits >= g_commit_fails;
-  if (n.policy_reboots > 1 + n.injected + refused) {
+  // One install, or as many as a bootloader that refuses the previous core is given: again after
+  // each commit of the operator's core that a reset cut short, whose take-back reverts anew.
+  int installs = sc->refused == OLD ? (int)FW_TRIAL_MAX_INSTALLS * (1 + (sc->usb ? n.injected : 0)) : 1;
+  if (n.policy_reboots > installs + n.injected + refused) {
     FAIL("the policy rebooted the node %d times with %d resets injected", n.policy_reboots, n.injected);
   }
   if (e == END_AWAITING) {
-    if (n.policy_reboots != 0) {
+    if (sc->refused != OLD && n.policy_reboots != 0) {
       FAIL("an awaiting node was rebooted by the policy");
+    }
+    if (sc->refused == OLD &&
+        (!fw_trial_gave_up(&n.t) || n.fetch_running || n.slot_staged != 0.0f || n.slot_armed != 0.0f)) {
+      FAIL("a node refused the previous core did not give up and free the slot (v%.1f staged)",
+           (double)n.slot_staged);
     }
     // Over four hours: 30 s doubling to the hour's cap within a boot, and one boot in
     // up to 64 across a crash loop's boots.
@@ -802,6 +824,15 @@ static void test_records(void)
   fw_trial_commit(&t, 1.3f, NEW);
   if (t.rec.prev_version != OLD || t.rec.new_version != 1.3f || t.rec.boots != 0) {
     FAIL("a second commit on trial lost the last good core");
+  }
+  // One that commits itself again gets no new trial out of it: its boots count on.
+  fw_trial_record_t twice = {FW_TRIAL_MAGIC, FW_TRIAL_ON_TRIAL, 1, 0, 0, NEW, OLD};
+  fw_trial_boot(&t, &twice, NEW);
+  fw_trial_saved(&t);
+  fw_trial_commit(&t, NEW, NEW);
+  if (t.dirty || t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.boots != 2 || t.rec.from_boots != 0 ||
+      t.rec.prev_version != OLD) {
+    FAIL("a core on trial that commits itself started its trial over (boot %u)", (unsigned)t.rec.boots);
   }
   if (sizeof(fw_trial_record_t) != 16) {
     FAIL("the record is %zu bytes, not 16", sizeof(fw_trial_record_t));
@@ -1036,6 +1067,7 @@ static void test_outgoing_core(void)
   fw_trial_boot(&t, &rev, NEW);
   fw_trial_saved(&t);
   fw_trial_commit(&t, OLD, NEW);
+  fw_trial_saved(&t);
   fw_trial_confirm(&t);
   if (t.rec.state != FW_TRIAL_REVERTING || fw_trial_next(&t, long_up, true, false) != FW_TRIAL_DO_NOTHING) {
     FAIL("the reverting core's tick in the revert's reboot delay changed its record");
@@ -1083,11 +1115,122 @@ static void test_commit_while_reverting(void)
     fw_trial_saved(&t);
     fw_trial_record_t before = t.rec;
     fw_trial_commit(&t, NEW, NEW);
+    fw_trial_rebooting(&t);  // not an install of the previous core: none counted
     if (memcmp(&t.rec, &before, sizeof before) != 0 || t.dirty) {
       FAIL("a %s core's commit of itself changed its record", fw_trial_state_name((fw_trial_state_t)states[i]));
     }
   }
   printf("  ok: a commit while reverting keeps the last good core as the previous\n");
+}
+
+static unsigned installs(const fw_trial_t *t)
+{
+  return t->rec.from_boots & ~FW_TRIAL_COMMIT_MARK;
+}
+
+// The previous core's installs are counted as the node reboots into each; the boot after the last one gives
+// up, and every other end of the revert starts the next one's count at 0.
+static void test_install_count(void)
+{
+  snprintf(g_run, sizeof g_run, "the previous core's installs");
+  const uint8_t states[] = {FW_TRIAL_REVERTING, FW_TRIAL_AWAITING};
+  for (size_t i = 0; i < sizeof states; i++) {
+    fw_trial_t t;
+    fw_trial_record_t rec = {FW_TRIAL_MAGIC, states[i], 0, 1, 0, NEW, OLD};
+    for (unsigned k = 1; k <= FW_TRIAL_MAX_INSTALLS; k++) {
+      fw_trial_boot(&t, &rec, NEW);
+      fw_trial_saved(&t);
+      if (fw_trial_gave_up(&t) || t.drop_staged || fw_trial_next(&t, 0, true, true) != FW_TRIAL_DO_INSTALL) {
+        FAIL("install %u of %u was not asked for", k, FW_TRIAL_MAX_INSTALLS);
+      }
+      fw_trial_record_t held = t.rec;
+      fw_trial_commit(&t, OLD, NEW);
+      if (memcmp(&t.rec, &held, sizeof held) == 0) {
+        FAIL("install %u's record is the one NVM holds, so its save writes nothing", k);
+      }
+      if (!t.dirty || installs(&t) != k - 1u) {
+        FAIL("install %u was not written before its reboot, or counted before it", k);
+      }
+      fw_trial_saved(&t);
+      // Resets in that wait, however many, use up no install.
+      for (int cut = 0; cut < 10; cut++) {
+        rec = t.rec;
+        fw_trial_boot(&t, &rec, NEW);
+        fw_trial_saved(&t);
+        fw_trial_commit(&t, OLD, NEW);
+        fw_trial_saved(&t);
+      }
+      fw_trial_rebooting(&t);
+      if (!t.dirty || installs(&t) != k) {
+        FAIL("install %u was not counted as the node rebooted into it", k);
+      }
+      rec = t.rec;
+    }
+    // The last install may be the one that lands.
+    fw_trial_boot(&t, &rec, OLD);
+    if (t.rec.state != FW_TRIAL_REVERTED || t.rec.from_boots != 0) {
+      FAIL("the previous core, installed on the last try, is not REVERTED with no count left");
+    }
+    fw_trial_boot(&t, &rec, NEW);
+    steps_log_t l = {&t, "", 0, true};
+    if (!fw_trial_gave_up(&t) || t.drop_version != OLD) {
+      FAIL("a revert past its installs did not give up its staged image (v%.1f)", (double)t.drop_version);
+    }
+    fw_trial_boot_steps(&t, &LOG_STEPS, &l);
+    if (strcmp(l.order, "ds") != 0) {
+      FAIL("a give-up's boot steps were \"%s\", not the drop, then the save", l.order);
+    }
+    rec = t.rec;
+    fw_trial_boot(&t, &rec, NEW);
+    if (!fw_trial_gave_up(&t) || t.drop_staged || t.dirty ||
+        fw_trial_next(&t, FW_TRIAL_WINDOW_MS, true, true) != FW_TRIAL_DO_NOTHING ||
+        fw_trial_report(&t) != FW_TRIAL_REPORT_REVERT_PENDING) {
+      FAIL("a node that gave up acts again at its next boot");
+    }
+    // It acts on no goal, as any node awaiting; but the refused core, armed again by other means,
+    // follows the goal as any image does.
+    if (!fw_trial_owns_goal(&t, NEW) || !fw_trial_owns_goal(&t, THIRD) || fw_trial_keeps_armed(&t, OLD)) {
+      FAIL("a node that gave up acts on a goal, or holds the refused image armed");
+    }
+    // A third core an operator commits goes on trial against the last good one.
+    fw_trial_commit(&t, THIRD, NEW);
+    fw_trial_rebooting(&t);
+    if (t.rec.state != FW_TRIAL_ON_TRIAL || t.rec.new_version != THIRD || t.rec.prev_version != OLD) {
+      FAIL("a third core committed after the give-up is not on trial against the last good core");
+    }
+    fw_trial_boot(&t, &rec, NEW);
+    // An operator's own commit of the previous core is not the policy's: the record stands.
+    fw_trial_commit(&t, OLD, NEW);
+    fw_trial_rebooting(&t);
+    if (!fw_trial_gave_up(&t)) {
+      FAIL("a commit after the give-up started the installs over");
+    }
+    fw_trial_boot(&t, &rec, NEW);
+    fw_trial_confirm(&t);
+    if (t.rec.state != FW_TRIAL_NONE) {
+      FAIL("a node that gave up does not confirm");
+    }
+  }
+  // A fetch that arrives but whose install the slot refuses, with no reboot: each next one waits longer.
+  fw_trial_t t;
+  fw_trial_record_t rec = {FW_TRIAL_MAGIC, FW_TRIAL_REVERTING, 0, 0, 0, NEW, OLD};
+  fw_trial_boot(&t, &rec, NEW);
+  uint32_t now = 0;
+  for (uint8_t k = 1; k <= 4; k++) {
+    if (fw_trial_next(&t, now, true, false) != FW_TRIAL_DO_SAVE) {
+      FAIL("fetch %u was not counted when its wait ended", (unsigned)k);
+    }
+    fw_trial_saved(&t);
+    if (fw_trial_next(&t, now, true, false) != FW_TRIAL_DO_FETCH) {
+      FAIL("fetch %u did not start", (unsigned)k);
+    }
+    fw_trial_fetched(&t, true, now);
+    now += fw_trial_backoff_ms(k);
+    if (fw_trial_next(&t, now - 1u, true, false) != FW_TRIAL_DO_NOTHING) {
+      FAIL("the fetch after %u that never installed did not wait its backoff", (unsigned)k);
+    }
+  }
+  printf("  ok: the previous core's installs are counted, and given up when the bootloader refuses them\n");
 }
 
 int main(void)
@@ -1123,6 +1266,7 @@ int main(void)
   test_reset_before_install();
   test_drop_retry();
   test_commit_while_reverting();
+  test_install_count();
   for (unsigned st = 0; st < FW_TRIAL_STATE_COUNT; st++) {
     if ((g_states_seen & (1u << st)) == 0) {
       snprintf(g_run, sizeof g_run, "coverage");
