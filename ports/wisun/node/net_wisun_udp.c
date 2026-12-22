@@ -170,10 +170,7 @@ static void drain_socket(void *arg)
 static void data_available_cb(sl_wisun_evt_t *evt)
 {
   int32_t socket_id = evt->evt.socket_data_available.socket_id;
-  if (!net_wisun_post(drain_socket, (void *)(intptr_t)socket_id)) {
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, socket %ld read deferred\n",
-                  (long)socket_id);
-  }
+  net_wisun_post(drain_socket, (void *)(intptr_t)socket_id);
 }
 
 // -----------------------------------------------------------------------------

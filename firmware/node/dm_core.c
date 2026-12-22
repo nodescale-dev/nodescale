@@ -51,7 +51,8 @@ static void apply_verdicts(void *arg)
 {
   (void)arg;
   if (!data_model_lock(0)) {   // the application holds it (dm.batch()): shortly
-    post_event_handler_delayed(apply_verdicts, NULL, 20);
+    static app_sure_t s_later;
+    post_event_sure_delayed(&s_later, apply_verdicts, NULL, 20);
     return;
   }
   for (int g = 0; g < DM_MAX_GUARDS; g++) {

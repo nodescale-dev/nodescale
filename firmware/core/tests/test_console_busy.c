@@ -125,13 +125,6 @@ void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *ar
   post_event_sure(place, func, arg);
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
-{
-  (void)func;
-  (void)arg;
-  (void)delay_ms;
-}
-
 #define MAX_COMMANDS 16
 static struct {
   const char *name;

@@ -44,7 +44,8 @@ static void report_coproc_version(void *arg)
 {
   (void)arg;
   if (!data_model_lock(0)) {
-    post_event_handler_delayed(report_coproc_version, NULL, 100);
+    static app_sure_t s_later;
+    post_event_sure_delayed(&s_later, report_coproc_version, NULL, 100);
     return;
   }
   features_get_node()->fwCoprocCur = coproc_link_client_peer()->version;

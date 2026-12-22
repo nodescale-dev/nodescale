@@ -210,24 +210,19 @@ static void link_report(net_link_state_t state, bool rejoined)
 //                     From the Wi-SUN event task
 // -----------------------------------------------------------------------------
 
-// How long the event task waits for room in the application task's queue. A
-// lost event is not harmless: a DISCONNECTED never handled leaves the join
-// watchdog stopped, and nothing else re-arms it: the node parks in
+// The event task waits for room in the application task's queue for as long as
+// it takes: a lost event is not harmless. A DISCONNECTED never handled leaves
+// the join watchdog stopped, and nothing else re-arms it: the node parks in
 // DISCONNECTED (the first rule above).
 // The queue drains in milliseconds unless AppMain is stuck, which its own
 // watchdog answers.
 #define POST_RETRY_MS 10U
-#define POST_RETRIES  100U
 
-bool net_wisun_post(core_fn_t fn, void *arg)
+void net_wisun_post(core_fn_t fn, void *arg)
 {
-    for (uint32_t i = 0; i < POST_RETRIES; i++) {
-        if (core_post(fn, arg)) {
-            return true;
-        }
+    while (!core_post(fn, arg)) {
         osDelay(POST_RETRY_MS);
     }
-    return false;
 }
 
 // -----------------------------------------------------------------------------
@@ -692,9 +687,7 @@ static void connection_lost_handle(void *arg)
 static void connection_lost_cb(sl_wisun_evt_t *evt)
 {
   (void)evt;
-  if (!net_wisun_post(connection_lost_handle, NULL)) {
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, connection loss not handled\n");
-  }
+  net_wisun_post(connection_lost_handle, NULL);
 }
 
 // Timer callback runs in RTOS timer-service context — bounce to the
@@ -781,6 +774,14 @@ static void join_watchdog_fired(void *arg)
         return;
     }
 
+    // The node is up, and the event that says so is behind this one: it stops
+    // the watchdog. Disconnecting would drop a mesh just joined.
+    sl_wisun_join_state_t now = SL_WISUN_JOIN_STATE_DISCONNECTED;
+    if (sl_wisun_get_join_state(&now) == SL_STATUS_OK && now == SL_WISUN_JOIN_STATE_OPERATIONAL) {
+        join_watchdog_arm();
+        return;
+    }
+
     // No major-state change all window -- but has the gateway been talking to
     // us? An inbound request inside the window means our registration reached
     // it and unicast works both ways: a routable CONFIGURE_ROUTING relay is
@@ -820,7 +821,8 @@ static void join_watchdog_fired(void *arg)
     // (the callback may never fire if the stack is already disconnected). The
     // watchdog, armed again, retries should the reconnect not come.
     join_watchdog_arm();
-    core_post_delayed(join_watchdog_reconnect, NULL, delay_ms);
+    static core_place_t s_later;
+    core_post_delayed(&s_later, join_watchdog_reconnect, NULL, delay_ms);
 }
 
 // Runs in the application task. Re-joins, which restarts the watchdog timer for
@@ -905,10 +907,7 @@ static void join_state_handle(void *arg)
 static void join_state_cb(sl_wisun_evt_t *evt)
 {
     uint32_t state = evt->evt.join_state.join_state;
-    if (!net_wisun_post(join_state_handle, (void *)(uintptr_t)state)) {
-        core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, join state %lu lost\n",
-                      (unsigned long)state);
-    }
+    net_wisun_post(join_state_handle, (void *)(uintptr_t)state);
 }
 
 const net_port_ops_t net_wisun_port = {

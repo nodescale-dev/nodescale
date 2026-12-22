@@ -525,7 +525,8 @@ static void udp_rpc_handler(const net_addr_t *remote_addr, const char *command, 
              (unsigned long)last_advertisement.spread);
     s_reg_pending = true;
     s_reg_due_ms = core_uptime_ms() + delay_ms;
-    core_post_delayed(send_registration_handler, NULL, delay_ms);
+    static core_place_t s_later;
+    core_post_delayed(&s_later, send_registration_handler, NULL, delay_ms);
 
   } else {
     core_log(CORE_LOG_WARNING, "Unknown UDP RPC command: %s\n", command);

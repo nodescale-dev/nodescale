@@ -15,6 +15,5 @@ int net_wisun_udp_sendto(net_udp_t udp, const net_addr_t *dst, uint16_t dst_port
                          const uint8_t *data, size_t len);
 
 // From the SDK's Wi-SUN event task: post fn(arg) to the application task,
-// waiting up to a second for room in its queue (net_wisun.c). False if it
-// never had room.
-bool net_wisun_post(core_fn_t fn, void *arg);
+// waiting for room in its queue (net_wisun.c).
+void net_wisun_post(core_fn_t fn, void *arg);

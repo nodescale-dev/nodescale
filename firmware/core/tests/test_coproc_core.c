@@ -66,8 +66,9 @@ app_timer_t register_periodic_event(PeriodicEventHandler_t handler, uint32_t per
   return (app_timer_t)&s_tick;
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
 {
+  (void)place;
   (void)func;
   (void)arg;
   (void)delay_ms;

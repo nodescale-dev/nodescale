@@ -77,8 +77,9 @@ int coap_server_init(uint16_t port, coap_rpc_handler_t handler, void *ctx)
 }
 int coap_server_reopen(void) { return 0; }
 bool core_post(core_fn_t fn, void *arg) { (void)fn; (void)arg; return true; }
-void core_post_delayed(core_fn_t fn, void *arg, uint32_t delay_ms)
+void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms)
 {
+  (void)place;
   (void)arg;
   s_delayed = fn;
   s_delay_ms = delay_ms;

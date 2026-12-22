@@ -81,7 +81,9 @@
 # test_app_loop: AppMain's loop (runtime/app.c) with app_rtos.c, and with
 # app_bare.c (test_app_loop_bare), over a queue, timers and a clock of the
 # test's: an event the full queue refuses still runs, once and in its order,
-# takes turns with new work, and does not run while AppMain is stuck.
+# takes turns with new work, and does not run while AppMain is stuck; a delayed
+# one is late and not lost with 16 pending; and a download (ota/tftp_get.c)
+# over the RTOS loop ends.
 # test_ble_core_listen: the application's BLE listen (node/ble_core.c) against
 # the file itself and the real link client, with a fake coprocessor on the
 # UART and AppMain's queue and the RTOS stubbed: listening() is what the
@@ -328,8 +330,9 @@ $(BUILD)/test_ble_ad: test_ble_ad.c ../ble_ad.h | $(BUILD)
 APP_LOOP_DEPS := test_app_loop.c ../../runtime/app.c ../../runtime/app.h ../../runtime/app_port.h host/cmsis_os2.h \
                  $(wildcard host/app_loop/*.h)
 APP_LOOP_INC  := -iquote host/app_loop -iquote host -iquote ../../runtime
-$(BUILD)/test_app_loop: $(APP_LOOP_DEPS) ../../runtime/app_rtos.c | $(BUILD)
-	$(CC) $(CFLAGS) $(SAN) $(APP_LOOP_INC) -o $@ test_app_loop.c ../../runtime/app.c ../../runtime/app_rtos.c
+$(BUILD)/test_app_loop: $(APP_LOOP_DEPS) ../../runtime/app_rtos.c ../ota/tftp_get.c ../ota/tftp_get.h ../core_port.h $(LOG_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) $(APP_LOOP_INC) -iquote .. -o $@ test_app_loop.c ../../runtime/app.c ../../runtime/app_rtos.c \
+	    ../ota/tftp_get.c $(LOG_SRC) host/core_log_host.c
 
 $(BUILD)/test_app_loop_bare: $(APP_LOOP_DEPS) ../../runtime/app_bare.c | $(BUILD)
 	$(CC) $(CFLAGS) -DAPP_BARE $(SAN) $(APP_LOOP_INC) -o $@ test_app_loop.c ../../runtime/app.c ../../runtime/app_bare.c

@@ -26,12 +26,13 @@ static uint64_t s_now;
 
 bool core_post(core_fn_t fn, void *arg)
 {
-  core_post_delayed(fn, arg, 0);
+  core_post_delayed(NULL, fn, arg, 0);
   return true;
 }
 
-void core_post_delayed(core_fn_t fn, void *arg, uint32_t delay_ms)
+void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms)
 {
+  (void)place;
   for (int i = 0; i < MAX_TIMERS; i++) {
     if (s_timers[i].fn == NULL) {
       s_timers[i].fn = fn;

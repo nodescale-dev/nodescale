@@ -24,15 +24,16 @@ static uint32_t g_loop_poll_ticks = osWaitForever;
 // A delayed event's place, of a static pool: taken until its timer has fired,
 // and then while the event waits for room in the queue.
 typedef struct {
-  AppEventHandler_t func;
-  void *arg;
-  osTimerId_t timer_id;
+  AppEvent_t event;
+  osTimerId_t timer_id;   // made as AppMain starts, so that none has to be found later
   app_sure_t sure;
   volatile bool taken;
 } DelayedEventContext_t;
 
 #define MAX_PENDING_DELAYED_EVENTS 16
 static DelayedEventContext_t g_delayed_events[MAX_PENDING_DELAYED_EVENTS];
+
+static void delayed_event_timer_callback(void *arg);
 
 // Main application task "AppMain" - runs the main event loop
 static void app_task(void *args)
@@ -68,6 +69,12 @@ void app_main_start(uint32_t stack_bytes)
 {
   g_evtq = osMessageQueueNew(app_port_queue_events, sizeof(AppEvent_t), NULL);
   assert(g_evtq != NULL);
+  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
+    const osTimerAttr_t timer_attr = { .name = "DelayedEvent" };
+    g_delayed_events[i].timer_id = osTimerNew(delayed_event_timer_callback, osTimerOnce,
+                                              &g_delayed_events[i], &timer_attr);
+    assert(g_delayed_events[i].timer_id != NULL);
+  }
 
   const osThreadAttr_t attr = {
     .name       = "AppMain",
@@ -94,8 +101,7 @@ bool post_event(const AppEvent_t *e)
   return true;
 }
 
-// A place for a delayed event, or NULL. Any task.
-static DelayedEventContext_t *take_place(AppEventHandler_t func, void *arg)
+void *app_port_take(void)
 {
   DelayedEventContext_t *ctx = NULL;
   uint32_t pending = 1;
@@ -111,75 +117,41 @@ static DelayedEventContext_t *take_place(AppEventHandler_t func, void *arg)
     }
   }
   CORE_EXIT_ATOMIC();
-  if (ctx == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: No free slots for delayed event\n");
-    return NULL;
+  if (ctx != NULL) {
+    app_delayed_pending(pending);
   }
-  app_delayed_pending(pending);
-  ctx->func = func;
-  ctx->arg = arg;
   return ctx;
+}
+
+void app_port_drop(void *room)
+{
+  ((DelayedEventContext_t *)room)->taken = false;
 }
 
 // Its time has come: queue it, or have it wait where it is.
 static void deliver(DelayedEventContext_t *ctx)
 {
-  if (!app_port_post(&(AppEvent_t){ .func = ctx->func, .arg = ctx->arg })) {
-    app_hold(&ctx->sure, ctx->func, ctx->arg);
+  if (!app_port_post(&ctx->event)) {
+    app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
   }
+  ctx->taken = false;
 }
 
 // One-shot timer callback - executes in timer service task context
 static void delayed_event_timer_callback(void *arg)
 {
-  DelayedEventContext_t *ctx = (DelayedEventContext_t *)arg;
-
-  deliver(ctx);
-
-  // Clean up: delete the timer and free the place
-  osTimerDelete(ctx->timer_id);
-  ctx->taken = false;
+  deliver(arg);
+  app_start_delayed();
 }
 
-bool app_port_post_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms)
 {
-  if (delay_ms == 0 && app_port_post(&(AppEvent_t){ .func = func, .arg = arg })) {
-    return true;
-  }
-
-  DelayedEventContext_t *ctx = take_place(func, arg);
-  if (ctx == NULL) {
-    return false;
-  }
-  if (delay_ms == 0) {
-    deliver(ctx);
-    ctx->taken = false;
-    return true;
-  }
-
-  // Create a one-shot timer
-  osTimerAttr_t timer_attr = {
-    .name = "DelayedEvent",
-    .attr_bits = 0,
-    .cb_mem = NULL,
-    .cb_size = 0
-  };
-
-  ctx->timer_id = osTimerNew(delayed_event_timer_callback, osTimerOnce, ctx, &timer_attr);
-  if (ctx->timer_id == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to create delayed event timer\n");
-    ctx->taken = false;
-    return false;
-  }
-
-  // Start the one-shot timer
+  DelayedEventContext_t *ctx = room;
+  ctx->event = *e;
   if (osTimerStart(ctx->timer_id, delay_ms) != osOK) {
     app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to start delayed event timer\n");
-    osTimerDelete(ctx->timer_id);
-    ctx->taken = false;
-    return false;
+    deliver(ctx);   // early, not lost
   }
-  return true;
 }
 
 // Periodic timer callback - executes in timer service task context

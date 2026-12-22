@@ -117,9 +117,9 @@ app_timer_t register_periodic_event(PeriodicEventHandler_t handler, uint32_t per
   s_tick = handler;
   return (app_timer_t)1;
 }
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
 {
-  (void)func, (void)arg, (void)delay_ms;
+  (void)place, (void)func, (void)arg, (void)delay_ms;
 }
 uint64_t get_system_time_ms(void) { return s_now_ms; }
 uint64_t core_uptime_ms(void) { return 1000000u; }   // the log's timestamps

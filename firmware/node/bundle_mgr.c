@@ -72,13 +72,13 @@ static void unlock(void)
 }
 
 // An AppMain handler's lock: held by the VM task, the handler runs again
-// shortly instead.
-static bool handler_lock(AppEventHandler_t again)
+// shortly instead, waiting in its own place.
+static bool handler_lock(app_sure_t *later, AppEventHandler_t again)
 {
   if (try_lock()) {
     return true;
   }
-  post_event_handler_delayed(again, NULL, LOCK_RETRY_MS);
+  post_event_sure_delayed(later, again, NULL, LOCK_RETRY_MS);
   return false;
 }
 
@@ -371,7 +371,8 @@ static void verify_step_locked(void)
 static void verify_step(void *arg)
 {
   (void)arg;
-  if (handler_lock(verify_step)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, verify_step)) {
     verify_step_locked();
     unlock();
   }
@@ -530,7 +531,8 @@ static fetch_form_t first_form(void)
 static void fetch_next(void *arg)
 {
   (void)arg;
-  if (!handler_lock(fetch_next)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, fetch_next)) {
     return;
   }
   if (s_state == ST_FETCHING && !fetch_form(first_form())) {
@@ -654,7 +656,8 @@ static void fetch_done_locked(fw_fetch_result_t result)
 static void fetch_done(fw_fetch_result_t result)
 {
   s_fetch_result = result;
-  if (handler_lock(fetch_again)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, fetch_again)) {
     fetch_done_locked(result);
     unlock();
   }
@@ -665,7 +668,8 @@ static void fetch_done(fw_fetch_result_t result)
 static void on_install_refused(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_install_refused)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_install_refused)) {
     return;
   }
   if (s_state == ST_INSTALLING) {
@@ -907,7 +911,8 @@ static void on_installed_locked(void)
 static void on_installed(void *arg)
 {
   (void)arg;
-  if (handler_lock(on_installed)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, on_installed)) {
     on_installed_locked();
     unlock();
   }
@@ -1053,7 +1058,8 @@ static void report_cur(const char *app, const char *version, const char *hash)
 static void on_running(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_running)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_running)) {
     return;
   }
   if (!s_trial) {
@@ -1113,7 +1119,8 @@ static void load_failed(void);
 static void on_lost(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_lost)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_lost)) {
     return;
   }
   s_lost = s_lost_msg;
@@ -1878,7 +1885,8 @@ bool bundle_mgr_rollback_pending(void)
 static void on_rolled_back(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_rolled_back)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_rolled_back)) {
     return;
   }
   if (s_rolled.ok) {

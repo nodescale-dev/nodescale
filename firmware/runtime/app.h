@@ -46,13 +46,13 @@ typedef struct {
  */
 typedef void (*PeriodicEventHandler_t)(void *);
 
-/** The place an event waits in when the queue is full: post_event_sure()'s
- *  caller keeps one, static and zeroed, for each event that must run. */
+/** Where an event waits when there is no room for it: static and zeroed, one
+ *  for each event, its poster's (post_event_sure(), post_event_sure_delayed()). */
 typedef struct app_sure {
   struct app_sure *next;
   AppEvent_t event;
-  uint32_t since;
-  volatile bool waiting;
+  uint32_t mark;            // app.c's: when its turn comes
+  volatile uint8_t waiting; // app.c's: what it waits for, 0 for nothing
 } app_sure_t;
 
 /** A periodic event's timer, for app_timer_cancel(); NULL is none. */
@@ -89,22 +89,16 @@ bool post_event_handler(AppEventHandler_t func, void *arg);
 void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg);
 
 /**
- * @brief Post an event handler to be executed after a delay
+ * @brief Post an event after a delay
+ * @param place Where it waits when 16 delayed events are pending: static, this event's alone
  * @param func Handler function to call (executed in AppMain task context)
  * @param arg Argument to pass to handler
- * @param delay_ms Delay in milliseconds before posting the event
- * @note The timer is automatically cleaned up after firing
- * @note If delay_ms is 0, the event is posted immediately
- * @note A full queue does not lose it: it waits as post_event_sure()'s does.
- *       It is lost, with an error logged, when 16 others are pending or its
- *       timer does not start.
- */
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms);
-
-/**
- * @brief Post an event after a delay, never losing it
- * @param place As post_event_sure()'s
- * @note With no room for another delayed event it runs at once, early.
+ * @param delay_ms Delay in milliseconds before event is posted; 0 is post_event_sure()
+ * @note It is never lost, only late: with 16 pending its delay goes on in
+ *       @p place until one of them has run, and a full queue holds it as
+ *       post_event_sure()'s. Posted again while it waits in @p place, it runs
+ *       once, with the last @p arg and delay.
+ * @note There is no cancelling it: a handler checks that it still applies.
  */
 void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms);
 

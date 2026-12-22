@@ -17,9 +17,15 @@
 // The image's loop poll (app_set_loop_poll).
 static void (*g_loop_poll)(void);
 
-// The events the queue had no room for, oldest first (app_hold).
-static app_sure_t *g_held_first;
-static app_sure_t *g_held_last;
+enum { FOR_QUEUE = 1, FOR_TIMER };   // app_sure_t's `waiting`
+
+typedef struct {
+  app_sure_t *first;
+  app_sure_t *last;
+} waiting_t;
+
+static waiting_t g_held;      // FOR_QUEUE, since `mark` events were taken (app_hold)
+static waiting_t g_delayed;   // FOR_TIMER, due at `mark` in milliseconds
 static uint32_t g_taken;   // events taken from the queue
 
 // Event loop statistics tracking
@@ -165,6 +171,37 @@ static void wake(void *arg)
   (void)arg;
 }
 
+// In a critical section: @p place waits for @p what, or, waiting already, goes
+// on as it does with the new event.
+static void wait_for(uint8_t what, app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t mark)
+{
+  waiting_t *w = what == FOR_QUEUE ? &g_held : &g_delayed;
+  place->event = (AppEvent_t){ .func = func, .arg = arg };
+  if (place->waiting != 0) {
+    if (what == FOR_TIMER && place->waiting == FOR_TIMER) {
+      place->mark = mark;
+    }
+    return;
+  }
+  place->mark = mark;
+  place->waiting = what;
+  place->next = NULL;
+  if (w->first == NULL) {
+    w->first = place;
+  } else {
+    w->last->next = place;
+  }
+  w->last = place;
+}
+
+// In a critical section: the first no longer waits.
+static void leave(waiting_t *w)
+{
+  app_sure_t *place = w->first;
+  w->first = place->next;
+  place->waiting = 0;
+}
+
 // Linked in first, then the wake: either the wake is queued, or the queue is
 // full and AppMain has a pass to make after the event was linked in. So it
 // never sleeps on an event that waits.
@@ -172,43 +209,32 @@ void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg)
 {
   CORE_DECLARE_IRQ_STATE;
   CORE_ENTER_ATOMIC();
-  place->event = (AppEvent_t){ .func = func, .arg = arg };
-  if (!place->waiting) {
-    place->waiting = true;
-    place->since = g_taken;
-    place->next = NULL;
-    if (g_held_first == NULL) {
-      g_held_first = place;
-    } else {
-      g_held_last->next = place;
-    }
-    g_held_last = place;
-  }
+  wait_for(FOR_QUEUE, place, func, arg, g_taken);
   CORE_EXIT_ATOMIC();
   (void)app_port_post(&(AppEvent_t){ .func = wake });
 }
 
 bool app_held(void)
 {
-  return *(app_sure_t *volatile *)&g_held_first != NULL;
+  return *(app_sure_t *volatile *)&g_held.first != NULL;
 }
 
 void app_run_held(bool empty, uint32_t queue_count)
 {
+  if (!app_held()) {
+    return;
+  }
   AppEvent_t e = { 0 };
   CORE_DECLARE_IRQ_STATE;
   CORE_ENTER_ATOMIC();
-  app_sure_t *place = g_held_first;
-  if (place != NULL && !empty && g_taken - place->since < app_port_queue_events) {
-    place = NULL;   // events queued before it are still to run
-  }
-  if (place != NULL) {
-    g_held_first = place->next;
-    e = place->event;
-    place->waiting = false;
+  // Until then, events queued before it are still to run.
+  if (empty || g_taken - g_held.first->mark >= app_port_queue_events) {
+    e = g_held.first->event;
+    leave(&g_held);
   }
   CORE_EXIT_ATOMIC();
-  if (place != NULL) {
+  if (e.func != NULL) {
+    app_start_delayed();   // a delayed event waits for the queue in the room it was timed in
     run_event(&e, queue_count);
   }
 }
@@ -216,22 +242,50 @@ void app_run_held(bool empty, uint32_t queue_count)
 void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
 {
   // While it waits, only its argument changes: a second in the queue would run it twice.
-  if (place->waiting || !app_port_post(&(AppEvent_t){ .func = func, .arg = arg })) {
+  if (place->waiting != 0 || !app_port_post(&(AppEvent_t){ .func = func, .arg = arg })) {
     app_hold(place, func, arg);
-  }
-}
-
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
-{
-  if (func != NULL) {
-    (void)app_port_post_delayed(func, arg, delay_ms);
   }
 }
 
 void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
 {
-  if (!app_port_post_delayed(func, arg, delay_ms)) {
+  if (delay_ms == 0) {
     post_event_sure(place, func, arg);
+    return;
+  }
+  uint32_t due = (uint32_t)get_system_time_ms() + delay_ms;
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  wait_for(FOR_TIMER, place, func, arg, due);
+  CORE_EXIT_ATOMIC();
+  app_start_delayed();
+}
+
+// Every event is linked in before its poster comes here, and every room is
+// given back before its owner does: whichever is last finds both.
+void app_start_delayed(void)
+{
+  while (*(app_sure_t *volatile *)&g_delayed.first != NULL) {
+    void *room = app_port_take();
+    if (room == NULL) {
+      return;
+    }
+    AppEvent_t e = { 0 };
+    uint32_t due = 0;
+    CORE_DECLARE_IRQ_STATE;
+    CORE_ENTER_ATOMIC();
+    if (g_delayed.first != NULL) {
+      e = g_delayed.first->event;
+      due = g_delayed.first->mark;
+      leave(&g_delayed);
+    }
+    CORE_EXIT_ATOMIC();
+    if (e.func == NULL) {
+      app_port_drop(room);
+      continue;
+    }
+    int32_t left = (int32_t)(due - (uint32_t)get_system_time_ms());
+    app_port_delay(room, &e, left > 0 ? (uint32_t)left : 1U);
   }
 }
 

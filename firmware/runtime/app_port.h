@@ -41,8 +41,16 @@ bool app_held(void);
  *  @p empty: the pass found the queue empty. @p queue_count as app_loop_pass()'s. */
 void app_run_held(bool empty, uint32_t queue_count);
 
-/** Start a delayed event: the build's. False when it cannot, with the reason logged. */
-bool app_port_post_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms);
+/** Room to time one delayed event, or NULL with all 16 taken: the build's. Any
+ *  context. app_port_delay() uses it, app_port_drop() gives it back. */
+void *app_port_take(void);
+void app_port_drop(void *room);
+
+/** Post @p e after @p delay_ms, in @p room: the build's. Any context. */
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms);
+
+/** Room for a delayed event was given back: time the ones that wait for it. Any context. */
+void app_start_delayed(void);
 
 /** @p count delayed events are pending. */
 void app_delayed_pending(uint32_t count);

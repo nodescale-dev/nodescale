@@ -168,7 +168,8 @@ static void finish(tftp_get_result_t result)
                   tftp_get_result_name(result), (unsigned long)s.offset);
   }
   if (!core_post(done_cb, (void *)(uintptr_t)s.session)) {
-    core_post_delayed(done_cb, (void *)(uintptr_t)s.session, POLL_MS);
+    static core_place_t s_later;
+    core_post_delayed(&s_later, done_cb, (void *)(uintptr_t)s.session, POLL_MS);
   }
 }
 
@@ -339,7 +340,8 @@ static void rx(net_udp_t udp, const net_addr_t *src, uint16_t src_port, const ui
 
 static void schedule_poll(void)
 {
-  core_post_delayed(poll, (void *)(uintptr_t)s.session, POLL_MS);
+  static core_place_t s_later;
+  core_post_delayed(&s_later, poll, (void *)(uintptr_t)s.session, POLL_MS);
 }
 
 static void poll(void *arg)

@@ -263,8 +263,9 @@ void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
   (void)post_event_handler(func, arg);
 }
 
-void post_event_handler_delayed(AppEventHandler_t f, void *arg, uint32_t ms)
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t f, void *arg, uint32_t ms)
 {
+  (void)place;
   (void)ms;
   (void)post_event_handler(f, arg);
 }

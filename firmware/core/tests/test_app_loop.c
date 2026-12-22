@@ -10,7 +10,8 @@
 // once; that one posted again while it waits runs once, with the last argument;
 // that the events that wait keep their order and take turns with the queue; that
 // nothing runs, the watchdog's feed included, while AppMain is stuck; and that
-// post_event_sure_delayed() needs neither a free place nor a timer.
+// a delayed event is late, not lost, when 16 others are pending; and, with
+// app_rtos.c, that a download (ota/tftp_get.c) ends.
 
 #include <setjmp.h>
 #include <stdbool.h>
@@ -26,6 +27,9 @@
 #define BUILD_NAME "app_bare"
 #else
 #include "cmsis_os2.h"
+#include "core_port.h"
+#include "net_port.h"
+#include "ota/tftp_get.h"
 #include "sl_sleeptimer.h"
 #define BUILD_NAME "app_rtos"
 #endif
@@ -221,9 +225,12 @@ uint32_t osMessageQueueGetCount(osMessageQueueId_t queue)
   return s_queue.count;
 }
 
+static osThreadFunc_t s_appmain;
+
 osThreadId_t osThreadNew(osThreadFunc_t func, void *argument, const osThreadAttr_t *attr)
 {
   (void)attr;
+  s_appmain = func;
   func(argument);
   return NULL;
 }
@@ -238,10 +245,11 @@ typedef struct {
 } os_timer_t;
 static os_timer_t s_os_timers[64];
 
+
 osTimerId_t osTimerNew(osTimerFunc_t func, osTimerType_t type, void *argument, const osTimerAttr_t *attr)
 {
   (void)attr;
-  for (size_t i = 0; i < sizeof s_os_timers / sizeof s_os_timers[0] && !s_no_timers; i++) {
+  for (size_t i = 0; i < sizeof s_os_timers / sizeof s_os_timers[0]; i++) {
     if (!s_os_timers[i].used) {
       s_os_timers[i] = (os_timer_t){ func, type, argument, true };
       return &s_os_timers[i];
@@ -275,11 +283,16 @@ osStatus_t osTimerDelete(osTimerId_t timer)
 
 void app_start(void) { }
 
-// Runs AppMain for @p ms.
+// Runs AppMain for @p ms, or on for @p ms once started.
 static void run(uint32_t ms)
 {
   s_until = s_now + ms;
   if (setjmp(s_out) == 0) {
+#ifndef APP_BARE
+    if (s_appmain != NULL) {
+      s_appmain(NULL);
+    }
+#endif
     app_main_start(4096);
   }
 }
@@ -320,6 +333,9 @@ static int fill(void)
 
 // ------------------------------------------------------------ the cases
 
+static app_sure_t s_place[PLACES + 4];   // post_event_sure()'s
+static app_sure_t s_later[2 * PLACES];   // post_event_sure_delayed()'s
+
 // A handler that keeps AppMain for 20 ms, the queue full from its start.
 static void busy_20(void *arg)
 {
@@ -331,20 +347,19 @@ static void busy_20(void *arg)
 static void a_delayed_event_outlives_a_full_queue(void)
 {
   s_nran = 0;
-  post_event_handler_delayed(note, ID(100), 10);
+  post_event_sure_delayed(&s_later[0], note, ID(100), 10);
   CHECK(post_event_handler(busy_20, NULL));
   run(1000);
   CHECK(times(100) == 1);
-  post_event_handler_delayed(note, ID(101), 0);
+  post_event_sure_delayed(&s_later[0], note, ID(101), 0);
   run(1000);
   CHECK(times(101) == 1);
   (void)fill();
-  post_event_handler_delayed(note, ID(102), 0);
+  post_event_sure_delayed(&s_later[0], note, ID(102), 0);
   run(1000);
   CHECK(times(102) == 1);
 }
 
-static app_sure_t s_place[PLACES + 4];
 
 static void events_that_wait_keep_their_order(void)
 {
@@ -449,11 +464,11 @@ static void a_stuck_appmain_stays_stuck(void)
   s_nran = 0;
   app_timer_t t = register_periodic_event(feed, 1000);
   CHECK(t != NULL);
-  post_event_handler_delayed(note, ID(100), 10);
+  post_event_sure_delayed(&s_later[0], note, ID(100), 10);
   run(5000);
   CHECK(s_fed >= 4 && times(100) == 1);
   s_ran_while_stuck = -1;
-  post_event_handler_delayed(note, ID(101), 10);
+  post_event_sure_delayed(&s_later[0], note, ID(101), 10);
   CHECK(post_event_handler(stuck, NULL));
   post_event_sure(&s_place[0], note, ID(102));
   run(61000);
@@ -463,52 +478,138 @@ static void a_stuck_appmain_stays_stuck(void)
   run(1000);
 }
 
-static void it_needs_no_free_place_and_no_timer(void)
+static void one_too_many_is_late_and_not_lost(void)
 {
   s_nran = 0;
   clear_event_loop_stats();
   for (int i = 0; i < PLACES; i++) {
-    post_event_handler_delayed(note, ID(100 + i), 5000);
+    post_event_sure_delayed(&s_later[i], note, ID(100 + i), 5000);
   }
   CHECK(get_event_loop_stats()->delayed_max == PLACES);
-  post_event_sure_delayed(&s_place[0], note, ID(150), 2000);
-  run(1000);
-  CHECK(times(150) == 1);   // early, but not lost
-  run(10000);
+  post_event_sure_delayed(&s_later[PLACES], note, ID(150), 2000);       // due before there is room
+  post_event_sure_delayed(&s_later[PLACES + 1], note, ID(151), 9000);   // after
+  post_event_sure_delayed(&s_later[PLACES + 2], note, ID(152), 2000);
+  post_event_sure_delayed(&s_later[PLACES + 2], note, ID(153), 8000);   // posted again while it waits
+  run(4999);
+  CHECK(s_nran == 0);
+  run(2);
   for (int i = 0; i < PLACES; i++) {
     CHECK(times(100 + i) == 1);
   }
-
-  s_no_timers = true;
-  post_event_sure_delayed(&s_place[0], note, ID(151), 2000);
-  s_no_timers = false;
+  CHECK(times(150) == 1 && s_nran == PLACES + 1);
+  run(2998);
+  CHECK(times(153) == 0);
+  run(1);
+  CHECK(times(153) == 1 && times(152) == 0 && times(151) == 0);
   run(1000);
   CHECK(times(151) == 1);
 
-  // With both to be had, at its time.
-  post_event_sure_delayed(&s_place[0], note, ID(152), 2000);
-  run(1999);
-  CHECK(times(152) == 0);
+  // The timers do not start: early, not lost.
+  s_no_timers = true;
+  post_event_sure_delayed(&s_later[0], note, ID(160), 2000);
+  s_no_timers = false;
   run(1);
-  CHECK(times(152) == 1);
+  CHECK(times(160) == 1);
+}
 
-  // An event that waits for the queue keeps its place until it has run.
+// All 16, and as many again, come while the queue is full: each waits for
+// the queue in the room it was timed in, and gives it to the next.
+static void they_wait_for_the_queue_and_for_room_at_once(void)
+{
   s_nran = 0;
-  clear_event_loop_stats();
-  for (int i = 0; i < PLACES; i++) {
-    post_event_handler_delayed(note, ID(100 + i), 10);
+  for (int i = 0; i < 2 * PLACES; i++) {
+    post_event_sure_delayed(&s_later[i], note, ID(100 + i), 10);
   }
   CHECK(post_event_handler(busy_20, NULL));
   run(1000);
-  for (int i = 0; i < PLACES; i++) {
+  for (int i = 0; i < 2 * PLACES; i++) {
     CHECK(times(100 + i) == 1);
   }
-  post_event_handler_delayed(note, ID(120), 10);
+}
+
+// An event that posts itself again, as a download's poll does: the latest
+// always goes on, at its own pace.
+static uintptr_t s_session;
+static int s_polls;
+static app_sure_t s_poll_later;
+static void session_poll(void *arg)
+{
+  if ((uintptr_t)arg == s_session) {
+    s_polls++;
+    post_event_sure_delayed(&s_poll_later, session_poll, arg, 500);
+  }
+}
+
+static void a_poll_goes_on(void)
+{
+  for (int i = 0; i < 3 * PLACES; i++) {
+    s_session++;
+    post_event_sure_delayed(&s_poll_later, session_poll, (void *)s_session, 500);
+    run(5);
+  }
+  s_polls = 0;
+  run(10000);
+  CHECK(s_polls >= 18 && s_polls <= 20);
+  s_session++;
   run(1000);
-  CHECK(times(120) == 1);
 }
 
 #ifndef APP_BARE
+// ------------------------------------------------------------ a real download
+
+static net_udp_rx_cb_t s_rx;
+static int s_sent;
+static int s_done;
+
+bool core_post(core_fn_t fn, void *arg) { return post_event_handler(fn, arg); }
+void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms)
+{
+  post_event_sure_delayed((app_sure_t *)place, fn, arg, delay_ms);
+}
+uint32_t core_random32(void) { return 1234; }
+uint64_t core_uptime_ms(void) { return s_now; }
+
+net_udp_t net_udp_open(uint16_t port, uint8_t hop_limit, net_udp_rx_cb_t rx_cb, void *ctx)
+{
+  (void)port, (void)hop_limit, (void)ctx;
+  s_rx = rx_cb;
+  return (net_udp_t)&s_rx;
+}
+void net_udp_close(net_udp_t udp) { (void)udp; }
+int net_udp_sendto(net_udp_t udp, const net_addr_t *dst, uint16_t dst_port, const uint8_t *data, size_t len)
+{
+  (void)udp, (void)dst, (void)dst_port, (void)data, (void)len;
+  s_sent++;
+  return 0;
+}
+
+static void download_done(tftp_get_result_t result, void *ctx)
+{
+  (void)result, (void)ctx;
+  s_done++;
+}
+
+// tftp_get.c itself: one its server never answers asks again and gives up,
+// whatever else is pending.
+static void a_download_always_ends(void)
+{
+  static const net_addr_t gateway = { .bytes = { 0xfd, 1 } };
+  static const tftp_get_sink_t sink = { .on_done = download_done };
+  static const uint8_t not_found[] = { 0, 5, 0, 1, 'n', 0 };
+  for (int i = 0; i < 3 * PLACES; i++) {
+    CHECK(tftp_get_start(&gateway, "f", 1, &sink, NULL));
+    run(5);
+    s_rx((net_udp_t)&s_rx, &gateway, 40000, not_found, sizeof not_found, 64, NULL);
+    run(1);
+  }
+  CHECK(s_done == 3 * PLACES);
+  s_sent = 0;
+  CHECK(tftp_get_start(&gateway, "f", 1, &sink, NULL));
+  run(600000);
+  CHECK(s_sent > 1);
+  CHECK(s_done == 3 * PLACES + 1 && !tftp_get_active());
+}
+
 // The queue refused it, and AppMain emptied the queue and slept before the
 // event was linked in.
 static void appmain_wakes_for_an_event_that_waits(void)
@@ -519,7 +620,7 @@ static void appmain_wakes_for_an_event_that_waits(void)
   run(1000);
   CHECK(times(100) == 1);
 
-  post_event_handler_delayed(note, ID(101), 10);
+  post_event_sure_delayed(&s_later[0], note, ID(101), 10);
   s_refuse_next = true;
   run(1000);
   CHECK(times(101) == 1);
@@ -534,9 +635,12 @@ int main(void)
   one_posted_again_runs_once_with_the_last_argument();
   they_take_turns_with_new_work();
   a_stuck_appmain_stays_stuck();
-  it_needs_no_free_place_and_no_timer();
+  one_too_many_is_late_and_not_lost();
+  they_wait_for_the_queue_and_for_room_at_once();
+  a_poll_goes_on();
 #ifndef APP_BARE
   appmain_wakes_for_an_event_that_waits();
+  a_download_always_ends();
 #endif
   if (s_failures != 0) {
     printf("test_app_loop (%s): %d failed\n", BUILD_NAME, s_failures);

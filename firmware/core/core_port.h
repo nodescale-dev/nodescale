@@ -25,8 +25,14 @@ typedef void (*core_fn_t)(void *arg);
  *  @return false if the handler could not be queued. */
 bool core_post(core_fn_t fn, void *arg);
 
-/** Run @p fn(@p arg) in the application task after @p delay_ms. */
-void core_post_delayed(core_fn_t fn, void *arg, uint32_t delay_ms);
+/** Where the device keeps a delayed handler it has no room for yet: static and
+ *  zeroed, one for each handler core_post_delayed() is given. */
+typedef struct { uintptr_t of[6]; } core_place_t;
+
+/** Run @p fn(@p arg) in the application task after @p delay_ms: late when the
+ *  device is busy, but never lost. Posted again while it waits in @p place, it
+ *  runs once, with the last @p arg. */
+void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms);
 
 /** A 32-bit random number, good enough to spread nodes' timing apart. */
 uint32_t core_random32(void);

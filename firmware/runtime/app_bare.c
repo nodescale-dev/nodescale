@@ -38,8 +38,7 @@ static volatile uint32_t s_drops;  // lost since AppMain last reported
 // event waits for room in the ring.
 typedef struct {
   sl_sleeptimer_timer_handle_t handle;
-  AppEventHandler_t func;
-  void *arg;
+  AppEvent_t event;
   app_sure_t sure;
   volatile bool taken;
 } delayed_t;
@@ -172,8 +171,7 @@ void app_port_set_poll_period(uint32_t period_ms)
   }
 }
 
-// A place for a delayed event, or NULL.
-static delayed_t *take_place(AppEventHandler_t func, void *arg)
+void *app_port_take(void)
 {
   delayed_t *ctx = NULL;
   uint32_t pending = 1;
@@ -189,21 +187,22 @@ static delayed_t *take_place(AppEventHandler_t func, void *arg)
     }
   }
   CORE_EXIT_ATOMIC();
-  if (ctx == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: No free slots for delayed event\n");
-    return NULL;
+  if (ctx != NULL) {
+    app_delayed_pending(pending);
   }
-  app_delayed_pending(pending);
-  ctx->func = func;
-  ctx->arg = arg;
   return ctx;
+}
+
+void app_port_drop(void *room)
+{
+  ((delayed_t *)room)->taken = false;
 }
 
 // Its time has come: queue it, or have it wait where it is.
 static void deliver(delayed_t *ctx)
 {
-  if (!app_port_post(&(AppEvent_t){ .func = ctx->func, .arg = ctx->arg })) {
-    app_hold(&ctx->sure, ctx->func, ctx->arg);
+  if (!app_port_post(&ctx->event)) {
+    app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
   }
   ctx->taken = false;
 }
@@ -213,28 +212,17 @@ static void delayed_event_timer_callback(sl_sleeptimer_timer_handle_t *handle, v
 {
   (void)handle;
   deliver(data);
+  app_start_delayed();
 }
 
-bool app_port_post_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms)
 {
-  if (delay_ms == 0 && app_port_post(&(AppEvent_t){ .func = func, .arg = arg })) {
-    return true;
-  }
-  delayed_t *ctx = take_place(func, arg);
-  if (ctx == NULL) {
-    return false;
-  }
-  if (delay_ms == 0) {
-    deliver(ctx);
-    return true;
-  }
+  delayed_t *ctx = room;
+  ctx->event = *e;
   if (sl_sleeptimer_start_timer_ms(&ctx->handle, delay_ms, delayed_event_timer_callback,
                                    ctx, 0, 0) != SL_STATUS_OK) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to start delayed event timer\n");
-    ctx->taken = false;
-    return false;
+    deliver(ctx);   // early, not lost
   }
-  return true;
 }
 
 // Periodic timer callback - executes in the sleeptimer's interrupt

@@ -355,6 +355,12 @@ static void discover_retry(void *arg)
   }
 }
 
+static void retry_later(void)
+{
+  static app_sure_t s_later;
+  post_event_sure_delayed(&s_later, discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+}
+
 static void begin_discovery(bool all)
 {
   s_join = JOIN_DISCOVERING;
@@ -373,7 +379,7 @@ static void begin_discovery(bool all)
   unlock();
   if (err != OT_ERROR_NONE) {
     app_log_level(APP_LOG_LEVEL_WARNING, "Thread: discovery did not start (%d), retrying\n", (int)err);
-    post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+    retry_later();
   } else {
     app_log_info("Thread: scanning %s for \"%s\"\n", all ? "the band" : "channels 15, 20, 25", s_name);
   }
@@ -391,7 +397,7 @@ static void discover_done(void *arg)
     } else {
       app_log_info("Thread: \"%s\" not heard; scanning again in %lu s\n", s_name,
                    (unsigned long)(DISCOVER_RETRY_MS / 1000U));
-      post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+      retry_later();
     }
     return;
   }
@@ -422,7 +428,7 @@ static void discover_done(void *arg)
   unlock();
   if (err != OT_ERROR_NONE) {
     app_log_level(APP_LOG_LEVEL_ERROR, "Thread: cannot join \"%s\" (%d)\n", s_name, (int)err);
-    post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+    retry_later();
     return;
   }
   app_log_info("Thread: \"%s\" on channel %u, PAN 0x%04x, %d dBm; attaching\n", s_name,
@@ -625,9 +631,9 @@ static void cli_finish(void *arg)
   link_send();
 }
 
-// One timeout event for all the commands, so that a run of them holds one of
-// the runtime's delayed events and not one each: it goes on to the latest's.
+// One timeout event for all the commands: it goes on to the latest's.
 static bool s_cli_timing;
+static app_sure_t s_cli_later;
 
 static void cli_timeout(void *arg)
 {
@@ -639,7 +645,7 @@ static void cli_timeout(void *arg)
   uint64_t now = get_system_time_ms();
   if (now < s_cli.due_ms) {
     s_cli_timing = true;
-    post_event_handler_delayed(cli_timeout, NULL, (uint32_t)(s_cli.due_ms - now));
+    post_event_sure_delayed(&s_cli_later, cli_timeout, NULL, (uint32_t)(s_cli.due_ms - now));
     return;
   }
   cli_finish((void *)(uintptr_t)s_cli.seq);
@@ -672,7 +678,7 @@ static void handle_ot_cli(QCBORDecodeContext *args)
   unlock();
   if (!s_cli_timing) {
     s_cli_timing = true;
-    post_event_handler_delayed(cli_timeout, NULL, COPROC_LINK_OT_CLI_TIMEOUT_MS);
+    post_event_sure_delayed(&s_cli_later, cli_timeout, NULL, COPROC_LINK_OT_CLI_TIMEOUT_MS);
   }
 }
 
