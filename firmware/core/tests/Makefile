@@ -331,11 +331,11 @@ APP_LOOP_DEPS := test_app_loop.c ../../runtime/app.c ../../runtime/app.h ../../r
                  $(wildcard host/app_loop/*.h)
 APP_LOOP_INC  := -iquote host/app_loop -iquote host -iquote ../../runtime
 $(BUILD)/test_app_loop: $(APP_LOOP_DEPS) ../../runtime/app_rtos.c ../ota/tftp_get.c ../ota/tftp_get.h ../core_port.h $(LOG_SRC) | $(BUILD)
-	$(CC) $(CFLAGS) $(SAN) $(APP_LOOP_INC) -iquote .. -o $@ test_app_loop.c ../../runtime/app.c ../../runtime/app_rtos.c \
+	$(CC) $(CFLAGS) $(SAN) $(APP_LOOP_INC) -iquote .. -o $@ test_app_loop.c ../../runtime/app_rtos.c \
 	    ../ota/tftp_get.c $(LOG_SRC) host/core_log_host.c
 
 $(BUILD)/test_app_loop_bare: $(APP_LOOP_DEPS) ../../runtime/app_bare.c | $(BUILD)
-	$(CC) $(CFLAGS) -DAPP_BARE $(SAN) $(APP_LOOP_INC) -o $@ test_app_loop.c ../../runtime/app.c ../../runtime/app_bare.c
+	$(CC) $(CFLAGS) -DAPP_BARE $(SAN) $(APP_LOOP_INC) -o $@ test_app_loop.c ../../runtime/app_bare.c
 
 BLE_CORE_SRC := $(NODE)/ble_core.c ../coproc_link/coproc_link.c ../coproc_link/coproc_link_client.c $(LOG_SRC) \
                 host/core_log_host.c $(QCBOR_SRC)

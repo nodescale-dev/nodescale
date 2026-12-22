@@ -34,6 +34,8 @@
 #define BUILD_NAME "app_rtos"
 #endif
 
+#include "../../runtime/app.c"   // for its counts of the events queued and taken
+
 #define PLACES 16   // MAX_PENDING_DELAYED_EVENTS
 
 static int s_failures;
@@ -181,6 +183,7 @@ static struct {
   AppEvent_t item[32];
 } s_queue;
 static bool s_refuse_next;   // the next put finds the queue full, though AppMain has since emptied it
+static void unmasked(void);
 static void (*s_on_take)(void);   // once, as AppMain has taken an event and done nothing with it yet
 
 osMessageQueueId_t osMessageQueueNew(uint32_t msg_count, uint32_t msg_size, const osMessageQueueAttr_t *attr)
@@ -201,6 +204,7 @@ osStatus_t osMessageQueuePut(osMessageQueueId_t queue, const void *msg, uint8_t 
     return osErrorResource;
   }
   s_queue.item[(s_queue.head + s_queue.count++) % s_queue.cap] = *(const AppEvent_t *)msg;
+  unmasked();   // a task above the poster may run now, unless interrupts are masked
   return osOK;
 }
 
@@ -291,13 +295,20 @@ osStatus_t osTimerDelete(osTimerId_t timer)
 static int s_masked;                // critical sections open
 static void (*s_on_unmask)(void);   // as the outermost ends
 
+// Where another task or an interrupt may come.
+static void unmasked(void)
+{
+  if (s_masked == 0 && s_on_unmask != NULL) {
+    s_on_unmask();
+  }
+}
+
 void core_enter(void) { s_masked++; }
 void core_exit(void)
 {
   CHECK(s_masked > 0);
-  if (--s_masked == 0 && s_on_unmask != NULL) {
-    s_on_unmask();
-  }
+  s_masked--;
+  unmasked();
 }
 
 // ------------------------------------------------------------ the image
@@ -652,6 +663,34 @@ static void one_too_many_is_late_and_not_lost(void)
   CHECK(times(160) == 1);
 }
 
+// A delayed event is posted again, due now, as the first post has taken a room
+// for it: nothing is left to time, and the room is given back.
+static int s_unmasked;
+static void due_now(void)
+{
+  if (++s_unmasked == 2) {   // linked in, then the room taken
+    s_on_unmask = NULL;
+    post_event_sure(&s_later[0], note, ID(100));
+  }
+}
+
+static void a_room_with_nothing_to_time_is_given_back(void)
+{
+  s_nran = 0;
+  s_unmasked = 0;
+  s_on_unmask = due_now;
+  post_event_sure_delayed(&s_later[0], note, ID(101), 10);
+  CHECK(s_on_unmask == NULL);
+  run(1000);
+  CHECK(s_nran == 1 && s_ran[0] == 100);
+  for (int i = 0; i < PLACES; i++) {
+    post_event_sure_delayed(&s_later[i], note, ID(110 + i), i < PLACES - 1 ? 5000 : 1000);
+  }
+  run(1001);
+  CHECK(times(110 + PLACES - 1) == 1);   // the last has a room too
+  run(5000);
+}
+
 // All 16, and as many again, come while the queue is full: each waits for
 // the queue in the room it was timed in, and gives it to the next.
 static void they_wait_for_the_queue_and_for_room_at_once(void)
@@ -785,12 +824,34 @@ static void nothing_comes_before_one_that_waits(void)
   run(1000);
   CHECK(s_nran == 2 && s_ran[0] == 100 && s_ran[1] == 60);
 }
+
+// A task above the poster waits as soon as the queue is full: the event that
+// filled the queue is ahead of it.
+static void wait_once_full(void)
+{
+  if (s_queue.count == s_queue.cap) {
+    s_on_unmask = NULL;
+    post_event_sure(&s_place[0], note, ID(100));
+  }
+}
+
+static void one_that_waits_as_an_event_is_queued_comes_after_it(void)
+{
+  s_nran = 0;
+  s_on_unmask = wait_once_full;
+  int n = fill();
+  CHECK(s_on_unmask == NULL);
+  run(1000);
+  CHECK(s_nran == n + 1 && s_ran[n - 1] == n && s_ran[n] == 100);
+}
 #endif
 
 int main(void)
 {
   run(0);   // the queue is made as AppMain starts
   a_delayed_event_outlives_a_full_queue();
+  events_that_wait_keep_their_order();
+  g_queued = g_taken = UINT32_MAX - 5;   // the counts pass 32 bits as events wait
   events_that_wait_keep_their_order();
   one_posted_again_runs_once_with_the_last_argument();
   one_posted_again_with_room_runs_once();
@@ -802,12 +863,14 @@ int main(void)
   a_stuck_appmain_stays_stuck();
   one_too_many_is_late_and_not_lost();
   they_wait_for_the_queue_and_for_room_at_once();
+  a_room_with_nothing_to_time_is_given_back();
   a_poll_goes_on();
 #ifndef APP_BARE
   one_that_waits_again_leaves_the_queue_its_turn();
   one_that_waits_as_an_event_is_taken_keeps_its_turn();
   appmain_wakes_for_an_event_that_waits();
   nothing_comes_before_one_that_waits();
+  one_that_waits_as_an_event_is_queued_comes_after_it();
   a_download_always_ends();
 #endif
   if (s_failures != 0) {
