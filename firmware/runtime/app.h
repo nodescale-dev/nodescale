@@ -99,6 +99,7 @@ void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg);
  *       post_event_sure()'s. Posted again while it waits in @p place, it runs
  *       once, with the last @p arg and delay.
  * @note There is no cancelling it: a handler checks that it still applies.
+ * @note Not from an interrupt in app_rtos.c, whose timers do not start in one.
  */
 void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms);
 

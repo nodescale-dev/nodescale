@@ -25,7 +25,6 @@
 
 // The ring holds one fewer than its size.
 #define QUEUE_SIZE 16
-const uint32_t app_port_queue_events = QUEUE_SIZE - 1;
 #define MAX_PENDING_DELAYED_EVENTS 16
 #define MAX_PERIODIC_TIMERS 8
 
@@ -62,24 +61,20 @@ static uint32_t queue_depth(void)
   return (s_tail + QUEUE_SIZE - s_head) % QUEUE_SIZE;
 }
 
-bool app_port_post(const AppEvent_t *e)
+bool app_port_put(const AppEvent_t *e)
 {
-  bool ok;
-  CORE_DECLARE_IRQ_STATE;
-  CORE_ENTER_ATOMIC();
   uint32_t next = (s_tail + 1) % QUEUE_SIZE;
-  ok = (next != s_head);
-  if (ok) {
-    s_queue[s_tail] = *e;
-    s_tail = next;
+  if (next == s_head) {
+    return false;
   }
-  CORE_EXIT_ATOMIC();
-  return ok;
+  s_queue[s_tail] = *e;
+  s_tail = next;
+  return true;
 }
 
 bool post_event(const AppEvent_t *e)
 {
-  if (app_port_post(e)) {
+  if (app_queue(e)) {
     return true;
   }
   CORE_DECLARE_IRQ_STATE;
@@ -141,7 +136,7 @@ void app_main_start(uint32_t stack_bytes)
     uint32_t queue_count = queue_depth();
     AppEvent_t e;
     bool got = take(&e);
-    if (!got && !app_held()) {
+    if (!got) {
       app_loop_mark(APP_LOOP_WAIT, NULL);
       sleep_until_interrupt();
       queue_count = queue_depth();
@@ -151,7 +146,7 @@ void app_main_start(uint32_t stack_bytes)
     if (got || s_polling) {
       app_loop_pass(got ? &e : NULL, queue_count);
     }
-    app_run_held(!got, queue_count);
+    app_run_held(queue_count);
   }
 }
 
@@ -201,7 +196,7 @@ void app_port_drop(void *room)
 // Its time has come: queue it, or have it wait where it is.
 static void deliver(delayed_t *ctx)
 {
-  if (!app_port_post(&ctx->event)) {
+  if (!app_queue(&ctx->event)) {
     app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
   }
   ctx->taken = false;

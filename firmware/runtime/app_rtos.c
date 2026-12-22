@@ -15,7 +15,7 @@
 #include "sl_core.h"
 
 static osMessageQueueId_t g_evtq;
-const uint32_t app_port_queue_events = 10;
+#define QUEUE_EVENTS 10
 
 // How long the loop waits for an event while a loop poll is set, in kernel
 // ticks.
@@ -48,10 +48,10 @@ static void app_task(void *args)
     uint32_t queue_count = osMessageQueueGetCount(g_evtq);
 
     AppEvent_t e;
-    osStatus_t status = osMessageQueueGet(g_evtq, &e, NULL, app_held() ? 0 : g_loop_poll_ticks);
+    osStatus_t status = osMessageQueueGet(g_evtq, &e, NULL, g_loop_poll_ticks);
 
     app_loop_pass((status == osOK) ? &e : NULL, queue_count);
-    app_run_held(status != osOK, queue_count);
+    app_run_held(queue_count);
   }
 }
 
@@ -67,7 +67,7 @@ void app_port_set_poll_period(uint32_t period_ms)
 
 void app_main_start(uint32_t stack_bytes)
 {
-  g_evtq = osMessageQueueNew(app_port_queue_events, sizeof(AppEvent_t), NULL);
+  g_evtq = osMessageQueueNew(QUEUE_EVENTS, sizeof(AppEvent_t), NULL);
   assert(g_evtq != NULL);
   for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
     const osTimerAttr_t timer_attr = { .name = "DelayedEvent" };
@@ -87,14 +87,14 @@ void app_main_start(uint32_t stack_bytes)
   (void)id;  // assert() compiles out of release builds
 }
 
-bool app_port_post(const AppEvent_t *e)
+bool app_port_put(const AppEvent_t *e)
 {
   return osMessageQueuePut(g_evtq, e, 0, 0) == osOK;
 }
 
 bool post_event(const AppEvent_t *e)
 {
-  if (!app_port_post(e)) {
+  if (!app_queue(e)) {
     app_loop_dropped(1);
     return false;
   }
@@ -131,7 +131,7 @@ void app_port_drop(void *room)
 // Its time has come: queue it, or have it wait where it is.
 static void deliver(DelayedEventContext_t *ctx)
 {
-  if (!app_port_post(&ctx->event)) {
+  if (!app_queue(&ctx->event)) {
     app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
   }
   ctx->taken = false;

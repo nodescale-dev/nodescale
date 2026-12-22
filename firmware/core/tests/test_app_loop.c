@@ -181,6 +181,7 @@ static struct {
   AppEvent_t item[32];
 } s_queue;
 static bool s_refuse_next;   // the next put finds the queue full, though AppMain has since emptied it
+static void (*s_on_take)(void);   // once, as AppMain has taken an event and done nothing with it yet
 
 osMessageQueueId_t osMessageQueueNew(uint32_t msg_count, uint32_t msg_size, const osMessageQueueAttr_t *attr)
 {
@@ -207,15 +208,23 @@ osStatus_t osMessageQueueGet(osMessageQueueId_t queue, void *msg, uint8_t *prio,
 {
   (void)queue;
   (void)prio;
-  if (s_queue.count == 0 && timeout == 0) {
-    return osErrorResource;
-  }
+  uint64_t end = timeout == osWaitForever ? UINT64_MAX : s_now + timeout;
   while (s_queue.count == 0) {
-    idle();
+    if (end > s_until) {
+      idle();
+    } else if (!fire_next(end)) {
+      s_now = end;
+      return osErrorTimeout;
+    }
   }
   *(AppEvent_t *)msg = s_queue.item[s_queue.head];
   s_queue.head = (s_queue.head + 1) % s_queue.cap;
   s_queue.count--;
+  if (s_on_take != NULL) {
+    void (*then)(void) = s_on_take;
+    s_on_take = NULL;
+    then();
+  }
   return osOK;
 }
 
@@ -388,6 +397,72 @@ static void one_posted_again_runs_once_with_the_last_argument(void)
   CHECK(times(102) == 1);
 }
 
+// Posts again the event that waits, now that the queue has room.
+static void post_103(void *arg)
+{
+  (void)arg;
+  post_event_sure(&s_place[0], note, ID(103));
+}
+
+static void one_posted_again_with_room_runs_once(void)
+{
+  s_nran = 0;
+  CHECK(post_event_handler(post_103, NULL));
+  int n = fill();
+  post_event_sure(&s_place[0], note, ID(100));
+  run(1000);
+  CHECK(s_nran == n + 1 && s_ran[n] == 103);
+}
+
+// The last post says when, whatever the event waits for.
+static void one_posted_again_takes_the_last_delay(void)
+{
+  s_nran = 0;
+  (void)fill();
+  post_event_sure(&s_place[0], note, ID(100));
+  post_event_sure(&s_place[1], note, ID(101));
+  post_event_sure(&s_place[2], note, ID(102));
+  post_event_sure_delayed(&s_place[1], note, ID(103), 500);
+  post_event_sure_delayed(&s_place[2], note, ID(104), 500);
+  post_event_sure(&s_place[3], note, ID(105));
+  run(499);
+  CHECK(times(100) == 1 && times(105) == 1 && times(103) == 0 && times(104) == 0);
+  run(2);
+  CHECK(times(103) == 1 && times(104) == 1 && times(101) == 0 && times(102) == 0);
+
+  s_nran = 0;
+  for (int i = 0; i < PLACES; i++) {
+    post_event_sure_delayed(&s_later[i], note, ID(100 + i), 5000);
+  }
+  post_event_sure_delayed(&s_later[PLACES], note, ID(150), 9000);   // no room: it waits for one
+  post_event_sure(&s_later[PLACES], note, ID(151));
+  run(1);
+  CHECK(s_nran == 1 && s_ran[0] == 151);
+  run(10000);
+  CHECK(times(150) == 0 && s_nran == PLACES + 1);
+}
+
+// The loop's poll, after AppMain found the queue empty: fills it, and one waits.
+static int s_filled;
+static void poll_fills(void)
+{
+  if (s_filled == 0) {
+    s_filled = fill();
+    post_event_sure(&s_place[0], note, ID(100));
+  }
+}
+
+static void one_that_waits_from_an_empty_pass_keeps_its_turn(void)
+{
+  s_nran = 0;
+  s_filled = 0;
+  app_set_loop_poll(poll_fills, 10);
+  run(1000);
+  app_set_loop_poll(NULL, 0);
+  CHECK(s_filled > 0 && s_nran == s_filled + 1 && s_ran[s_nran - 1] == 100);
+  run(1000);
+}
+
 // New work: an event that posts the next, for a while.
 static int s_work;
 static void work(void *arg)
@@ -452,10 +527,28 @@ static void one_that_waits_again_leaves_the_queue_its_turn(void)
   s_again = 2;
   s_refuse_next = true;
   post_event_sure(&s_again_place, again, NULL);
-  s_queue.count = 0;   // the wake is taken: AppMain finds nothing
   run(1000);
   int n = s_nran - 2;
   CHECK(n >= 10 && s_ran[0] == 300 && s_ran[s_nran - 1] == 300);
+}
+#endif
+
+#ifndef APP_BARE
+// A task above AppMain fills the place of the event AppMain has just taken, and
+// one waits, before AppMain goes on.
+static void refill(void)
+{
+  CHECK(post_event_handler(note, ID(50)));
+  post_event_sure(&s_place[0], note, ID(100));
+}
+
+static void one_that_waits_as_an_event_is_taken_keeps_its_turn(void)
+{
+  s_nran = 0;
+  int n = fill();
+  s_on_take = refill;
+  run(1000);
+  CHECK(s_nran == n + 2 && s_ran[n] == 50 && s_ran[n + 1] == 100);
 }
 #endif
 
@@ -651,6 +744,9 @@ int main(void)
   a_delayed_event_outlives_a_full_queue();
   events_that_wait_keep_their_order();
   one_posted_again_runs_once_with_the_last_argument();
+  one_posted_again_with_room_runs_once();
+  one_posted_again_takes_the_last_delay();
+  one_that_waits_from_an_empty_pass_keeps_its_turn();
   new_work_runs_after_them_and_is_not_kept_out();
   one_that_waits_again_takes_a_new_turn();
   a_stuck_appmain_stays_stuck();
@@ -659,6 +755,7 @@ int main(void)
   a_poll_goes_on();
 #ifndef APP_BARE
   one_that_waits_again_leaves_the_queue_its_turn();
+  one_that_waits_as_an_event_is_taken_keeps_its_turn();
   appmain_wakes_for_an_event_that_waits();
   a_download_always_ends();
 #endif
