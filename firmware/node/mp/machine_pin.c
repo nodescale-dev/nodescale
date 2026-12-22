@@ -35,13 +35,17 @@ enum { IRQ_RISING = 1, IRQ_FALLING = 2 };
 
 #define PIN(idx, n, p, i)  [idx] = { { &machine_pin_type }, MP_QSTR_ ## n, gpioPort ## p, i, idx }
 
+// MACHINE_PINS gives each index from 0 to MACHINE_PIN_COUNT - 1 once: an
+// index given twice is an error here, and with as many entries as the count
+// and none past it, none is left out.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Woverride-init"
 static const machine_pin_obj_t s_pins[PIN_COUNT] = {
   MACHINE_PINS
 };
+#pragma GCC diagnostic pop
 #undef PIN
 
-// MACHINE_PINS gives each index from 0 to MACHINE_PIN_COUNT - 1 once: as many
-// entries as the count, and none past it, so none is left out or given twice.
 #define PIN(idx, n, p, i)  1
 _Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: not MACHINE_PIN_COUNT entries");
 #undef PIN
