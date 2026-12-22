@@ -466,7 +466,7 @@ static void case_no_scan_after(void)
   CHECK(s_discovers == 1 && !s_enabled);
 }
 
-// Scans that do not start, their retries lost too, are tried again at a slow pace.
+// Scans that do not start, their retries still to come, are tried again at a slow pace.
 static void case_scan_does_not_start(void)
 {
   s_discover_err = OT_ERROR_FAILED;
