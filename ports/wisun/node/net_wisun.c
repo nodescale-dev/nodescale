@@ -80,7 +80,6 @@ static void join_state_handle(void *arg);
 static void join_watchdog_timer_cb(void *arg);
 static void join_watchdog_fired(void *arg);
 static void join_watchdog_reconnect(void *arg);
-static void join_state_handle(void *arg);
 static uint32_t join_watchdog_compute_window_ms(uint32_t retry_count);
 static void join_watchdog_arm(void);
 
@@ -216,7 +215,7 @@ static void link_report(net_link_state_t state, bool rejoined)
 // the join watchdog stopped, and nothing else re-arms it: the node parks in
 // DISCONNECTED (the first rule above).
 // The queue drains in milliseconds unless AppMain is stuck, which its own
-// watchdog answers.
+// watchdog answers. Each refused try counts in `events` as a drop.
 #define POST_RETRY_MS 10U
 
 void net_wisun_post(core_fn_t fn, void *arg)
@@ -774,37 +773,31 @@ static void join_watchdog_fired(void *arg)
     // join_state_handle restarted the timer, so the progress is real and we must not
     // disconnect. Re-arm for whatever remains and bail.
     uint32_t idle_ms = osKernelGetTickCount() - s_last_join_progress_ms;
-    if (idle_ms < window_ms) {
+    sl_wisun_join_state_t now = SL_WISUN_JOIN_STATE_DISCONNECTED;
+    (void)sl_wisun_get_join_state(&now);
+    uint32_t request_age = s_cfg.gateway_request_age_ms != NULL ? s_cfg.gateway_request_age_ms() : UINT32_MAX;
+    switch (net_policy_watchdog_expiry(idle_ms, window_ms, (uint32_t)now, request_age)) {
+      case NET_WD_WAIT:
         osTimerStart(s_join_watchdog_timer, window_ms - idle_ms);
         return;
-    }
-
-    // The node is up, and the event that says so is behind this one, or the
-    // SDK had no room for it: act on it here, which stops the watchdog.
-    // Disconnecting would drop a mesh just joined.
-    sl_wisun_join_state_t now = SL_WISUN_JOIN_STATE_DISCONNECTED;
-    if (sl_wisun_get_join_state(&now) == SL_STATUS_OK &&
-        net_policy_watchdog_action(s_major_state, (uint32_t)now) == NET_WD_STOP) {
+      case NET_WD_UP:
+        // As its event would, which stops the watchdog.
         join_state_handle((void *)(uintptr_t)now);
         return;
-    }
-
-    // No major-state change all window -- but has the gateway been talking to
-    // us? An inbound request inside the window means our registration reached
-    // it and unicast works both ways: a routable CONFIGURE_ROUTING relay is
-    // carrying traffic, not stuck, and kicking it would drop its children every
-    // window. Hold, and watch another.
-    if (s_cfg.gateway_request_age_ms != NULL) {
-        uint32_t request_age = s_cfg.gateway_request_age_ms();
-        if (net_policy_watchdog_hold(window_ms, request_age)) {
-            app_log_level(APP_LOG_LEVEL_INFO,
-                "Join watchdog: no state progress for %lu s, but the gateway polled us %lu s ago "
-                "- holding, next window %lu s\n",
-                (unsigned long)(idle_ms / 1000U), (unsigned long)(request_age / 1000U),
-                (unsigned long)(window_ms / 1000U));
-            join_watchdog_arm();
-            return;
-        }
+      case NET_WD_HOLD:
+        // An inbound request inside the window means our registration reached
+        // the gateway and unicast works both ways: a routable CONFIGURE_ROUTING
+        // relay is carrying traffic, not stuck, and kicking it would drop its
+        // children every window. Watch another.
+        app_log_level(APP_LOG_LEVEL_INFO,
+            "Join watchdog: no state progress for %lu s, but the gateway polled us %lu s ago "
+            "- holding, next window %lu s\n",
+            (unsigned long)(idle_ms / 1000U), (unsigned long)(request_age / 1000U),
+            (unsigned long)(window_ms / 1000U));
+        join_watchdog_arm();
+        return;
+      case NET_WD_DISCONNECT:
+        break;
     }
 
     // Saturate the counter at SHIFT_CAP + 1 so it doesn't grow without bound

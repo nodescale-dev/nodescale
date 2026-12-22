@@ -123,19 +123,6 @@ static void test_watchdog_relay_walk(void)
   CHECK(arms_after_regression == 0, "relay walk: churn after the regression never re-arms, so one window bounds it");
 }
 
-// An expired watchdog asks the stack for its state (net_wisun.c's
-// join_watchdog_fired()): up stops it, whatever state was last handled, and
-// nothing else does.
-static void test_watchdog_expiry_when_up(void)
-{
-  for (uint32_t prev = 0; prev <= NET_JOIN_OPERATIONAL; prev++) {
-    CHECK(net_policy_watchdog_action(prev, NET_JOIN_OPERATIONAL) == NET_WD_STOP,
-          "Expiry: a node that is up is not disconnected, whatever was last handled");
-    CHECK(net_policy_watchdog_action(prev, NET_JOIN_DISCONNECTED) != NET_WD_STOP,
-          "Expiry: a node that is down is");
-  }
-}
-
 // A node that disconnects: OPERATIONAL, then DISCONNECTED, then silence.
 static void test_watchdog_disconnect_walk(void)
 {
@@ -208,6 +195,23 @@ static void test_watchdog_hold(void)
   CHECK(!net_policy_watchdog_hold(W, UINT32_MAX), "no request since boot (saturated age): kick");
 }
 
+// The expired watchdog's decision (net_wisun.c's join_watchdog_fired()).
+static void test_watchdog_expiry(void)
+{
+  const uint32_t W = 4U * 60U * 1000U;
+  static const struct { uint32_t idle; uint32_t state; uint32_t age; net_wd_expiry_t want; const char *name; } rows[] = {
+    { 4U * 60U * 1000U - 1U, NET_JOIN_DISCONNECTED,       UINT32_MAX, NET_WD_WAIT,       "expiry: progress since the timer was set: wait" },
+    { 4U * 60U * 1000U,      NET_JOIN_OPERATIONAL,        UINT32_MAX, NET_WD_UP,         "expiry: up, its event not handled yet: never disconnect" },
+    { 4U * 60U * 1000U,      NET_JOIN_OPERATIONAL,        0,          NET_WD_UP,         "expiry: up and polled: up, not a hold" },
+    { 4U * 60U * 1000U,      NET_JOIN_CONFIGURE_ROUTING,  1000,       NET_WD_HOLD,       "expiry: a relay the gateway polls: hold" },
+    { 4U * 60U * 1000U,      NET_JOIN_DAO,                UINT32_MAX, NET_WD_DISCONNECT, "expiry: a sub-state is not up: disconnect" },
+    { 4U * 60U * 1000U,      NET_JOIN_DISCONNECTED,       UINT32_MAX, NET_WD_DISCONNECT, "expiry: down and silent: disconnect" },
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    CHECK(net_policy_watchdog_expiry(rows[i].idle, W, rows[i].state, rows[i].age) == rows[i].want, rows[i].name);
+  }
+}
+
 // --- registration gate ----------------------------------------------------------
 
 static void test_may_register(void)
@@ -235,10 +239,10 @@ int main(void)
   test_watchdog_action();
   test_watchdog_relay_walk();
   test_watchdog_disconnect_walk();
-  test_watchdog_expiry_when_up();
   test_should_escalate();
   test_escalate_after_s();
   test_watchdog_hold();
+  test_watchdog_expiry();
   test_may_register();
 
   printf("%s: %d checks, %d failed\n", g_failed ? "FAIL" : "PASS", g_ran, g_failed);

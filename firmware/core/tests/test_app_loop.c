@@ -444,6 +444,21 @@ static void one_that_waits_again_takes_a_new_turn(void)
   }
 }
 
+#ifndef APP_BARE
+// The same when AppMain found the queue empty as the first ran.
+static void one_that_waits_again_leaves_the_queue_its_turn(void)
+{
+  s_nran = 0;
+  s_again = 2;
+  s_refuse_next = true;
+  post_event_sure(&s_again_place, again, NULL);
+  s_queue.count = 0;   // the wake is taken: AppMain finds nothing
+  run(1000);
+  int n = s_nran - 2;
+  CHECK(n >= 10 && s_ran[0] == 300 && s_ran[s_nran - 1] == 300);
+}
+#endif
+
 static int s_fed;
 static void feed(void *arg)
 {
@@ -643,6 +658,7 @@ int main(void)
   they_wait_for_the_queue_and_for_room_at_once();
   a_poll_goes_on();
 #ifndef APP_BARE
+  one_that_waits_again_leaves_the_queue_its_turn();
   appmain_wakes_for_an_event_that_waits();
   a_download_always_ends();
 #endif
