@@ -12,11 +12,12 @@
 // The core asks (a look, every two seconds: here, each run of its periodic
 // event) while the link is up and a listen is wanted or runs, or a listen or a
 // stop had an answer other than OK and no look has been answered since, and at
-// no other time. Every other answer (a refusal, the client's own E_TIMEOUT, E_STATE and
-// E_NO_SPACE, a stale answer from before a new session) changes nothing until
-// the next look, a new session clears it, and the core never sends a listen by
-// itself: the application asks again. The release stops a listen that may run,
-// and a look that sees one run with nothing wanting it sends the stop again.
+// no other time. Every other answer (a refusal, the client's own E_TIMEOUT,
+// E_STATE and E_NO_SPACE, a stale answer from before a new session) changes
+// nothing until the next look, a new session clears it, and the core never
+// sends a listen by itself: the application asks again. The release stops a
+// listen that may run, and a look that sees one run with nothing wanting it
+// sends the stop again.
 //
 // The fake coprocessor does what the real one does (svc_ble.c): its E_STATE to
 // a listen drops the listen it ran, a scanner that does not start again for a

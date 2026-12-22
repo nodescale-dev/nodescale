@@ -12,7 +12,10 @@ import bthome
 
 NAN = float("nan")
 BATT_NONE = 255     # blesns.BLESNS_BATT_NONE: the sensor sends no battery level
-AGE_MAX = 250       # sens_age's cap, in seconds
+# The most sens_age (a uint8) holds, in seconds, and so the longest timeout
+# select() keeps a sensor for: sens_timeout's spec stops a write above it, and a
+# larger one is taken as this.
+AGE_MAX = 250
 
 # The most sensors seen holds: twice the six blesns reports, so overflow still
 # shows, and the table stays small on the node.
@@ -88,20 +91,21 @@ def heard(seen, reports, now_ms, thresh_dbm, cap=SEEN_MAX):
 
 
 def age_s(now_ms, heard_ms, step_s):
-    """Seconds since heard_ms, down to a multiple of step_s, at most AGE_MAX."""
+    """Seconds since heard_ms, down to a multiple of step_s."""
     s = ticks_diff(now_ms, heard_ms) // 1000
-    return min(AGE_MAX, s - s % step_s)
+    return s - s % step_s
 
 
 def select(seen, now_ms, timeout_s, max_sensors, step_s):
-    """Drop sensors not heard for timeout_s, and choose what to report.
+    """Drop sensors not heard for timeout_s (at most AGE_MAX), and choose what
+    to report.
 
     Returns (columns, overflow): the strongest max_sensors sensors, ordered
     by address so each keeps its place in the set's arrays while the same
     ones stay in range, as the tuple (addrs, temps, hums, batts, volts,
     rssis, ages) of lists; and whether more were in range than the set holds.
     """
-    limit = timeout_s * 1000
+    limit = min(timeout_s, AGE_MAX) * 1000
     for mac in [m for m, e in seen.items() if ticks_diff(now_ms, e[HEARD]) > limit]:
         del seen[mac]
     ranked = sorted(seen.items(), key=lambda kv: -kv[1][RSSI])

@@ -1,0 +1,1 @@
+The reference application's `blesens.py` sends a BLE listen or stop again every 2 seconds after a call that raised, until one returns: such a call may never have reached the core, which then kept the old listen.

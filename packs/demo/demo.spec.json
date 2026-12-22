@@ -43,7 +43,7 @@
       },
       "props": {
         "1":  {"label": "Listen for BLE sensors", "kind": "setting", "writable": true, "enum": {"0": "Off", "1": "On"}},
-        "2":  {"label": "Sensor timeout", "unit": "s", "min": 10, "max": 3600, "kind": "setting", "writable": true},
+        "2":  {"label": "Sensor timeout", "unit": "s", "min": 10, "max": 250, "kind": "setting", "writable": true},
         "3":  {"label": "Minimum sensor signal", "unit": "dBm", "min": -120, "max": 0, "kind": "setting", "writable": true},
         "8":  {"label": "Sensors reported", "kind": "counter"},
         "12": {"label": "Alarm", "kind": "alarm_state", "enum": {"0": "Normal", "1": "Alarm", "2": "Unknown", "3": "Returned to normal"}},

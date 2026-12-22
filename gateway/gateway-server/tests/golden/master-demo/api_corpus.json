@@ -38494,7 +38494,7 @@
               },
               {
                 "access": "read_write_nv",
-                "description": "Seconds not heard before a sensor is dropped",
+                "description": "Seconds not heard before a sensor is dropped (at most 250)",
                 "hints": {
                   "bits": null,
                   "commission": null,
@@ -38503,7 +38503,7 @@
                   "help": null,
                   "kind": "setting",
                   "label": "Sensor timeout",
-                  "max": 3600.0,
+                  "max": 250.0,
                   "min": 10.0,
                   "unit": "s",
                   "writable": true
@@ -38785,7 +38785,7 @@
               },
               {
                 "access": "read",
-                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most 250)",
+                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most sens_timeout)",
                 "hints": {
                   "bits": null,
                   "commission": null,
@@ -43958,7 +43958,7 @@
               },
               {
                 "access": "read_write_nv",
-                "description": "Seconds not heard before a sensor is dropped",
+                "description": "Seconds not heard before a sensor is dropped (at most 250)",
                 "hints": {
                   "bits": null,
                   "commission": null,
@@ -43967,7 +43967,7 @@
                   "help": null,
                   "kind": "setting",
                   "label": "Sensor timeout",
-                  "max": 3600.0,
+                  "max": 250.0,
                   "min": 10.0,
                   "unit": "s",
                   "writable": true
@@ -44249,7 +44249,7 @@
               },
               {
                 "access": "read",
-                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most 250)",
+                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most sens_timeout)",
                 "hints": {
                   "bits": null,
                   "commission": null,

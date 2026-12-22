@@ -29,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from src.core.alarms.catalog import AlarmCatalogEntry
-from src.core.alarms.learned_alarms import bit_tiers
+from src.core.alarms.learned_alarms import APP_ALARM_TYPE, bit_tiers
 from src.mesh.compiled_specs import fragment_set_hints
 from src.mesh.features_desc import BLESNS_ALARM_ENUM, DEMO_FRAGMENT, ENVSNS_ALARM_ENUM
 
@@ -67,11 +67,15 @@ def envsns_alarm_catalog() -> AlarmCatalogEntry:
     )
 
 
-#: blesns alarm bit -> type. Both are the node's BLE sensor listener: one that
-#: does not answer, and more sensors in range than the set reports.
+#: blesns alarm bit -> type. A listener that does not answer is a failed
+#: sensor. More sensors in range than the set reports is no fault: nothing
+#: needs service, and it clears once fewer are in range. It is the application's
+#: own condition, which the core's vocabulary names ``app_alarm`` (the type a
+#: learned set's alarms carry, labelled by their spec's alarm block, as this
+#: catalog's messages and severities are).
 BLESNS_ALARM_TYPE_MAP: dict[int, str] = {
-    0: "sensor_failure",  # BLESNS_ALM_LISTEN_FAULT — the coprocessor's listener does not answer
-    1: "sensor_failure",  # BLESNS_ALM_OVERFLOW     — more sensors in range than reported
+    0: "sensor_failure",  # BLESNS_ALM_LISTEN_FAULT: the coprocessor's listener does not answer
+    1: APP_ALARM_TYPE,  # BLESNS_ALM_OVERFLOW: more sensors in range than reported
 }
 
 

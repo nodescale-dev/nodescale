@@ -1566,13 +1566,16 @@ several).
   failures, a full request table or a link suspended for the coprocessor's bootloader. A listen
   or a stop that fails keeps the looks going, wanted or not, until one is answered, so a listen
   applied with its answer lost and a stop lost after it still end with the look seeing the
-  listen run and stopping it. A listen while the link is down raises `OSError` (`EIO`) and is
-  not held; a stop then returns without an error. An application that wants a listen keeps it
-  by comparing `listening()` with what it wants and sending the listen, or the stop, again while
+  listen run and stopping it. A call that never reaches the core (its event queue full) raises
+  `OSError` (`EIO`) too and changes nothing there: no look follows it, and the core holds the
+  listen it held before. A listen while the link is down raises `OSError` (`EIO`) and is not
+  held; a stop then returns without an error. An application that wants a listen keeps it by
+  comparing `listening()` with what it wants and sending the listen, or the stop, again while
   they differ, and once whenever what it wants changes, even while they agree: `listening()` may
   still show a listen whose stop never landed, which a look stops unless a listen is wanted, and
-  a refused listen stays wanted, and looked for, until a stop. A duplicate is harmless, and
-  `blesens.py` is the example. When the VM restarts, the core sends the stop if a listen may
+  a refused listen stays wanted, and looked for, until a stop. A call that raises is sent again
+  a few seconds later until one returns, since it may not have reached the core. A duplicate is
+  harmless, and `blesens.py` is the example. When the VM restarts, the core sends the stop if a listen may
   run, and while a look sees a listen run that no application wants, it sends the stop again.
 - `envsensor` (the `envsensor` role: `envsns`, `tagctl` and `blesns`) reports the strongest tags in range
   in `tagctl` while the gateway has `scan_en` set (`tags.py`, `tagsel.py`), and advertises its

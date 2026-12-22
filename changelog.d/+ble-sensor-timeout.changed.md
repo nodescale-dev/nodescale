@@ -1,0 +1,1 @@
+The BLE sensor timeout (`sens_timeout`) of the reference application's `blesns` set goes to 250 seconds at most, down from 3600, so a sensor's age (`sens_age`, which stops at 250) is never shown as less than it is. A node that holds a longer timeout drops a sensor after 250 seconds.

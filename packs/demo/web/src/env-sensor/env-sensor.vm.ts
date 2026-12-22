@@ -219,7 +219,7 @@ const LOW_BATTERY_PCT = 20
 function toHeard(ageS: number | null | undefined): string {
   if (!isFiniteNumber(ageS)) return DASH
   if (ageS < 10) return 'Just now'
-  // The node caps the age at 250 s.
+  // The node drops a sensor once its age passes sens_timeout, at most 250 s.
   if (ageS < 60) return `${ageS} s ago`
   return `${Math.floor(ageS / 60)} min ago`
 }
