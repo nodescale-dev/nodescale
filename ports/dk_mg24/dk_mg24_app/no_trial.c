@@ -41,6 +41,11 @@ bool fw_trial_port_keeps_armed(float armed)
   return false;
 }
 
+bool fw_trial_port_drop_owed(void)
+{
+  return false;
+}
+
 void fw_trial_port_show(void)
 {
   printf("\r\ntrial: none (this kit applies no core)");

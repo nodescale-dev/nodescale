@@ -37,6 +37,9 @@ bool fw_trial_port_owns_goal(float goal);
  */
 bool fw_trial_port_keeps_armed(float armed);
 
+/** True while a staged record the trial has to delete is still in NVM: the slot restores none until then. */
+bool fw_trial_port_drop_owed(void);
+
 /** mfota's line: "trial: <state>, v<new> (previous v<prev>), boot <n>, <n> fetches". */
 void fw_trial_port_show(void);
 

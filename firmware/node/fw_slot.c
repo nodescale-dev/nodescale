@@ -28,6 +28,7 @@
 #include "em_msc.h"
 #else
 #include "app_area.h"
+#include "bundle_mgr.h"
 #include "bundle_z.h"
 #include "core_delta.h"
 #include "core_z.h"
@@ -1398,6 +1399,11 @@ bool fw_slot_committing(void)
   return s_committing;
 }
 
+bool fw_slot_rebooting(void)
+{
+  return s_reboot_ms != 0;
+}
+
 #if !defined(FW_SLOT_RAW_BASE)
 // A delta names its base by the start of that bundle's SHA-256, which the
 // running bundle reports as app.hash, 16 lowercase hex digits (the gateway
@@ -1553,6 +1559,9 @@ static void check_step(void *arg)
           s_expand.why = NULL;
           if (src == NULL || !bundle_z_parse(src + s_write_base, s_check.size, &z)) {
             s_expand.why = "not a bundle in transit this core expands";
+          } else if (z.method == BUNDLE_Z_DELTA && bundle_mgr_trial()) {
+            // The image is the trial's bundle, app.hash still the one before it.
+            s_expand.why = "a bundle is on trial, so app.hash is not the image's";
           } else if (z.method == BUNDLE_Z_DELTA && !runs_base(&z)) {
             s_expand.why = "the running bundle is not the delta's base";
           } else if (z.size > s_write_base) {
@@ -1876,7 +1885,16 @@ void fw_slot_restore_staged(void)
   if (!read_record(&rec) ||
       (fw_target_find((fw_image_target_t)rec.target) == NULL && rec.target != FW_IMAGE_APP &&
        rec.target != FW_IMAGE_CORE_D)) {
-    fw_slot_forget_staged();
+    fw_slot_forget_staged();   // the trial's too: its drop finds none left, where it could not read this one
+    return;
+  }
+  if (fw_trial_port_drop_owed()) {
+    // The trial deletes this record as soon as NV lets it. Checked now, it
+    // would arm the image of a commit taken back, which nothing then disarms
+    // and which holds the slot from the revert's fetch. fw_slot_poll() asks
+    // again: a drop that lands ends that, one given up leaves the record to
+    // be restored.
+    s_restore_again = true;
     return;
   }
   // A fed chip's version is not known this early (the link's hello), so its

@@ -271,3 +271,8 @@ bool fw_trial_port_keeps_armed(float armed)
 {
   return fw_trial_keeps_armed(&s_trial, armed);
 }
+
+bool fw_trial_port_drop_owed(void)
+{
+  return s_trial.drop_staged;
+}

@@ -22,6 +22,7 @@
 
 #include "app.h"
 #include "cli.h"
+#include "cli_policy.h"
 #include "cmsis_os2.h"
 #include "console.h"
 #include "coproc_link_client.h"
@@ -49,6 +50,7 @@ static int s_checks;
 // ------------------------------------------------------------------ stubs
 
 static int s_ran;
+static int s_vm_posts;   // lines handed to the VM as an application's command
 static int s_argc;   // the last run's words, as cli.c split them
 
 static void stub_command(int argc, char *argv[])
@@ -112,7 +114,7 @@ bool coproc_link_client_up(void) { return false; }
 const coproc_link_peer_t *coproc_link_client_peer(void) { return NULL; }
 void coproc_link_client_clear_loop_max(void) {}
 void vm_status(vm_status_t *out) { memset(out, 0, sizeof *out); }
-bool vm_post_cli(uint8_t slot, uint32_t seq, const char *line) { (void)slot; (void)seq; (void)line; return false; }
+bool vm_post_cli(uint8_t slot, uint32_t seq, const char *line) { (void)slot; (void)seq; (void)line; s_vm_posts++; return true; }
 
 // ------------------------------------------------------------------ the test
 
@@ -124,6 +126,19 @@ int main(void)
     return 2;
   }
   cli_init();
+  // An application's command of a name the core has on other boards, before the
+  // stubs take the name: the gateway's `cmd` runs it on a dev build only.
+  char reply[128];
+  CHECK(cli_py_register("radio", "an application's") >= 0, "the name is free");
+  s_vm_posts = 0;
+  (void)cli_exec_capture("radio", reply, sizeof reply);
+#if defined(NODESCALE_SECURE_BUILD)
+  CHECK(s_vm_posts == 0, "a secure build runs no application's command over the mesh");
+  CHECK(strcmp(reply, CLI_POLICY_REFUSAL) == 0, "it is refused: %s", reply);
+#else
+  CHECK(s_vm_posts == 1, "a dev build runs an application's command over the mesh");
+#endif
+  cli_py_clear();
   // Each vector's command, once.
   static char names[MAX_COMMANDS][CLI_NAME_MAX];
   int n_names = 0;

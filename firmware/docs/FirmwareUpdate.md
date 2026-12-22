@@ -195,10 +195,10 @@ policy is `core/ota/fw_trial.c`, pure and host-tested; the port's half is
   named in one table. A drop that fails (an NV read or the delete) holds the save, and the tick
   runs the same steps again; the drop deletes the record only while it is still the commit's (a
   core image of that version, with nothing staged since the boot), and otherwise gives up and
-  keeps it, as does a commit or a confirm made meanwhile. A drop that lands once the boot's
-  restore is checking the record, or later, leaves that image armed (one that lands while the restore
-  waits to check it again leaves nothing to arm), and one that never lands holds the trial
-  before its window: a known limit, which needs NV reads or deletes failing for seconds. A goal that still names that core downloads and arms it again while the
+  keeps it, as does a commit or a confirm made meanwhile. The boot's
+  restore waits while a drop is owed, so a late one leaves nothing armed. One that never lands holds
+  the trial before its window: a known limit, which needs an NV that takes no delete, and such an NV
+  would not take the trial's record either. A goal that still names that core downloads and arms it again while the
   core is on trial, and the gateway's commit of it installs it on trial against the last confirmed
   core. If the revert starts first (the window passes, or a reset takes the bad core past its
   boots), that image blocks the revert's fetches as any image the gateway armed does, until the
@@ -850,7 +850,8 @@ The node places and checks the `.fpd` as a `.fpz`, as target 5, and patches in t
 steps: `bundle_z.c` walks the image's ROMFS records for the base's pieces, read in place, and
 rebuilds the bundle from the slot's start, its CRC-32 checked against the header's and then its
 SHA-256 as for any bundle. A delta whose header names a base other than the bundle `app.hash`
-reports (refused before its expansion erases a page), whose base is not the image (another bundle
+reports, or any delta while a bundle is on trial, when `app.hash` still names the one before it
+(both refused before the expansion erases a page), whose base is not the image (another bundle
 runs, none does, or its length is not the header's), or whose bundle's CRC-32 fails, does not stage, and the goal
 fetches the `.fpz` at once, in the same attempt, then the `.sfpk` and the `.fpk` as above. One the gateway does
 not have (no copy of that base, or not worth sending) costs one request. The base's table (512 B)
@@ -993,9 +994,14 @@ scheduled) is answered as refused, with the image still written, and the host ma
 
 | Target | `fg_commit` |
 |---|---|
-| Core image | `fw_slot_commit_if_armed()`, then answered: the commit runs from AppMain's queue after the answer, and the node reboots and installs (§2.2); refused (the queue full), answered as refused, with the image still armed and the session open for another `fg_commit` |
+| Core image | `fw_slot_commit_if_armed()`, answered once the commit has run from AppMain's queue: success when its reboot is set, 0.2 s or more ahead, after which the node reboots and installs (§2.2); `FLASH` (5) when it failed, and no reboot follows. The queue full: `REFUSED`, with the image still armed and the session open for another `fg_commit` |
 | Coprocessor image | `ota_mgr_apply_coproc()`: the DFU of §3 from the staged image, with no goal, three attempts five seconds apart, then answered |
 | Bundle | `bundle_mgr_install_staged()`: the check, install and trial of §4.3, then answered |
+
+`REFUSED` (1) from a core's `fg_commit` means that the node could not start the commit now: a host
+sends it again, a few times at most. (A coprocessor image's or a bundle's says so too, and also when
+nothing matching is staged.) Any other status is final for the session: `ARGS` (3) for a version other
+than `fg_init`'s, `STATE` (2) when nothing is armed for it any more.
 
 **A local update retires the goal it differs from.** For firmware, `drop_stale_goal()` (§1) does
 it once the new version runs; for a bundle, `bundle_mgr.c` drops an `app.set` naming another

@@ -45,6 +45,10 @@ bool fw_slot_commit_if_armed(float version);
 /** A core delta's commit is rebuilding and checking the GBL: the goals wait. */
 bool fw_slot_committing(void);
 
+/** The commit under way is done but for its reboot, which follows within a
+ *  second or two. fw_slot_committing() ending without it: the commit failed. */
+bool fw_slot_rebooting(void);
+
 /** Whether the core goal @p version is to be fetched whole: its core delta
  *  failed, or the last try of one ended in a reset (a fault, the watchdog, a
  *  power cut), which the record in NV says across the reboot. */

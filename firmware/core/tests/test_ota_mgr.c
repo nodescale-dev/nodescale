@@ -64,7 +64,8 @@ void fw_slot_claim_commit_reset(void) {}
 uint32_t fw_slot_staged_image_id(void) { return 0; }
 fw_image_target_t fw_slot_staged_target(void) { return (fw_image_target_t)0; }
 float fw_slot_staged_version(void) { return 0.0f; }
-bool fw_slot_drop_staged(float version) { (void)version; return true; }  // nothing staged to drop
+static bool s_drop_fails;
+bool fw_slot_drop_staged(float version) { (void)version; return !s_drop_fails; }
 void fw_slot_get_stats(fw_slot_stats_t *out) { memset(out, 0, sizeof *out); }
 
 // Nothing else runs: no DFU, no multicast; a fetch only where a case knows a
@@ -439,6 +440,16 @@ int main(void)
     s_trial_writes_fail = false;
     CHECK(fw_trial_port_committing(OLD) && (s_trial_rec.from_boots & ~FW_TRIAL_COMMIT_MARK) == 1);
   }
+  // A boot whose drop fails says so to the slot's restore, until the tick's lands.
+  s_trial_rec.from_boots = FW_TRIAL_MAX_INSTALLS;
+  s_drop_fails = true;
+  fw_trial_port_init();
+  CHECK(fw_trial_port_drop_owed());
+  s_tick(NULL);
+  CHECK(fw_trial_port_drop_owed());
+  s_drop_fails = false;
+  s_tick(NULL);
+  CHECK(!fw_trial_port_drop_owed());
   // Given up, the node reports the revert pending, and the previous core armed
   // again by other means follows the goal.
   s_trial_rec.from_boots = FW_TRIAL_MAX_INSTALLS;

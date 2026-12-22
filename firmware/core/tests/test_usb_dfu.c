@@ -8,8 +8,9 @@
 // A core image's commit is an event on AppMain's queue (fw_slot.c), which can
 // be full. A commit refused for that is answered as refused, with the image
 // still armed and the session still open, and a second fg_commit then commits
-// it; an accepted commit is answered before its event runs, since that event
-// leads to the node's reboot.
+// it; an accepted commit is answered once its event has set the reboot, before
+// that reboot, or once it has failed. Each other refusal has a status of its
+// own, so a host that sends a refused commit again never repeats a final one.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,7 +43,7 @@ static int s_failures;
     }                                                                   \
   } while (0)
 
-enum { ST_OK = 0, ST_REFUSED = 1, ST_STATE = 2 };   // usb_dfu.c's status_t
+enum { ST_OK = 0, ST_REFUSED = 1, ST_STATE = 2, ST_ARGS = 3, ST_FLASH = 5 };   // usb_dfu.c's status_t
 
 // ------------------------------------------------------- AppMain's queue
 
@@ -82,13 +83,25 @@ uint64_t get_system_time_ms(void)
 
 static float s_armed;              // fw_slot.c's armed version
 static fw_slot_check_done_fn s_check_done;
-static int s_commits_run;          // commit events AppMain ran: each reboots the node
+static int s_commits_run;          // commit events AppMain ran that set the reboot
+static bool s_committing;          // from an accepted commit to its reboot or its failure
+static bool s_commit_fails;        // the bootloader does not take the image
+static bool s_reboot_due;
+static bool s_rebooted;            // the port is gone
 
 static void commit_event(void *arg)
 {
   (void)arg;
+  if (s_commit_fails) {
+    s_committing = false;
+    return;
+  }
   s_commits_run++;
+  s_reboot_due = true;
 }
+
+bool fw_slot_committing(void) { return s_committing; }
+bool fw_slot_rebooting(void) { return s_reboot_due; }
 
 // As fw_slot.c's: the commit is an event, and a full queue leaves the image armed.
 bool fw_slot_commit_if_armed(float version)
@@ -100,6 +113,7 @@ bool fw_slot_commit_if_armed(float version)
     return false;
   }
   s_armed = 0.0f;
+  s_committing = true;
   return true;
 }
 
@@ -172,7 +186,7 @@ int console_dfu_getc(void)
 
 void console_write_raw(const void *buf, size_t len)
 {
-  if (s_commits_run > 0) {
+  if (s_rebooted) {
     s_replies_after_reboot++;   // on the node the port is gone by now
   }
   if (len > sizeof s_out - s_out_len) {
@@ -271,7 +285,14 @@ static int64_t ask(const char *cmd, int64_t a, double version, int64_t target, c
   usb_dfu_poll();
   int64_t status = reply();
   run_queue();
-  return status >= 0 ? status : reply();
+  if (status < 0) {
+    status = reply();
+  }
+  if (status < 0) {
+    usb_dfu_poll();   // a commit's answer follows its event
+    status = reply();
+  }
+  return status;
 }
 
 static void start_session(void)
@@ -313,27 +334,36 @@ static void a_commit_the_queue_refuses_is_answered_refused_and_can_be_sent_again
   s_queue_full = false;
   send_cmd("fg_commit", 0, 2.5, 0, NULL, 0);
   usb_dfu_poll();
-  CHECK(reply() == ST_OK);
-  CHECK(s_commits_run == 0);   // answered before the commit runs
+  usb_dfu_poll();
+  CHECK(reply() == -1 && s_commits_run == 0);   // not answered before the commit has run
   run_queue();
   CHECK(s_commits_run == 1);
-  CHECK(s_replies_after_reboot == 0);
+  usb_dfu_poll();
+  CHECK(reply() == ST_OK);
+  s_rebooted = true;
   usb_dfu_poll();
   CHECK(s_cli_owns);           // the session ended: done
+  CHECK(s_replies_after_reboot == 0);
 }
 
-static void a_commit_of_another_version_is_refused_and_the_session_stays(void)
+// A node fresh from the last test's reboot, whatever that test left.
+static void fresh_node(void)
 {
-  // A node fresh from the last test's reboot, whatever that test left.
   s_commits_run = 0;
+  s_committing = s_commit_fails = s_reboot_due = s_rebooted = false;
   s_queue_full = false;
   s_queued = 0;
   s_armed = 0.0f;
   s_check_done = NULL;
   s_in_len = s_in_pos = 0;
   s_out_pos = s_out_len;
+}
+
+static void a_commit_of_another_version_is_refused_and_the_session_stays(void)
+{
+  fresh_node();
   arm_core_image(2.6f);
-  CHECK(ask("fg_commit", 0, 2.7, 0, NULL, 0) == ST_REFUSED);
+  CHECK(ask("fg_commit", 0, 2.7, 0, NULL, 0) == ST_ARGS);
   usb_dfu_poll();
   CHECK(!s_cli_owns);
   CHECK(ask("fg_commit", 0, 2.6, 0, NULL, 0) == ST_OK);
@@ -342,12 +372,59 @@ static void a_commit_of_another_version_is_refused_and_the_session_stays(void)
   CHECK(s_cli_owns);
 }
 
+// The bootloader does not take the image: the host is told, and not left
+// waiting for a reboot that never comes. A command sent meanwhile is answered
+// after it.
+static void a_commit_that_fails_is_answered_as_failed(void)
+{
+  fresh_node();
+  arm_core_image(2.8f);
+  s_commit_fails = true;
+  send_cmd("fg_commit", 0, 2.8, 0, NULL, 0);
+  s_slot--;   // both commands under one slot number, so reply() takes either's answer
+  send_cmd("fg_commit", 0, 2.8, 0, NULL, 0);
+  usb_dfu_poll();
+  CHECK(reply() == -1);
+  run_queue();
+  usb_dfu_poll();
+  CHECK(reply() == ST_FLASH);
+  CHECK(!s_cli_owns && s_commits_run == 0);
+  usb_dfu_poll();
+  CHECK(reply() == ST_STATE);
+}
+
+// The armed image went (the goal moved on): sending the commit again cannot help.
+static void a_commit_of_an_image_gone_is_no_refusal_to_retry(void)
+{
+  fresh_node();
+  arm_core_image(2.9f);
+  s_armed = 0.0f;
+  CHECK(ask("fg_commit", 0, 2.9, 0, NULL, 0) == ST_STATE);
+  CHECK(s_commits_run == 0);
+}
+
+// A commit accepted as the session's cap comes is answered all the same.
+static void a_commit_at_the_cap_is_answered(void)
+{
+  fresh_node();
+  arm_core_image(3.1f);
+  send_cmd("fg_commit", 0, 3.1, 0, NULL, 0);
+  usb_dfu_poll();
+  s_now_ms += 600000;
+  run_queue();
+  usb_dfu_poll();
+  CHECK(reply() == ST_OK && s_commits_run == 1);
+}
+
 int main(void)
 {
   usb_dfu_init(NULL);
   CHECK(s_cmd_dfu != NULL);
   a_commit_the_queue_refuses_is_answered_refused_and_can_be_sent_again();
   a_commit_of_another_version_is_refused_and_the_session_stays();
+  a_commit_that_fails_is_answered_as_failed();
+  a_commit_of_an_image_gone_is_no_refusal_to_retry();
+  a_commit_at_the_cap_is_answered();
   if (s_failures != 0) {
     printf("test_usb_dfu: %d failure(s)\n", s_failures);
     return 1;

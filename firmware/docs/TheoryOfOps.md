@@ -154,7 +154,7 @@ ports/
   wp2/wp2_fg25_hat_relay/  the HAT FG25 as a relay from the Pi to its MG24, while it is converted
   dk_fg25/dk_fg25_app/  dk_mg24/dk_mg24_app/   the node on the two dev kits
   wisun/node/            core/net_port.h on Wi-SUN
-  thread/node/           core/net_port.h on Thread, through the coprocessor
+  thread/node/           core/net_port.h on Thread, through the coprocessor or on the chip itself
 ```
 
 **Who uses the shared C folders:**
@@ -177,9 +177,10 @@ ports/
   pytest; a node simulated from the core is not built (9.2).
 - **The boundary rules** are two, over `core/`, `runtime/`, `net/`, `node/`, the meshes' node code
   and `wp2_fg25_app/` and `wp2_mg24_app/`: the Wi-SUN API appears only under `ports/wisun/node/` and
-  OpenThread only in `wp2_mg24_app/` (the coprocessor runs the Thread stack itself), and every
-  quoted include in `core/` resolves inside `core/` apart from the image's `features.h`, so
-  `core/` reaches the radio only through `net_port.h`.
+  OpenThread only in `wp2_mg24_app/` (the coprocessor runs the Thread stack itself) and in
+  `ports/thread/node/` in `net_thread_ot.c` and `thread_radio_ot.c` (a one-chip node does), and every quoted
+  include in `core/` resolves inside `core/` apart from the image's `features.h`, so `core/`
+  reaches the radio only through `net_port.h`.
 
 ## 4. Images
 
@@ -470,7 +471,7 @@ implementation (9.2). Each mesh's implementation of `net_port.h` is its node cod
 | Folder | Network | Notes |
 |---|---|---|
 | `ports/wisun/node/` | Wi-SUN on the main SoC's sub-GHz radio | The Wi-SUN node code behind `net_port.h`: the join, its watchdog, UDP |
-| `ports/thread/node/` | Thread through the coprocessor | `net_port` over the coprocessor link's `net` service (7.2) |
+| `ports/thread/node/` | Thread through the coprocessor, or on the node's own chip | `net_thread_link.c`: `net_port` over the coprocessor link's `net` service (7.2). `net_thread_ot.c`, on a one-chip node: `net_port` straight over OpenThread |
 
 `firmware/node/net_core.c` holds the selection, the gateway protocol's hooks (time, gateway
 writes to `dm_core`, the remote `cmd`), the LED, the UTC and the `net`, `nb` and `utc`
@@ -478,7 +479,7 @@ commands, and names no mesh. Each mesh describes itself to it in one `net_mesh_t
 (`firmware/net/net_mesh.h`) beside its adapter: its port, its `net use` word and stored kind,
 its start and tick, its lines in `net` and `nb`, and its commands. `ports/wisun/node/net_wisun_mesh.c`
 holds Wi-SUN's (the rejoin escalation, `net deny`, `wisun`, `rf`) and
-`ports/thread/node/net_thread_mesh.c` Thread's (thrdnet, `thread`, `ot`). Each board lists the
+`ports/thread/node/net_thread_mesh.c` Thread's (thrdnet, `thread`, and `ot` with a coprocessor). Each board lists the
 meshes it carries in its `net_meshes.c`. The NV records are in `nv_keys.h`.
 
 **Transmit power.** Each radio's transmit power is a setting of the node set, in dBm:
@@ -543,8 +544,9 @@ bit 1 Thread), so the gateway sees one.
 - **A secure build carries no default credential.** The defaults this repository ships are
   public: the default Thread key (section 12) and the SDK's Wi-SUN demonstration certificates
   and key. So a secure build joins Thread only with the dataset typed at its USB
-  (`thread join <hex>`): `thread name` is refused, and the coprocessor has no join by name (it refuses
-  an `ot_start` without a dataset). A secure Wi-SUN build is built with the owner's chain, from
+  (`thread join <hex>`): `thread name` is refused, and neither the coprocessor nor a one-chip node
+  (`ports/thread/node/net_thread_ot.c`) has a join by name: each refuses to start Thread
+  without a dataset. A secure Wi-SUN build is built with the owner's chain, from
   the folder `NODESCALE_WISUN_CREDENTIALS` names (`ca.pem`, `device.pem`, `device.key`;
   `ports/wisun/node/wisun_creds.h`), and its configure fails with no folder or with the demonstration
   chain in it. `tools/secure_build.sh` scans every secure image and fails on any of those bytes
@@ -678,13 +680,13 @@ REPL.
   classes mesh-read, matched word for word and case for case, and refuses the rest with
   `refused: USB only in a secure build` (`core/cli_policy.h`, `GatewayProtocol.md` §8). In the
   table below, everything that changes the node (`py`, `fs format`, `nv reset`, the `app`,
-  `thread`, `net`, `coproc` and `ble` subcommands, `wisun name <name>`, `ot`, `dm` writes,
+  `thread`, `net`, `coproc` and `ble` subcommands, `radio antenna 0|1`, `wisun name <name>`, `ot`, `dm` writes,
   `sys reboot`) is USB only on a secure build, and so is every command an application
   registers. The bare `wisun name` read is answered: the network name is in every Wi-SUN
   advertisement, and the gateway's rename reads it from a secure node it could not rename.
 
 The core's commands, as registered (`cli.c`, `sys_core.c`, `supervisor.c`, `net_core.c` and
-the meshes' `net_wisun_mesh.c` and `net_thread_mesh.c`, `dm_core.c`, `coproc_core.c`, `ble_core.c`,
+the meshes' `net_wisun_mesh.c`, `net_thread_mesh.c` and `thread_radio_ot.c`, `dm_core.c`, `coproc_core.c`, `ble_core.c`,
 `ota_mgr.c`). Where a tool outside the firmware parses a reply, the command keeps the name and
 layout that tool reads:
 
@@ -713,10 +715,11 @@ layout that tool reads:
 | `net`, `net use wisun\|thread\|none`, `net deny <mac>\|clear` | network status (link, device id and link MAC, gateway, advertisements, registration) and selection; on Wi-SUN, refuse a neighbour until a reset (a development tool) | development, the demo web app's terminal |
 | `wisun`, `wisun name [<name>]` | join state, MAC, addresses, network name, PAN id and hop count; show or store the network name | the gateway's network rename (it reads the reply), its diagnostics, provisioning |
 | `thread`, `thread name <name>`, `thread join <hex>`, `thread clear` | Thread network name or dataset | |
-| `ot <line>` | the coprocessor's OpenThread CLI, tunnelled over the coprocessor link (7.2) | development, support |
-| `nb` | the neighbour table: on Wi-SUN type, MAC, RPL rank, ETX, the smoothed signal in and out, the last RSSI and the lifetime; on Thread `ot neighbor table` | the demo web app's Mesh neighbors card |
+| `ot <line>` | the coprocessor's OpenThread CLI, tunnelled over the coprocessor link (7.2); a one-chip node has none | development, support |
+| `nb` | the neighbour table: on Wi-SUN type, MAC, RPL rank, ETX, the smoothed signal in and out, the last RSSI and the lifetime; on Thread OpenThread's `neighbor table`, from the coprocessor's CLI or, on a one-chip node, printed the same by the node | the demo web app's Mesh neighbors card |
 | `rf`, `rf start [<channel>]`, `rf rx`, `rf send <n> [<bytes>] [<ms>]`, `rf stop`, `rf power <dBm>` | the sub-GHz RF test on the node's own PHY (the SDK's `wisun_rf_test` plugin, `ports/wisun/node/net_wisun_rf.c`): `start` takes the node off the mesh until a reboot and receives on a channel of the plan once the stack has disconnected; `rx` clears the counts and receives; `send` sends test frames (it runs to its end); bare `rf` gives the mode, the frames received with their RSSI (first, last, min, max, mean) and the frames sent. A Thread node can use it too, since its Wi-SUN stack never joins. Release builds only (`NET_WISUN_RF_TEST`): a debug core keeps the flash it takes for node code | RF and production testing |
 | `coproc`, `coproc reboot`, `coproc bootloader`, `coproc antenna 0\|1` | the coprocessor link: whether the coprocessor answers, its version, EUI-64, uptime, reset cause, heap and antenna, the session counts; reset it, enter its bootloader, choose its antenna (7.1) | development |
+| `radio`, `radio antenna [0\|1]` | a one-chip node's radio: the transmit power in use, and the antenna port; show or store the antenna (0 the board's own, 1 the U.FL) | development |
 | `ble`, `ble scan [<s> [<duty>]]` | BLE scan and advertising state; a bench scan logging every AltBeacon heard each second (50 % duty by default) | bench |
 | `mfota` | firmware OTA: enrollment, the image in progress, the slot, the last download and the coprocessor's DFU ([`MulticastUpdate.md`](MulticastUpdate.md)) | development |
 
@@ -772,13 +775,13 @@ target again. A set is reported only when it is both enabled and present.
   sends. Raw mode survives a soft restart, and then `main.py` does not run: `mpremote`
   soft-resets to get a clean VM, not to start the application.
 
-**Python extends the CLI:** `nodescale.cli.register("env", handler, "help")`, up to eight commands
-(`CLI_PY_MAX`). The command appears in `help`, runs from USB and from `cmd` over the mesh, and
-its handler runs in the VM task with the line as argument and its return value as the reply; an
-exception in it is the reply, and the application keeps running. Registrations are released
-when the VM restarts. A reply that has not come in 10 s is reported and dropped (the supervisor,
-not the CLI, deals with a stuck VM); each request carries a sequence number, so a late answer is
-not taken for the next.
+**Python extends the CLI:** `nodescale.cli.register("env", handler, "help")`, up to eight
+commands (`CLI_PY_MAX`). The command appears in `help`, runs from USB and, except on a secure
+build, from `cmd` over the mesh, and its handler runs in the VM task with the line as argument
+and its return value as the reply; an exception in it is the reply, and the application keeps
+running. Registrations are released when the VM restarts. A reply that has not come in 10 s is
+reported and dropped (the supervisor, not the CLI, deals with a stuck VM); each request carries
+a sequence number, so a late answer is not taken for the next.
 
 **Python runs the CLI:** `nodescale.cli.run(line)` runs one of the core's C commands as `cmd` does,
 captured, and returns what it printed, a later answer (`ot`) on its own line. The VM posts the
@@ -795,7 +798,7 @@ API: a command's output is free to change.
 
 **Over the mesh.** `cmd` and `cmore` (chunked replies) carry any CLI line; the core's
 C commands run through `cli_exec_capture()`, which returns what they print. A command that
-answers later (`cli_defer()`: a Python command, `ot`, `ble`, and `nb` on Thread) is answered the
+answers later (`cli_defer()`: a Python command, `ot`, `ble`, and `nb` on Thread with a coprocessor) is answered the
 same way: `cmd` replies an empty chunk with `more` set, and so does each `cmore` until the
 answer comes (`node_proto_cli_defer()`, `node_proto_cli_answer()`); the answer follows what the
 command printed first. The gateway asks again every 250 ms for up to 15 s (`mesh/service.py`).
@@ -1479,8 +1482,9 @@ the name asked for; otherwise it runs an MLE discovery scan for the name on chan
 25, then the rest of the band, every 30 s until it hears the network, and joins it with a
 partial dataset (name, channel, PAN ID, extended PAN ID, the default key and the
 gateway's mesh-local prefix) that the leader completes. Detached 3 minutes after joining by
-name, it scans again: the gateway may have re-formed. It also does when a join has had no scan running
-for 45 s, since AppMain's queue can refuse the event that ends a scan or starts the next. A secure build has none of the join by
+name, it scans again: the gateway may have re-formed. It scans again too when a join by name has had
+no scan running for 45 s, since AppMain's queue can refuse the event that ends a scan or starts the
+next. A one-chip node does both. A secure build has none of the join by
 name: it refuses an `ot_start` without a dataset (`COPROC_LINK_E_ARGS`), so its image never holds
 the default key (5.6).
 

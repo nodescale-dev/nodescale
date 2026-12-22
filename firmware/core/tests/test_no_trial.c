@@ -29,6 +29,10 @@ int main(void)
     printf("test_no_trial: the stand-in keeps an armed image\n");
     return 1;
   }
+  if (fw_trial_port_drop_owed()) {
+    printf("test_no_trial: the stand-in owes a drop\n");
+    return 1;
+  }
   fw_trial_port_show();
   printf("\ntest_no_trial: ok\n");
   return 0;

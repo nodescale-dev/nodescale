@@ -163,7 +163,7 @@ static bool walk(const uint8_t *p, const uint8_t *end, int depth)
 
 static bool base_of(const uint8_t *image, uint32_t image_len, uint32_t want, bool flat)
 {
-  const uint8_t *p = image, *end = image + image_len;
+  const uint8_t *p = image, *end = image != NULL ? image + image_len : NULL;
   uint32_t kind, n;
   s_z.segs = malloc(BASE_SEGS_MAX * sizeof *s_z.segs);
   if (s_z.segs == NULL) {

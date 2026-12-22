@@ -285,6 +285,20 @@ async def test_an_alarm_on_a_full_queue_is_written_and_compacted_off_the_loop(
     assert svc.status()["dropped"] == COMPACT_AFTER
 
 
+async def test_a_delivered_batch_leaves_the_queue_off_the_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Dropping what the receiver took rewrites the queue's file, in a worker thread."""
+    queue = EventQueue(tmp_path / "connector-queue.jsonl")
+    svc, transport, *_ = _service(tmp_path, queue=queue)
+    svc.on_alarm("raise", ALARM)
+    drop = Held(queue.drop_through)
+    monkeypatch.setattr(queue, "drop_through", drop)
+    await svc.step()
+    assert [e["kind"] for e in transport.events()] == ["alarm", "heartbeat"]
+    assert drop.on_loop == [False]
+    assert drop.loop_ran == [True]
+    assert svc.status()["queued"] == 0
+
+
 async def test_an_event_that_cannot_be_written_is_dropped_and_its_seq_used_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

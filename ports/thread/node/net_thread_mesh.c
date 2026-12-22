@@ -1,12 +1,20 @@
 // SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/* Thread through the coprocessor as net_core runs it (net_mesh.h): its
- * start and the tick that keeps thrdnet, its lines in `net` and `nb`, keeping
- * the coprocessor off Thread when another network runs, and the `thread`
- * and `ot` commands. */
+/* Thread as net_core runs it (net_mesh.h): its start and the tick that keeps
+ * thrdnet, its lines in `net` and `nb`, keeping the radio off Thread when
+ * another network runs, and the `thread` and `ot` commands.
+ *
+ * Thread runs on the coprocessor (net_thread_link.c) or, in an image built
+ * with NET_THREAD_ON_CHIP (nodescale_core's ONECHIP), on this chip
+ * (net_thread_ot.c). `ot` and the coprocessor's `nb` go through the
+ * coprocessor's OpenThread CLI, so a one-chip image has no `ot`, and its `nb`
+ * asks OpenThread itself. */
 
 #include "net_thread_link.h"
+#if defined(NET_THREAD_ON_CHIP)
+#include "net_thread_ot.h"
+#endif
 #include "app.h"
 #include "app_log.h"
 #include "cli.h"
@@ -25,10 +33,6 @@
 
 // How often a Thread node reads where it sits in the mesh (thrdnet).
 #define THREAD_STATE_MS  5000
-
-// An `ot` line waits this long for the coprocessor's CLI, a little past
-// its own limit.
-#define OT_CLI_WAIT_MS  (COPROC_LINK_OT_CLI_TIMEOUT_MS + 2000)
 
 // The last mesh position read.
 static net_thread_link_state_t s_thread_state;
@@ -90,6 +94,12 @@ static const char *role_name(uint8_t role)
 
 // --------------------------------------------------------------- `ot`
 
+#if !defined(NET_THREAD_ON_CHIP)
+
+// An `ot` line waits this long for the coprocessor's CLI, a little past
+// its own limit.
+#define OT_CLI_WAIT_MS  (COPROC_LINK_OT_CLI_TIMEOUT_MS + 2000)
+
 // @p ctx: the cli_defer() number it answers.
 static void ot_reply(int64_t status, QCBORDecodeContext *r, void *ctx)
 {
@@ -150,6 +160,8 @@ static void cmd_ot(int argc, char *argv[])
   ot_run(line);
 }
 
+#endif   // !NET_THREAD_ON_CHIP
+
 // ----------------------------------------------------------- `net` and `nb`
 
 static void thread_status(void)
@@ -167,11 +179,17 @@ static void thread_status(void)
     if (t->path_cost != NET_THREAD_LINK_UNKNOWN) {
       printf(", path cost %u", t->path_cost);
     }
+#if defined(NET_THREAD_ON_CHIP)
+    printf("\r\nUDP:     %lu datagrams dropped, %lu sends failed", (unsigned long)t->rx_dropped,
+           (unsigned long)t->tx_failed);
+#else
     printf("\r\nCoproc:  %lu datagrams dropped, %lu sends failed", (unsigned long)t->rx_dropped,
            (unsigned long)t->tx_failed);
+#endif
   }
 }
 
+#if !defined(NET_THREAD_ON_CHIP)
 // OpenThread's own table, from the coprocessor.
 static void thread_neighbors(void)
 {
@@ -181,6 +199,7 @@ static void thread_neighbors(void)
   }
   ot_run("neighbor table");
 }
+#endif
 
 // ----------------------------------------------------------------- `thread`
 
@@ -300,7 +319,9 @@ static void thread_start(void)
 static void thread_commands(void)
 {
   cli_register("thread", cmd_thread, "thread [name|join|clear]");
+#if !defined(NET_THREAD_ON_CHIP)
   cli_register("ot", cmd_ot, "ot <line>: OpenThread CLI");
+#endif
 }
 
 const net_mesh_t net_thread_mesh = {
@@ -314,7 +335,12 @@ const net_mesh_t net_thread_mesh = {
   .start = thread_start,
   .not_chosen = net_thread_link_keep_off,
   .status = thread_status,
+#if defined(NET_THREAD_ON_CHIP)
+  .link_mac = "Thread: this chip's",
+  .neighbors = net_thread_ot_neighbors,
+#else
   .link_mac = "Thread: the coprocessor's",
   .neighbors = thread_neighbors,
+#endif
   .commands = thread_commands,
 };
