@@ -189,7 +189,8 @@ static otUdpReceive s_udp_rx;
 static void *s_udp_ctx;
 static otHandleActiveScanResult s_scan_cb;
 static bool s_scanning;
-static int s_discovers;
+static int s_discovers;             // scans asked for, the refused ones too
+static otError s_discover_err;
 static bool s_enabled;
 static int s_datasets_set;
 static uint16_t s_pan;
@@ -233,9 +234,12 @@ otError otThreadDiscover(otInstance *i, uint32_t mask, uint16_t pan, bool joiner
 {
   (void)i; (void)mask; (void)pan; (void)joiner; (void)eui_filter; (void)ctx;
   CHECK(!s_scanning);
+  s_discovers++;
+  if (s_discover_err != OT_ERROR_NONE) {
+    return s_discover_err;
+  }
   s_scan_cb = cb;
   s_scanning = true;
-  s_discovers++;
   return OT_ERROR_NONE;
 }
 bool otThreadIsDiscoverInProgress(otInstance *i) { (void)i; CHECK(s_locked == 1); return s_scanning; }
@@ -425,6 +429,24 @@ static void case_scan_end_lost(void)
   CHECK(s_pan == 2 && s_enabled);
 }
 
+// The scan that makes up for a lost one does not start: tried again every 30 s,
+// as any scan that does not start is.
+static void case_scan_end_lost_refused(void)
+{
+  start_by_name();
+  s_queue_full = true;
+  end_scan();
+  s_queue_full = false;
+  s_discover_err = OT_ERROR_FAILED;
+  run_ms(60000);
+  CHECK(s_discovers == 2);
+  run_ms(30000);
+  CHECK(s_discovers == 3);
+  s_discover_err = OT_ERROR_NONE;
+  run_ms(30000);
+  CHECK(s_discovers == 4 && s_scanning);
+}
+
 static void case_retry_lost(void)
 {
   start_by_name();
@@ -453,6 +475,7 @@ static const struct { const char *name; void (*run)(void); } CASES[] = {
   { "join by name", case_join },
   { "join retried", case_join_retry },
   { "a scan's end lost", case_scan_end_lost },
+  { "a scan's end lost, the next refused", case_scan_end_lost_refused },
   { "a retry lost", case_retry_lost },
 #endif
 };
@@ -469,6 +492,7 @@ int main(void)
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
+      alarm(20);   // a case whose events never run out fails
       CASES[i].run();
       exit(0);
     }
