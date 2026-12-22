@@ -151,9 +151,9 @@ use one shape), `create_rcp_manager` (restart the radio) and `create_rcp_log_sou
    - `MACHINE_PIN_ID_HINT`, `MACHINE_COUNTER_SRC_HINT` and `MACHINE_HELP_LINE`, the texts that
      name its pins.
 
-   The build checks that each `_PINS` mask and `_USES` agree and that no index is missing,
-   repeated or past the count. It does not yet check a bus's `PORT` and `PIN` against its
-   entries in `MACHINE_PINS`: they must name the same pins as its mask. The peripherals, clocks
+   The build checks that each `_PINS` mask and `_USES` agree, that no index is missing,
+   repeated or past the count, and that each bus's `PORT` and `PIN` are those of its indices in
+   `MACHINE_PINS`. The peripherals, clocks
    and interrupt handlers come from the numbers.
 4. **Pick its networks.** Link the mesh adapters the board's radios support. With more than one,
    go through `net_port_select` and let NV choose at boot.

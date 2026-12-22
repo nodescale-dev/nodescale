@@ -113,8 +113,10 @@ static void machine_spi_print(const mp_print_t *print, mp_obj_t self_in, mp_prin
 {
   (void)kind;
   machine_spi_obj_t *self = MP_OBJ_TO_PTR(self_in);
-  mp_printf(print, "SPI(0, baudrate=%u, polarity=%u, phase=%u, firstbit=%s, sck=PB02, mosi=PB01, miso=PB00)",
-            (unsigned)self->baudrate, self->polarity, self->phase, self->firstbit == FIRSTBIT_MSB ? "MSB" : "LSB");
+  mp_printf(print, "SPI(0, baudrate=%u, polarity=%u, phase=%u, firstbit=%s, "
+            "sck=P%c%02u, mosi=P%c%02u, miso=P%c%02u)",
+            (unsigned)self->baudrate, self->polarity, self->phase, self->firstbit == FIRSTBIT_MSB ? "MSB" : "LSB",
+            'A' + SPI_SCK_PORT, SPI_SCK_PIN, 'A' + SPI_MOSI_PORT, SPI_MOSI_PIN, 'A' + SPI_MISO_PORT, SPI_MISO_PIN);
 }
 
 // init() and the constructor share these: absent ones keep their value.

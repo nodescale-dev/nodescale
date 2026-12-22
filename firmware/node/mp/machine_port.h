@@ -22,11 +22,11 @@
   (MACHINE_MASK_OF8_(uses, 0) | MACHINE_MASK_OF8_(uses, 8) | MACHINE_MASK_OF8_(uses, 16) | MACHINE_MASK_OF8_(uses, 24))
 _Static_assert(MACHINE_PIN_COUNT >= 1 && MACHINE_PIN_COUNT <= 32, "the pin masks are 32 bits");
 _Static_assert(MACHINE_MASK_OF(MACHINE_I2C_USES) == MACHINE_I2C_PINS, "MACHINE_I2C_USES and _PINS disagree");
-_Static_assert((MACHINE_I2C_PINS >> MACHINE_PIN_COUNT) == 0, "an I2C pin beyond MACHINE_PIN_COUNT");
+_Static_assert(((uint64_t)MACHINE_I2C_PINS >> MACHINE_PIN_COUNT) == 0, "an I2C pin beyond MACHINE_PIN_COUNT");
 _Static_assert(MACHINE_MASK_OF(MACHINE_SPI_USES) == MACHINE_SPI_PINS, "MACHINE_SPI_USES and _PINS disagree");
-_Static_assert((MACHINE_SPI_PINS >> MACHINE_PIN_COUNT) == 0, "an SPI pin beyond MACHINE_PIN_COUNT");
+_Static_assert(((uint64_t)MACHINE_SPI_PINS >> MACHINE_PIN_COUNT) == 0, "an SPI pin beyond MACHINE_PIN_COUNT");
 _Static_assert(MACHINE_MASK_OF(MACHINE_UART_USES) == MACHINE_UART_PINS, "MACHINE_UART_USES and _PINS disagree");
-_Static_assert((MACHINE_UART_PINS >> MACHINE_PIN_COUNT) == 0, "a UART pin beyond MACHINE_PIN_COUNT");
+_Static_assert(((uint64_t)MACHINE_UART_PINS >> MACHINE_PIN_COUNT) == 0, "a UART pin beyond MACHINE_PIN_COUNT");
 
 // Release everything an application constructed: controllers reset, pins
 // back to disabled, Pin interrupts off. Called by the VM at each soft restart
@@ -68,7 +68,7 @@ bool machine_spi_uses_pin(unsigned int index);
 bool machine_i2c_uses_pin(unsigned int index);
 bool machine_counter_uses_pin(unsigned int index);
 
-// The application pin by its index (0 to 11, mikroBUS order), or NULL: for the
+// The application pin by its index (the board's MACHINE_PINS), or NULL: for the
 // core's C, which keeps pins by index.
 mp_hal_pin_obj_t machine_pin_by_index(unsigned int index);
 

@@ -479,7 +479,7 @@ static void nv_save(void)
   }
 }
 
-// The application pins each bus's controller drives (machine_pin.c's order).
+// The application pins each bus's controller drives (bits by index in MACHINE_PINS).
 #define SPI_PINS   MACHINE_SPI_PINS   // the board's (machine_board.h)
 #define I2C_PINS   MACHINE_I2C_PINS
 

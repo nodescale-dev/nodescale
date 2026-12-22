@@ -51,7 +51,7 @@ static uint32_t s_bus_alloc_cd;
 
 // Whether the board lists a pin on port A: a constant, so a board with none
 // carries no code for that port's half of the bus.
-#define PIN(idx, n, p, i)  [(gpioPort##p == gpioPortA) ? MACHINE_PIN_COUNT : (idx)] = 1
+#define PIN(idx, n, p, i)  [(gpioPort##p == gpioPortA) ? MACHINE_PIN_COUNT + (idx) : (idx)] = 1
 enum { BOARD_HAS_PORT_A = sizeof((char[]){ MACHINE_PINS }) > MACHINE_PIN_COUNT };
 #undef PIN
 

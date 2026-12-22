@@ -53,6 +53,29 @@ _Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: not
 _Static_assert(sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT, "MACHINE_PINS: an index past MACHINE_PIN_COUNT");
 #undef PIN
 
+// Each bus drives the pins its indices name: one that is none of its signals
+// goes past the count.
+#define IS(p, i, signal)  (gpioPort##p == signal##_PORT && (i) == signal##_PIN)
+#define PIN(idx, n, p, i) \
+  [MACHINE_I2C_USES(idx) && !(IS(p, i, MACHINE_I2C_SCL) || IS(p, i, MACHINE_I2C_SDA)) \
+   ? PIN_COUNT + (idx) : (idx)] = 1
+_Static_assert(__builtin_popcount(MACHINE_I2C_PINS) == 2 && sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT,
+               "MACHINE_I2C: a _PORT and _PIN are not MACHINE_PINS' for the pins it uses");
+#undef PIN
+#define PIN(idx, n, p, i) \
+  [MACHINE_SPI_USES(idx) && !(IS(p, i, MACHINE_SPI_SCK) || IS(p, i, MACHINE_SPI_MOSI) || IS(p, i, MACHINE_SPI_MISO)) \
+   ? PIN_COUNT + (idx) : (idx)] = 1
+_Static_assert(__builtin_popcount(MACHINE_SPI_PINS) == 3 && sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT,
+               "MACHINE_SPI: a _PORT and _PIN are not MACHINE_PINS' for the pins it uses");
+#undef PIN
+#define PIN(idx, n, p, i) \
+  [MACHINE_UART_USES(idx) && !(IS(p, i, MACHINE_UART_TX) || IS(p, i, MACHINE_UART_RX)) \
+   ? PIN_COUNT + (idx) : (idx)] = 1
+_Static_assert(__builtin_popcount(MACHINE_UART_PINS) == 2 && sizeof((char[]){ MACHINE_PINS }) == PIN_COUNT,
+               "MACHINE_UART: a _PORT and _PIN are not MACHINE_PINS' for the pins it uses");
+#undef PIN
+#undef IS
+
 // The handlers of Pin.irq(), by pin. A root pointer, so the GC keeps them.
 MP_REGISTER_ROOT_POINTER(mp_obj_t machine_pin_irq_handler[MACHINE_PIN_COUNT]);
 
@@ -363,8 +386,9 @@ static MP_DEFINE_CONST_FUN_OBJ_1(machine_pin_toggle_obj, machine_pin_toggle);
 
 // irq(handler=None, trigger=IRQ_FALLING | IRQ_RISING): handler(pin) runs in the
 // VM soon after the edge (no hard=True: 8.4 rule 3). handler=None turns it off.
-// Up to four pins can have an interrupt among PB00-PB03, PC00 and PC01 (one
-// group of the GPIO's external interrupts), and four among PC05-PC10.
+// The GPIO's external interrupts serve groups of pins, so not every pin can have
+// one at once: on a WP2, four among PB00-PB03, PC00 and PC01, and four among
+// PC05-PC10.
 static mp_obj_t machine_pin_irq(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args)
 {
   enum { ARG_handler, ARG_trigger, ARG_hard };

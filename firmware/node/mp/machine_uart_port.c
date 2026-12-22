@@ -251,7 +251,8 @@ static void mp_machine_uart_print(const mp_print_t *print, mp_obj_t self_in, mp_
   } else {
     mp_printf(print, "%d", self->parity);
   }
-  mp_printf(print, ", stop=%u, tx=PC08, rx=PC07", self->stop);
+  mp_printf(print, ", stop=%u, tx=P%c%02u, rx=P%c%02u", self->stop, 'A' + UART_TX_PORT, UART_TX_PIN,
+            'A' + UART_RX_PORT, UART_RX_PIN);
   if (self->de != NULL) {
     mp_printf(print, ", de=%q", self->de->name);
   }
