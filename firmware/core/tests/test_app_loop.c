@@ -288,6 +288,18 @@ osStatus_t osTimerDelete(osTimerId_t timer)
 }
 #endif
 
+static int s_masked;                // critical sections open
+static void (*s_on_unmask)(void);   // as the outermost ends
+
+void core_enter(void) { s_masked++; }
+void core_exit(void)
+{
+  CHECK(s_masked > 0);
+  if (--s_masked == 0 && s_on_unmask != NULL) {
+    s_on_unmask();
+  }
+}
+
 // ------------------------------------------------------------ the image
 
 void app_start(void) { }
@@ -753,6 +765,26 @@ static void appmain_wakes_for_an_event_that_waits(void)
   run(1000);
   CHECK(times(101) == 1);
 }
+
+// The same, and another event comes as soon as that one waits.
+static void come_after(void)
+{
+  if (s_place[0].waiting != 0) {
+    s_on_unmask = NULL;
+    CHECK(post_event_handler(note, ID(60)));
+  }
+}
+
+static void nothing_comes_before_one_that_waits(void)
+{
+  s_nran = 0;
+  s_refuse_next = true;
+  s_on_unmask = come_after;
+  post_event_sure(&s_place[0], note, ID(100));
+  CHECK(s_on_unmask == NULL);
+  run(1000);
+  CHECK(s_nran == 2 && s_ran[0] == 100 && s_ran[1] == 60);
+}
 #endif
 
 int main(void)
@@ -775,6 +807,7 @@ int main(void)
   one_that_waits_again_leaves_the_queue_its_turn();
   one_that_waits_as_an_event_is_taken_keeps_its_turn();
   appmain_wakes_for_an_event_that_waits();
+  nothing_comes_before_one_that_waits();
   a_download_always_ends();
 #endif
   if (s_failures != 0) {

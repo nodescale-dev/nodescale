@@ -31,7 +31,7 @@ typedef struct { uintptr_t of[6]; } core_place_t;
 
 /** Run @p fn(@p arg) in the application task after @p delay_ms: late when the
  *  device is busy, but never lost. Posted again while it waits in @p place, it
- *  runs once, with the last @p arg. */
+ *  runs once, with the last @p arg and delay. */
 void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms);
 
 /** A 32-bit random number, good enough to spread nodes' timing apart. */
