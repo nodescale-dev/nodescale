@@ -267,18 +267,22 @@ static size_t nv_read_der(uint32_t first, uint8_t *buf, size_t cap)
   return total;
 }
 
-// Writes a DER to the records from @p first. The records it does not fill go
-// first: left until last, a reset before they went would join an old DER's tail
-// to a new one whose last record is full.
+// Deletes a DER's records, its first one first: with that gone, there is none.
+static bool nv_delete_der(uint32_t first)
+{
+  bool ok = true;
+  for (uint32_t i = 0; i < NV_KEY_WISUN_CRED_PIECES; i++) {
+    Ecode_t ec = nvm3_deleteObject(nvm3_defaultHandle, first + i);
+    ok = ok && (ec == ECODE_NVM3_OK || ec == ECODE_NVM3_ERR_KEY_NOT_FOUND);
+  }
+  return ok;
+}
+
+// Writes a DER to the records from @p first, which hold none: a reset part-way
+// leaves its start alone, which does not parse.
 static bool nv_write_der(uint32_t first, const uint8_t *der, size_t len)
 {
   size_t pieces = wisun_cred_nv_pieces(len, WISUN_CRED_NV_PIECE);
-  for (size_t i = pieces; i < NV_KEY_WISUN_CRED_PIECES; i++) {
-    Ecode_t ec = nvm3_deleteObject(nvm3_defaultHandle, first + (uint32_t)i);
-    if (ec != ECODE_NVM3_OK && ec != ECODE_NVM3_ERR_KEY_NOT_FOUND) {
-      return false;
-    }
-  }
   for (size_t i = 0; i < pieces; i++) {
     size_t off = i * WISUN_CRED_NV_PIECE;
     size_t n = len - off < WISUN_CRED_NV_PIECE ? len - off : WISUN_CRED_NV_PIECE;
@@ -601,11 +605,13 @@ static void cred_apply(void)
     return;
   }
   // The clear is kept first: a reset before the rejoin still clears the cache.
-  // A reset during the writes can leave a credential that no longer checks:
-  // the node is then unenrolled, and is enrolled again. It never joins on a
-  // certificate the stored CA did not sign.
+  // Then the order alone keeps old and new apart: the old certificate goes
+  // first and the new one is written last, so a reset in between leaves no
+  // whole certificate, whatever the CA's records hold. The node is then
+  // unenrolled, and is enrolled again.
   mark_change();
-  bool ok = nv_write_der(NV_KEY_WISUN_CA, s_stage_ca, s_stage_ca_len)
+  bool ok = nv_delete_der(NV_KEY_WISUN_CERT) && nv_delete_der(NV_KEY_WISUN_CA)
+            && nv_write_der(NV_KEY_WISUN_CA, s_stage_ca, s_stage_ca_len)
             && nv_write_der(NV_KEY_WISUN_CERT, s_stage_cert, s_stage_cert_len);
   refresh();   // what is stored now, so `cred` tells the truth either way
   if (!ok || !s_enrolled) {
@@ -625,10 +631,8 @@ static void cred_wipe(void)
   if (key_stored(NULL)) {
     (void)psa_destroy_key(WISUN_CRED_KEY_ID);
   }
-  for (uint32_t i = 0; i < NV_KEY_WISUN_CRED_PIECES; i++) {
-    (void)nvm3_deleteObject(nvm3_defaultHandle, NV_KEY_WISUN_CERT + i);
-    (void)nvm3_deleteObject(nvm3_defaultHandle, NV_KEY_WISUN_CA + i);
-  }
+  (void)nv_delete_der(NV_KEY_WISUN_CERT);
+  (void)nv_delete_der(NV_KEY_WISUN_CA);
   s_stage_cert_len = 0;
   s_stage_ca_len = 0;
   refresh();

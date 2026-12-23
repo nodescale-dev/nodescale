@@ -5,6 +5,8 @@
 // from it (X.509, PEM, base64, a persistent P-256 key in PSA), in software.
 #pragma once
 #define MBEDTLS_PLATFORM_C
+#define MBEDTLS_HAVE_ASM
+#define MBEDTLS_ECP_NIST_OPTIM
 #define MBEDTLS_AES_C
 #define MBEDTLS_ASN1_PARSE_C
 #define MBEDTLS_ASN1_WRITE_C

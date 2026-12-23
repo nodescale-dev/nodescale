@@ -206,7 +206,7 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   Thread key across a site: recovering from a captured Thread node means a new key for the whole
   network. `nv reset` erases the Wi-SUN credential with every other record, so the node must be
   enrolled again. A reset during `cred apply`'s writes leaves the old credential, the new one
-  or none, never a mix; with none, enrol the node again. Whoever holds a node's USB can wipe it or enrol it
+  or none (from the first record it changes to the last), never a mix; with none, enrol the node again. Whoever holds a node's USB can wipe it or enrol it
   under another CA.
 - **Proof:** `firmware/tools/check_no_default_creds.py::self_test`,
   `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_cn_is_eui`,

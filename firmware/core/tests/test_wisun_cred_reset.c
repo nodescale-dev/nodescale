@@ -11,9 +11,15 @@
 // a process of its own, so a reset loses everything but the flash. A run of
 // `cred apply`, the rejoin after it, `cred csr` or `cred wipe` is cut before
 // each word it programs and each page it erases, which holds every point
-// between two records and every one inside NVM3's own writes; the node then
-// boots, installs what it finds and joins. A word half programmed as the power
-// falls is not modelled: board:wisun-enrolment.
+// between two records and every one inside NVM3's own writes, a repack's
+// included; the node then boots, installs what it finds and joins. Some of
+// those boots are cut too. A node left with no credential makes its request
+// and is enrolled again.
+//
+// Not modelled, and so board:wisun-enrolment's to show: a word half programmed
+// as the power falls, the Wi-SUN stack (here a stand-in whose cache is one
+// record and whose calls succeed), PSA's own storage file (one record here) and
+// a key the part wraps.
 
 #include <assert.h>
 #include <stdio.h>
@@ -62,6 +68,7 @@ typedef struct {
   uint32_t flash[NVM_BYTES / 4] __attribute__((aligned(PAGE)));
   long steps;       // flash steps the boot took
   long cut_at;      // the step the reset comes before; -1 for none
+  long erases;      // pages the boot erased
   bool installed;   // the install succeeded, so the node joins, as
   cred_t given;     // the credential the stack was given
   uint8_t identity[32];   // SHA-256 of the certificate the mesh knows the node by: a cached one, when the stack had one
@@ -105,6 +112,7 @@ static void hal_access(nvm3_HalNvmAccessCode_t c) { (void)c; }
 static sl_status_t hal_erase(nvm3_HalPtr_t a)
 {
   step();
+  g->erases++;
   memset(a, 0xFF, PAGE);
   return SL_STATUS_OK;
 }
@@ -318,6 +326,7 @@ static bool boot(act_t act, const void *arg, long cut_at)
   g->reply[0] = '\0';
   g->cut_at = act == NULL ? cut_at : -1;
   g->steps = 0;
+  g->erases = 0;
   fflush(NULL);
   pid_t pid = fork();
   assert(pid >= 0);
@@ -331,6 +340,7 @@ static bool boot(act_t act, const void *arg, long cut_at)
       }
       s_later = NULL;
       g->steps = 0;
+      g->erases = 0;
       g->cut_at = cut_at;
       act(arg);
       if (s_later != NULL) {
@@ -350,6 +360,15 @@ static bool boot(act_t act, const void *arg, long cut_at)
 }
 
 static void act_line(const void *line) { type_line(line); }
+// Uses up NVM3's unused room: one record written @p arg times over.
+static void act_wear(const void *arg)
+{
+  uint8_t junk[NVM3_DEFAULT_MAX_OBJECT_SIZE];
+  for (int i = 0; i < *(const int *)arg; i++) {
+    memset(junk, i, sizeof junk);
+    assert(nvm3_writeData(nvm3_defaultHandle, NV_KEY_USER_MIN + 0x300, junk, sizeof junk) == ECODE_NVM3_OK);
+  }
+}
 static void act_enrol(const void *arg)
 {
   const cred_t *c = arg;
@@ -472,20 +491,26 @@ static int outcome(const cred_t *old, const cred_t *new, const char *what, long 
 }
 
 static uint32_t s_before[NVM_BYTES / 4];
+static long s_erased;   // pages the last cut_everywhere()'s whole run erased
 
 // @p act from the flash as it is, reset before every step it takes; @p end is
-// the outcome of the whole run. After each reset that leaves none, the node is
-// enrolled again with @p again.
+// the outcome of the whole run. After each reset that leaves none, the node
+// still makes a request, and is enrolled with @p again when there is one.
 static void cut_everywhere(const char *what, act_t act, const void *arg, const cred_t *old, const cred_t *new,
                            int end, const cred_t *again)
 {
   int seen[4] = { 0 };
   long n = 0;
   int last = NONE;
+  long erased = 0;
   memcpy(s_before, g->flash, sizeof s_before);
   for (;; n++) {
     memcpy(g->flash, s_before, sizeof s_before);
     bool whole = boot(act, arg, n);
+    erased = whole ? g->erases : 0;
+    if (!whole && n % 4 == 0) {
+      (void)boot(NULL, NULL, n % 13);   // a second reset, in the boot after the first
+    }
     int got = outcome(old, new, what, n);
     seen[got]++;
     if (got == MIX) {
@@ -496,13 +521,18 @@ static void cut_everywhere(const char *what, act_t act, const void *arg, const c
     if (whole) {
       break;
     }
-    if (got == NONE && again != NULL && n % 16 == 0) {
+    if (got == NONE && again == NULL) {
+      mbedtls_pk_context pk;
+      request(&pk);
+      mbedtls_pk_free(&pk);
+    } else if (got == NONE) {
       CHECK(boot(act_enrol, again, -1), "%s, reset at %ld: enrolling again runs", what, n);
       CHECK(outcome(NULL, again, what, n) == NEW, "%s, reset at %ld: the node is enrolled again: %s", what, n, g->reply);
     }
   }
-  printf("  %-44s %4ld resets: %4d old, %4d new, %4d none, %d mixed\n", what, n, seen[OLD], seen[NEW], seen[NONE],
-         seen[MIX]);
+  printf("  %-44s %4ld resets: %4d old, %4d new, %4d none, %d mixed, %ld pages erased\n", what, n, seen[OLD],
+         seen[NEW], seen[NONE], seen[MIX], erased);
+  s_erased = erased;
   CHECK(seen[MIX] == 0, "%s: never a mix", what);
   CHECK(n > 5, "%s: the resets fall inside the writes", what);
   CHECK(last == end, "%s: run whole it ends as it should (%d)", what, last);
@@ -517,6 +547,28 @@ static void change(const char *what, const uint32_t *keyed, const cred_t *from, 
     CHECK(outcome(from, NULL, what, -1) == OLD, "%s: enrolled first: %s", what, g->reply);
   }
   cut_everywhere(what, act_enrol, to, from, to, NEW, to);
+}
+
+// The same with NVM3 so full of old records that the change makes it repack.
+static void change_full(const char *what, const uint32_t *keyed, const cred_t *from, const cred_t *to)
+{
+  static uint32_t enrolled[NVM_BYTES / 4], worn[NVM_BYTES / 4];
+  memcpy(g->flash, keyed, sizeof g->flash);
+  CHECK(boot(act_enrol, from, -1), "enrolled first");
+  memcpy(enrolled, g->flash, sizeof enrolled);
+  for (int writes = 100; writes < 200; writes++) {
+    memcpy(g->flash, enrolled, sizeof g->flash);
+    CHECK(boot(act_wear, &writes, -1), "the store is worn");
+    memcpy(worn, g->flash, sizeof worn);
+    CHECK(boot(act_enrol, to, -1), "the change runs");
+    if (g->erases > 0) {
+      memcpy(g->flash, worn, sizeof g->flash);
+      cut_everywhere(what, act_enrol, to, from, to, NEW, to);
+      CHECK(s_erased > 0, "%s: a page is erased", what);
+      return;
+    }
+  }
+  CHECK(false, "%s: the change makes NVM3 erase a page", what);
 }
 
 int main(void)
@@ -535,13 +587,16 @@ int main(void)
   static uint32_t keyed[NVM_BYTES / 4];
   memcpy(keyed, g->flash, sizeof keyed);
 
-  static ca_t a, b, b2;
-  new_ca(&a, "site CA", 0);
+  static ca_t a, a2, b, b2;
+  new_ca(&a, "site CA", 400);
+  a2 = a;                            // an owner's CA reissued: the same key and name, another certificate
+  issue(&a2, &a2.key, a2.name, true, 400, &a2.cert);
   new_ca(&b, "site CA", 0);          // rotate-ca's: another key under the same name
   new_ca(&b2, "site CA", 3 * PIECE);
-  static cred_t a_short, a_again, a_full, a_long, b_short, b_full;
+  static cred_t a_short, a_again, a2_short, a_full, a_long, b_short, b_full;
   sign(&a, &pk, 480, &a_short);
   sign(&a, &pk, 480, &a_again);
+  sign(&a2, &pk, 480, &a2_short);
   sign(&a, &pk, 2 * PIECE, &a_full);   // its last record full: a reader goes on to the next one
   sign(&a, &pk, 900, &a_long);
   sign(&b, &pk, 480, &b_short);
@@ -552,9 +607,12 @@ int main(void)
   change("the same CA, a longer certificate", keyed, &a_short, &a_long);
   change("the same CA, a shorter certificate", keyed, &a_long, &a_short);
   change("the same CA, shorter, its last record full", keyed, &a_long, &a_full);
+  change("the CA reissued under its own key", keyed, &a_short, &a2_short);
   change("a new CA", keyed, &a_short, &b_short);
   change("a new CA, last records full", keyed, &a_long, &b_full);
   change("a new CA, from last records full", keyed, &b_full, &a_short);
+
+  change_full("a new CA, in a full store", keyed, &a_short, &b_short);
 
   memcpy(g->flash, keyed, sizeof g->flash);
   CHECK(boot(act_enrol, &a_short, -1), "enrolled");
