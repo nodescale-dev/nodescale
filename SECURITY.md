@@ -6,22 +6,47 @@
 ## Reporting a vulnerability
 
 Report a vulnerability privately, through **Report a vulnerability** on this repository's
-Security tab (a private security advisory). If you cannot use that, email
-**info@firia.com** instead. Do not open a public issue or pull request for it.
+Security tab. If you cannot use GitHub, email **security@nodescale.org**. Do not open a public
+issue, pull request or discussion about it, and please talk to us before you make it public. If
+you plan to publish, tell us the date in your report. GitHub files a private report as a draft
+security advisory. We do not publish it: a fix is noted in the release notes.
 
 Say what is affected (the gateway, the node firmware, the console, the tools), the version or
-commit, and how to reproduce it. We will reply in the advisory, or by email to a report sent that
-way, and open an advisory for it ourselves.
+commit, how to reproduce it, and what an attacker gains.
 
-## What happens next
+## What to expect
 
-1. We confirm the report and work on a fix privately, in the advisory.
-2. We publish the fix and the advisory within 90 days of the report.
+The NodeScale open source maintainers will review reports as time allows, the most serious first,
+and may not reply to every one. When we do reply, it is in the private report, or by email to a
+report sent that way.
+
+We make no commitment on response or fix times. Agreed response times come with a support
+agreement from Firia (info@firia.com).
+
+## How we fix and disclose
+
+When we fix a vulnerability, whether it was reported to us or found by a maintainer:
+
+1. We work on the fix privately where we can.
+2. The fix goes into the latest release.
+3. A line in that release's notes says what security issue it fixes, and credits whoever reported
+   it unless they asked not to be named.
+
+We may choose to tell some operators about a fix before its release. We do not promise anyone
+advance notice.
 
 ## Supported versions
 
-Security fixes are released in the current release. Fixes backported to older releases are a
-paid service from Firia.
+Security fixes go into the latest release only: to get them, update to it. Fixes backported to
+older releases are a paid service from Firia.
+
+## Hearing about fixes
+
+Security fixes are noted in the release notes, which are also a feed:
+<https://github.com/nodescale-dev/nodescale/releases.atom>
+
+To hear of a new release from GitHub itself, watch this repository with **Custom**, then
+**Releases**.
 
 ## What the node firmware protects against
 

@@ -327,8 +327,8 @@ services below by arrangement.
 | The ports for a node board and two dev kits, over Wi-SUN and Thread, and the [porting guide](ports/README.md) to add your own | Ports to other chips and meshes |
 | The node core, the MicroPython runtime and the app SDK | Node boards as pilot kits |
 | The gateway software, the console, the MCP endpoint for AI agents, the mock fleet and the installer | Firia IoT Cloud, hosted fleet management for gateways Firia connects to it: every site's gateways on one page, the alarms active across them, and each gateway's console reached from anywhere |
-| Security fixes in the current release, published with their advisory within 90 days of the report ([`SECURITY.md`](SECURITY.md)) | Security fixes backported to older releases |
-| Issues and pull requests on this repository ([`GOVERNANCE.md`](GOVERNANCE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md)) | Support subscriptions, with response times agreed per contract |
+| Security fixes in the latest release, made as time allows and noted in its release notes ([`SECURITY.md`](SECURITY.md)) | Security fixes backported to older releases |
+| Issues and pull requests on this repository, with no promise of a reply ([`GOVERNANCE.md`](GOVERNANCE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md)) | Support subscriptions, with response times agreed per contract |
 
 Firia IoT Cloud is optional: the NodeScale gateway software runs without any hosted service. To ask about any
 of these, say which one, and for what hardware or site, at

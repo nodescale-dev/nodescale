@@ -24,6 +24,7 @@ holds the right to relicense other people's contributions.
 
 ## Security
 
-Vulnerabilities are reported privately and published with their fix within 90 days
-(`SECURITY.md`). Security fixes are released in the current release. Fixes backported to older
-releases are a paid service from Firia.
+Vulnerabilities are reported privately (`SECURITY.md`). The maintainers review reports as time
+allows, the most serious first, and make no commitment on response or fix times. Security fixes go
+into the latest release and are noted in its release notes. Fixes backported to older releases are
+a paid service from Firia.
