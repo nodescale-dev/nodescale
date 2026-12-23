@@ -333,8 +333,8 @@ of these, say which one, and for what hardware or site, at
 ## Who builds NodeScale
 
 NodeScale is built and maintained by [Firia, Inc.](https://firia.com), which also designs the
-node board and the ports that ship here. [`GOVERNANCE.md`](GOVERNANCE.md) says who approves
-merges.
+node board and the ports that ship here. [`GOVERNANCE.md`](GOVERNANCE.md) names the
+maintainers.
 
 ## License and policies
 
@@ -344,7 +344,7 @@ merges.
 - Export: NodeScale is publicly available under EAR §742.15(b) and §734.3(b)(3), ECCN 5D002. We are not aware of non-standard encryption that is implemented, provided or performed by the project.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately, and the limits we know of.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how a change comes in, running the tests.
-- [`GOVERNANCE.md`](GOVERNANCE.md): who approves merges, and the promise not to relicense.
+- [`GOVERNANCE.md`](GOVERNANCE.md): how a change merges, and the promise not to relicense.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): how we expect people to treat each other, and how to report it when they don't.
 - Trademarks: the NodeScale name and logo are trademarks of Firia, Inc. The Apache License 2.0
   covers the files, the logo files included, but grants no right to use the marks.

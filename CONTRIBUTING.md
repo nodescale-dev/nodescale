@@ -3,7 +3,7 @@
 
 # Contributing
 
-Anyone may open a pull request. `GOVERNANCE.md` says who approves merges, and
+Anyone may open a pull request. `GOVERNANCE.md` says how it merges, and
 `CODE_OF_CONDUCT.md` how we expect people to treat each other.
 
 A pull request is made under the Apache License 2.0, like the rest of the code (its section 5).
