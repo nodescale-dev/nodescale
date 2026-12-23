@@ -55,6 +55,7 @@
 #define NVM_BYTES  NVM3_DEFAULT_NVM_SIZE
 #define PIECE      ((size_t)NVM3_DEFAULT_MAX_OBJECT_SIZE)
 #define EXIT_CUT   42
+#define WISUN_CRED_KEY ((psa_key_id_t)0x00100001u)   // net_wisun_cred.c's WISUN_CRED_KEY_ID
 
 typedef struct {
   uint8_t der[WISUN_CRED_DER_MAX];
@@ -472,6 +473,28 @@ static void new_ca(ca_t *ca, const char *name, size_t size)
   issue(ca, &ca->key, ca->name, true, size, &ca->cert);
 }
 
+// How many of the credential's records are stored, the key's and every piece's.
+static void act_count(const void *arg)
+{
+  (void)arg;
+  int n = psa_crypto_init() != PSA_SUCCESS;
+  psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+  n += psa_get_key_attributes(WISUN_CRED_KEY, &attr) == PSA_SUCCESS;
+  psa_reset_key_attributes(&attr);
+  for (uint32_t i = 0; i < NV_KEY_WISUN_CRED_PIECES; i++) {
+    uint32_t type;
+    size_t len;
+    n += nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_WISUN_CERT + i, &type, &len) == ECODE_NVM3_OK;
+    n += nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_WISUN_CA + i, &type, &len) == ECODE_NVM3_OK;
+  }
+  snprintf(g->reply, sizeof g->reply, "%d", n);
+}
+static int records_left(void)
+{
+  CHECK(boot(act_count, NULL, -1), "the records are counted");
+  return atoi(g->reply);
+}
+
 // `cred csr` at the node: its request, whose key @p pk takes.
 static void request(mbedtls_pk_context *pk)
 {
@@ -580,7 +603,8 @@ static bool joined_as_given(void)
 }
 
 // @p act from the flash as it is, each NVM3 write and delete it makes refused.
-// It answers @p done only when it left @p end, and run again it does.
+// It answers @p done only when it left @p end, and run again it does. A wipe
+// (no @p new) answers it only when no record of the credential is left.
 static void refuse_everywhere(const char *what, act_t act, const void *arg, const char *done, const cred_t *old,
                               const cred_t *new, int end)
 {
@@ -588,6 +612,9 @@ static void refuse_everywhere(const char *what, act_t act, const void *arg, cons
   memcpy(s_before, g->flash, sizeof s_before);
   CHECK(boot(act, arg, -1), "%s: the change runs", what);
   long calls = g->nv_calls;
+  if (new == NULL) {
+    CHECK(records_left() == 0, "%s: nothing is left", what);
+  }
   for (int on = 0; on < 2; on++) {
     for (long n = 0; n < calls; n++) {
       memcpy(g->flash, s_before, sizeof s_before);
@@ -602,11 +629,19 @@ static void refuse_everywhere(const char *what, act_t act, const void *arg, cons
       seen[got]++;
       CHECK(got != MIX, "%s, call %ld refused: never a mix", what, n);
       CHECK(!is_done || got == end, "%s, call %ld refused: `%s` is so", what, n, done);
+      if (new == NULL) {
+        int left = records_left();
+        CHECK(!is_done || left == 0, "%s, call %ld refused: `%s`, but %d records are left", what, n, done, left);
+      }
       if (n == 0) {   // the note that the cache is to be cleared
         CHECK(got == (new != NULL || on ? OLD : end), "%s, the first call refused: %d", what, got);
       }
       if (got != end) {
         CHECK(boot(act, arg, -1) && outcome(old, new, what, n) == end, "%s: run again, it is", what);
+      }
+      if (new == NULL && !is_done) {
+        CHECK(boot(act, arg, -1) && strstr(g->reply_to_act, done) != NULL && records_left() == 0,
+              "%s: run again, nothing is left: %s", what, g->reply_to_act);
       }
     }
   }

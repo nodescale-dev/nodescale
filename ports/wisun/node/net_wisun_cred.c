@@ -635,13 +635,13 @@ static void cred_wipe(void)
   if (key_stored(NULL)) {
     (void)psa_destroy_key(WISUN_CRED_KEY_ID);
   }
-  (void)nv_delete_der(NV_KEY_WISUN_CERT);
-  (void)nv_delete_der(NV_KEY_WISUN_CA);
+  bool gone = nv_delete_der(NV_KEY_WISUN_CERT);
+  gone = nv_delete_der(NV_KEY_WISUN_CA) && gone;
   s_stage_cert_len = 0;
   s_stage_ca_len = 0;
   refresh();
   core_post_delayed(rejoin_later, NULL, WISUN_CRED_REJOIN_MS);
-  if (key_stored(NULL) || s_cert_len != 0 || s_ca_len != 0) {
+  if (!gone || key_stored(NULL)) {
     reply_error("the NVM3 delete failed; cred wipe again");
     return;
   }
