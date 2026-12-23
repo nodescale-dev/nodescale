@@ -1,1 +1,1 @@
-`SECURITY.md` sets out how a vulnerability is handled: reports to security@nodescale.org or through GitHub's private reporting, acknowledged within 3 business days, fixed privately and published as an advisory the day the fix ships, with a CVE for medium severity and above.
+`SECURITY.md` sets out how a vulnerability is handled: reports to security@nodescale.org or through GitHub's private reporting, acknowledged within 3 business days, fixed privately within 90 days and announced in the notes of the release that fixes it.

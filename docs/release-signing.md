@@ -230,11 +230,11 @@ admits tags alone. The signing service account may only sign with the one key ve
   and their statements behind.
 - **A root key.** The two other root holders sign a statement that replaces it.
 - **Two root keys.** The holders can make any trust set. Gateways must be moved by hand, the
-  same two ways, and the security advisory says how.
+  same two ways, and the release notes say how.
 
 The limit: a gateway receives a statement only when its owner updates it. A gateway that is
 never updated keeps trusting a leaked key, and anyone holding that key can sign a release it
-installs. The advisory tells owners to update, or to remove the key by hand.
+installs. The release notes tell owners to update, or to remove the key by hand.
 
 A statement reaches a gateway only through the release it updates from: the bundle, or the
 host that serves the manifest. Whoever controls that bundle or host can withhold a statement

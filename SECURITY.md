@@ -6,12 +6,13 @@
 ## Reporting a vulnerability
 
 Report a vulnerability privately, through **Report a vulnerability** on this repository's
-Security tab (a private security advisory). If you cannot use GitHub, email
-**security@nodescale.org**. Do not open a public issue, pull request or discussion about it.
+Security tab. If you cannot use GitHub, email **security@nodescale.org**. Do not open a public
+issue, pull request or discussion about it. GitHub calls a private report a security advisory. We
+do not publish it: we announce the fix in the release notes.
 
 Say what is affected (the gateway, the node firmware, the console, the tools), the version or
-commit, how to reproduce it, and what an attacker gains. We reply in the advisory, or by email to
-a report sent that way, and open an advisory for it ourselves.
+commit, how to reproduce it, and what an attacker gains. We reply in the private report, or by
+email to a report sent that way, and open a private report for it ourselves.
 
 ## What to expect
 
@@ -20,23 +21,19 @@ NodeScale is maintained by a small team. We:
 - acknowledge your report within 3 business days;
 - tell you within 10 business days whether we accept it, and how severe we judge it;
 - update you at least every 14 days until it is fixed;
-- release a fix and publish an advisory within 90 days of your report, sooner for a critical
-  issue, and within 7 days of learning that a vulnerability is exploited in the wild. If we need
-  longer, we say why and agree a date with you;
-- credit you in the advisory, unless you ask us not to.
+- release a fix within 90 days of your report, sooner for a critical issue, and within 7 days of
+  learning that a vulnerability is exploited in the wild. If we need longer, we say why and agree a
+  date with you;
+- credit you in the release notes, unless you ask us not to.
 
 ## How we fix and disclose
 
 Every vulnerability follows the same steps, whether it was reported to us or found by a
 maintainer:
 
-1. A draft security advisory on this repository records it.
-2. We develop and test the fix privately, and ship it in a new release. The release notes say in
-   their first line that the release fixes a security issue, and link the advisory.
-3. We publish the advisory the day the release ships: what is affected, the impact, its severity
-   (CVSS), the fixed version and how to update.
-4. A vulnerability of medium severity or above gets a CVE, which we request through GitHub.
-   Waiting for a CVE never holds a release back.
+1. A private report on this repository records it.
+2. We develop and test the fix privately, and ship it in a new release.
+3. A line in that release's notes says what security issue it fixes.
 
 We may tell operators we know run NodeScale a few days before we release a fix for a high or
 critical issue, so they can plan the update.
@@ -54,11 +51,11 @@ Firia.
 
 ## Hearing about fixes
 
-- This repository's security advisories:
-  <https://github.com/nodescale-dev/nodescale/security/advisories>
-- The release notes, also as a feed: <https://github.com/nodescale-dev/nodescale/releases.atom>
+Security fixes are announced in the release notes, also as a feed:
+<https://github.com/nodescale-dev/nodescale/releases.atom>
 
-To hear of a new advisory from GitHub itself, watch this repository with **All Activity**.
+To hear of a new release from GitHub itself, watch this repository with **Custom**, then
+**Releases**.
 
 ## Good-faith research
 
