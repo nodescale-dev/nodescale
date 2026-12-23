@@ -37,6 +37,7 @@ the fragments in `changelog.d/`.
 ### Changed
 
 - A debug build compiles MicroPython's garbage collector (`py/gc.c`) at `-Os` rather than `-O3`, which leaves the debug wp2_fg25_app image 696 bytes more flash; collections run slower on a debug image. Release builds are unchanged, and `py/vm.c` stays at `-O3` in every build. The debug wp2_fg25_app image also builds the Thread and Wi-SUN meshes' node code and the project's own glue (its app loop, start-up and tables) at `-Os`; to step through one of those files in a debugger, take it off the `-Os` list in the project's `CMakeLists.txt`.
+- A debug build leaves out the asserts of MicroPython's own sources, as a release build does, which leaves the debug wp2_fg25_app image about 24 KB more flash. The asserts of the core, the port and the SDK stay in. `firmware/docs/TheoryOfOps.md` says how to put them back.
 - An application goal whose install or trial a reset cut short, on a node with no application running in its place, is installed again after the five-minute holdoff, three installs in all, counted in its NV record; before, such a node ran nothing until `app.set` changed. With an application running, the goal stays failed as before.
 - The fleet route (`POST /api/v1/nodes/bulk/properties`) checks every value against its compiled set's spec range, as a single node's write does, and refuses the whole request naming the property and the range, rather than queueing a write the node would hold or refuse.
 - On the WP2, the core's version is 1.8 and the coprocessor's 0.7.
