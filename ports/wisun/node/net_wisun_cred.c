@@ -267,22 +267,23 @@ static size_t nv_read_der(uint32_t first, uint8_t *buf, size_t cap)
   return total;
 }
 
-// Writes a DER to the records from @p first, and deletes any it no longer fills.
+// Writes a DER to the records from @p first. The records it does not fill go
+// first: left until last, a reset before they went would join an old DER's tail
+// to a new one whose last record is full.
 static bool nv_write_der(uint32_t first, const uint8_t *der, size_t len)
 {
   size_t pieces = wisun_cred_nv_pieces(len, WISUN_CRED_NV_PIECE);
-  for (uint32_t i = 0; i < NV_KEY_WISUN_CRED_PIECES; i++) {
-    if (i < pieces) {
-      size_t off = (size_t)i * WISUN_CRED_NV_PIECE;
-      size_t n = len - off < WISUN_CRED_NV_PIECE ? len - off : WISUN_CRED_NV_PIECE;
-      if (nvm3_writeData(nvm3_defaultHandle, first + i, der + off, n) != ECODE_NVM3_OK) {
-        return false;
-      }
-    } else {
-      Ecode_t ec = nvm3_deleteObject(nvm3_defaultHandle, first + i);
-      if (ec != ECODE_NVM3_OK && ec != ECODE_NVM3_ERR_KEY_NOT_FOUND) {
-        return false;
-      }
+  for (size_t i = pieces; i < NV_KEY_WISUN_CRED_PIECES; i++) {
+    Ecode_t ec = nvm3_deleteObject(nvm3_defaultHandle, first + (uint32_t)i);
+    if (ec != ECODE_NVM3_OK && ec != ECODE_NVM3_ERR_KEY_NOT_FOUND) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < pieces; i++) {
+    size_t off = i * WISUN_CRED_NV_PIECE;
+    size_t n = len - off < WISUN_CRED_NV_PIECE ? len - off : WISUN_CRED_NV_PIECE;
+    if (nvm3_writeData(nvm3_defaultHandle, first + (uint32_t)i, der + off, n) != ECODE_NVM3_OK) {
+      return false;
     }
   }
   return true;
