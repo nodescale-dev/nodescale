@@ -340,7 +340,8 @@ $(BUILD)/test_wisun_cred_reset: test_wisun_cred_reset.c $(WCR_NODE)/net_wisun_cr
                                 $(patsubst $(MBEDTLS_SDK)/library/%.c,$(BUILD)/mbedtls/%.o,$(wildcard $(MBEDTLS_SDK)/library/*.c)) | $(BUILD)
 	$(CC) $(DM_FLAGS) $(SAN) $(NVM3_INC) $(WCR_CFG) -iquote $(WCR_NODE) -iquote $(NODE) -iquote host \
 	    -iquote ../../runtime -iquote $(GEN) -iquote .. -o $@ test_wisun_cred_reset.c $(WCR_NODE)/net_wisun_cred.c \
-	    $(NVM3_SRC) ../log_ring.c ../ota/crc32.c host/core_log_host.c $(BUILD)/mbedtls/*.o
+	    $(NVM3_SRC) ../log_ring.c ../ota/crc32.c host/core_log_host.c $(BUILD)/mbedtls/*.o \
+	    -Wl,--wrap=nvm3_writeData,--wrap=nvm3_deleteObject
 
 $(BUILD)/test_nv_refused: test_nv_refused.c $(NODE)/nv_refused.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote $(NODE) -o $@ $<

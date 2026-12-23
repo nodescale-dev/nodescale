@@ -13,12 +13,13 @@
 // each word it programs and each page it erases, which holds every point
 // between two records and every one inside NVM3's own writes, a repack's
 // included; the node then boots, installs what it finds and joins. Some of
-// those boots are cut too. A node left with no credential makes its request
-// and is enrolled again.
+// those boots are cut too. A node left with no credential is enrolled again, or
+// makes its request where the case gives it no certificate. Each NVM3 write and
+// delete of a change is also refused, alone and with every one after it.
 //
 // Not modelled, and so board:wisun-enrolment's to show: a word half programmed
 // as the power falls, the Wi-SUN stack (here a stand-in whose cache is one
-// record and whose calls succeed), PSA's own storage file (one record here) and
+// record), PSA's own storage file (one record here) and
 // a key the part wraps.
 
 #include <assert.h>
@@ -69,11 +70,15 @@ typedef struct {
   long steps;       // flash steps the boot took
   long cut_at;      // the step the reset comes before; -1 for none
   long erases;      // pages the boot erased
+  long nv_calls;    // NVM3 writes and deletes the action made
+  long refuse_at;   // the one refused; -1 for none
+  bool refuse_on;   // and every one after it
   bool installed;   // the install succeeded, so the node joins, as
   cred_t given;     // the credential the stack was given
   uint8_t identity[32];   // SHA-256 of the certificate the mesh knows the node by: a cached one, when the stack had one
   bool key_ok;
   char reply[2048];
+  char reply_to_act[160];
 } shared_t;
 static shared_t *g;
 
@@ -159,6 +164,29 @@ static void nv_open(void)
   CHECK(nvm3_open(&s_handle, &init) == SL_STATUS_OK, "NVM3 opens after the reset");
 }
 
+// The writes and deletes the node, PSA and the stack make, refused on demand.
+static bool s_acting;
+static bool refused_call(void)
+{
+  if (!s_acting) {
+    return false;
+  }
+  long n = g->nv_calls++;
+  return g->refuse_at >= 0 && (n == g->refuse_at || (g->refuse_on && n > g->refuse_at));
+}
+Ecode_t __real_nvm3_writeData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, const void *value, size_t len);
+Ecode_t __wrap_nvm3_writeData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, const void *value, size_t len);
+Ecode_t __wrap_nvm3_writeData(nvm3_Handle_t *h, nvm3_ObjectKey_t key, const void *value, size_t len)
+{
+  return refused_call() ? ECODE_NVM3_ERR_STORAGE_FULL : __real_nvm3_writeData(h, key, value, len);
+}
+Ecode_t __real_nvm3_deleteObject(nvm3_Handle_t *h, nvm3_ObjectKey_t key);
+Ecode_t __wrap_nvm3_deleteObject(nvm3_Handle_t *h, nvm3_ObjectKey_t key);
+Ecode_t __wrap_nvm3_deleteObject(nvm3_Handle_t *h, nvm3_ObjectKey_t key)
+{
+  return refused_call() ? ECODE_NVM3_ERR_STORAGE_FULL : __real_nvm3_deleteObject(h, key);
+}
+
 // PSA's storage over the same NVM3, one record a file, as the SDK's
 // sl_psa_its_nvm3.c keeps it.
 #define ITS_KEY(uid)  (0x83000u + (uint32_t)((uid) & 0xFFu))
@@ -241,8 +269,8 @@ sl_status_t sl_wisun_set_device_private_key_id(uint32_t id)
 }
 sl_status_t sl_wisun_clear_credential_cache(void)
 {
-  (void)nvm3_deleteObject(nvm3_defaultHandle, NV_STACK_CACHE);
-  return SL_STATUS_OK;
+  Ecode_t ec = nvm3_deleteObject(nvm3_defaultHandle, NV_STACK_CACHE);
+  return ec == ECODE_NVM3_OK || ec == ECODE_NVM3_ERR_KEY_NOT_FOUND ? SL_STATUS_OK : SL_STATUS_FAIL;
 }
 
 // The join: on the keys cached under an earlier certificate when there are
@@ -324,6 +352,7 @@ static bool boot(act_t act, const void *arg, long cut_at)
   memset(&g->given, 0, sizeof g->given);
   memset(g->identity, 0, sizeof g->identity);
   g->reply[0] = '\0';
+  g->reply_to_act[0] = '\0';
   g->cut_at = act == NULL ? cut_at : -1;
   g->steps = 0;
   g->erases = 0;
@@ -342,10 +371,14 @@ static bool boot(act_t act, const void *arg, long cut_at)
       g->steps = 0;
       g->erases = 0;
       g->cut_at = cut_at;
+      g->nv_calls = 0;
+      s_acting = true;
       act(arg);
+      snprintf(g->reply_to_act, sizeof g->reply_to_act, "%.150s", g->reply);
       if (s_later != NULL) {
         s_later(NULL);
       }
+      s_acting = false;
     }
     if (g->installed) {
       stack_join();
@@ -538,6 +571,35 @@ static void cut_everywhere(const char *what, act_t act, const void *arg, const c
   CHECK(last == end, "%s: run whole it ends as it should (%d)", what, last);
 }
 
+// @p act from the flash as it is, each NVM3 write and delete it makes refused.
+static void refuse_everywhere(const char *what, const cred_t *old, const cred_t *new)
+{
+  int seen[4] = { 0 };
+  memcpy(s_before, g->flash, sizeof s_before);
+  CHECK(boot(act_enrol, new, -1), "%s: the change runs", what);
+  long calls = g->nv_calls;
+  for (int on = 0; on < 2; on++) {
+    for (long n = 0; n < calls; n++) {
+      memcpy(g->flash, s_before, sizeof s_before);
+      g->refuse_at = n;
+      g->refuse_on = on != 0;
+      CHECK(boot(act_enrol, new, -1), "%s, call %ld refused: the boot runs", what, n);
+      bool applied = strstr(g->reply_to_act, "applied") != NULL;
+      CHECK(applied || strstr(g->reply_to_act, "error") != NULL, "%s: `cred apply` answers: %s", what, g->reply_to_act);
+      g->refuse_at = -1;
+      int got = outcome(old, new, what, n);
+      seen[got]++;
+      CHECK(got != MIX, "%s, call %ld refused: never a mix", what, n);
+      CHECK(!applied || got == NEW, "%s, call %ld refused: `applied` is the new credential", what, n);
+      if (got != NEW) {
+        CHECK(boot(act_enrol, new, -1) && outcome(old, new, what, n) == NEW, "%s: applied again, it is", what);
+      }
+    }
+  }
+  printf("  %-44s %4ld calls refused: %d old, %d new, %d none\n", what, 2 * calls, seen[OLD], seen[NEW], seen[NONE]);
+  CHECK(calls > 10 && seen[NONE] > 0, "%s: the refusals fall inside the change", what);
+}
+
 // The node on @p from, `cred apply` of @p to cut everywhere.
 static void change(const char *what, const uint32_t *keyed, const cred_t *from, const cred_t *to)
 {
@@ -577,6 +639,7 @@ int main(void)
   assert(m != MAP_FAILED);
   g = (shared_t *)(((uintptr_t)m + PAGE - 1u) & ~(uintptr_t)(PAGE - 1u));   // NVM3 wants its pages aligned
   memset(g->flash, 0xFF, sizeof g->flash);
+  g->refuse_at = -1;
   CHECK(boot(NULL, NULL, -1), "a blank node boots");
   assert(psa_crypto_init() == PSA_SUCCESS);
 
@@ -587,13 +650,15 @@ int main(void)
   static uint32_t keyed[NVM_BYTES / 4];
   memcpy(keyed, g->flash, sizeof keyed);
 
-  static ca_t a, a2, b, b2;
+  static ca_t a, a2, b, b2, b3, b4;
   new_ca(&a, "site CA", 400);
   a2 = a;                            // an owner's CA reissued: the same key and name, another certificate
   issue(&a2, &a2.key, a2.name, true, 400, &a2.cert);
   new_ca(&b, "site CA", 0);          // rotate-ca's: another key under the same name
   new_ca(&b2, "site CA", 3 * PIECE);
-  static cred_t a_short, a_again, a2_short, a_full, a_long, b_short, b_full;
+  new_ca(&b3, "site CA", 2 * PIECE);
+  new_ca(&b4, "site CA", WISUN_CRED_DER_MAX);
+  static cred_t a_short, a_again, a2_short, a_full, a_long, b_short, b_full, b_two, b_most;
   sign(&a, &pk, 480, &a_short);
   sign(&a, &pk, 480, &a_again);
   sign(&a2, &pk, 480, &a2_short);
@@ -601,6 +666,8 @@ int main(void)
   sign(&a, &pk, 900, &a_long);
   sign(&b, &pk, 480, &b_short);
   sign(&b2, &pk, 2 * PIECE, &b_full);
+  sign(&b3, &pk, 480, &b_two);
+  sign(&b4, &pk, WISUN_CRED_DER_MAX, &b_most);
 
   change("a first enrolment", keyed, NULL, &a_short);
   change("the same CA, a certificate as long", keyed, &a_short, &a_again);
@@ -612,7 +679,14 @@ int main(void)
   change("a new CA, last records full", keyed, &a_long, &b_full);
   change("a new CA, from last records full", keyed, &b_full, &a_short);
 
+  change("a shorter CA, its last record full", keyed, &b_full, &b_two);
+  change("the largest CA and certificate", keyed, &a_short, &b_most);
+  change("from the largest", keyed, &b_most, &b_two);
   change_full("a new CA, in a full store", keyed, &a_short, &b_short);
+
+  memcpy(g->flash, keyed, sizeof g->flash);
+  CHECK(boot(act_enrol, &b_most, -1), "enrolled");
+  refuse_everywhere("a new CA, NVM3 refusing", &b_most, &b_two);
 
   memcpy(g->flash, keyed, sizeof g->flash);
   CHECK(boot(act_enrol, &a_short, -1), "enrolled");
@@ -622,6 +696,8 @@ int main(void)
   mbedtls_pk_free(&a.key);
   mbedtls_pk_free(&b.key);
   mbedtls_pk_free(&b2.key);
+  mbedtls_pk_free(&b3.key);
+  mbedtls_pk_free(&b4.key);
   mbedtls_psa_crypto_free();
   printf("test_wisun_cred_reset: %d checks ok\n", s_checks);
   return 0;

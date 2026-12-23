@@ -293,19 +293,22 @@ static bool nv_write_der(uint32_t first, const uint8_t *der, size_t len)
   return true;
 }
 
-static void pending_store(uint32_t pending)
+// False, with s_pending as it was, when NVM3 did not take it.
+static bool pending_store(uint32_t pending)
 {
   if (pending == s_pending) {
-    return;
+    return true;
   }
-  s_pending = pending;
   Ecode_t ec = pending == 0u
                ? nvm3_deleteObject(nvm3_defaultHandle, NV_KEY_WISUN_CRED_PENDING)
                : nvm3_writeData(nvm3_defaultHandle, NV_KEY_WISUN_CRED_PENDING, &pending, sizeof pending);
   if (ec != ECODE_NVM3_OK && !(pending == 0u && ec == ECODE_NVM3_ERR_KEY_NOT_FOUND)) {
     core_log(APP_LOG_LEVEL_ERROR, "cred: could not keep the work left for the next install (0x%lx)\n",
              (unsigned long)ec);
+    return false;
   }
+  s_pending = pending;
+  return true;
 }
 
 // Reads what is stored, and checks it against this node.
@@ -421,7 +424,7 @@ bool net_wisun_cred_install(void)
   // clear refused, the node does not join, and the clear stays pending.
   if (wisun_cred_install_clears(s_pending)) {
     sl_status_t ret = sl_wisun_clear_credential_cache();
-    pending_store(wisun_cred_pending_after_install(s_pending, ret == SL_STATUS_OK));
+    (void)pending_store(wisun_cred_pending_after_install(s_pending, ret == SL_STATUS_OK));
     if (ret != SL_STATUS_OK) {
       s_stack_step = "cache";
       s_stack_status = ret;
@@ -444,12 +447,13 @@ static void reply_error(const char *why)
 }
 
 // A change: the next install clears the stack's cache, whenever it comes, and
-// the node says again if it is left with no credential.
-static void mark_change(void)
+// the node says again if it is left with no credential. False when the clear
+// could not be kept.
+static bool mark_change(void)
 {
-  pending_store(wisun_cred_pending_after_change(s_pending));
   s_told = false;
   s_refusal_told = false;
+  return pending_store(wisun_cred_pending_after_change(s_pending));
 }
 
 static void cred_status(void)
@@ -604,18 +608,18 @@ static void cred_apply(void)
     reply_error(why);
     return;
   }
-  // The clear is kept first: a reset before the rejoin still clears the cache.
+  // The clear is kept first, or nothing is changed: a reset before the rejoin
+  // still clears the cache.
   // Then the order alone keeps old and new apart: the old certificate goes
   // first and the new one is written last, so a reset in between leaves no
   // whole certificate, whatever the CA's records hold. The node is then
   // unenrolled, and is enrolled again.
-  mark_change();
-  bool ok = nv_delete_der(NV_KEY_WISUN_CERT) && nv_delete_der(NV_KEY_WISUN_CA)
+  bool ok = mark_change() && nv_delete_der(NV_KEY_WISUN_CERT) && nv_delete_der(NV_KEY_WISUN_CA)
             && nv_write_der(NV_KEY_WISUN_CA, s_stage_ca, s_stage_ca_len)
             && nv_write_der(NV_KEY_WISUN_CERT, s_stage_cert, s_stage_cert_len);
   refresh();   // what is stored now, so `cred` tells the truth either way
   if (!ok || !s_enrolled) {
-    reply_error(!ok ? "the NVM3 write failed" : s_why);
+    reply_error(!ok ? "the NVM3 write failed; cred apply again" : s_why);
     return;
   }
   s_stage_cert_len = 0;
@@ -627,7 +631,7 @@ static void cred_apply(void)
 
 static void cred_wipe(void)
 {
-  mark_change();
+  (void)mark_change();   // the next `cred apply` keeps it if this did not
   if (key_stored(NULL)) {
     (void)psa_destroy_key(WISUN_CRED_KEY_ID);
   }
