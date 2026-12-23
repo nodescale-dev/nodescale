@@ -43,6 +43,7 @@ the fragments in `changelog.d/`.
 - The MG24 dev kit's image (`dk_mg24_app`) runs Thread on its one chip directly, with no coprocessor link inside it: `nodescale_core` takes `ONECHIP` for a board with no coprocessor. The kit is a Thread router with 64 message buffers and 10 children, and no longer carries BLE or OpenThread's CLI (`ot`); `nb` still lists its neighbors. The new `radio` command shows its Thread transmit power, set with `dm node txPwrCoproc`, and shows and sets its antenna.
 - The SDK's laptop fake of `cli.run()` raises `RuntimeError` inside `dm.batch()`, as a node does, and its errors carry the node's own words ("unknown command", "empty command", `[Errno 1] EPERM`).
 - `GOVERNANCE.md` sets out how a change merges: through a pull request, reviewed by a person or an AI agent other than its author, with every review thread resolved and the checks passing. The author may run the AI reviewer and post its review. It no longer promises a person's approval on every merge; the maintainers decide what merges and are accountable for it.
+- `SECURITY.md` sets out how a vulnerability is handled: report it privately, to security@nodescale.org or through GitHub's private reporting; fixes go into the latest release and are noted in its release notes. Reports are reviewed as time allows, with no commitment on response or fix times: the earlier promise of a published fix within 90 days is withdrawn.
 
 ### Fixed
 
