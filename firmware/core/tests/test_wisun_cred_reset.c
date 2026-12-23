@@ -74,6 +74,7 @@ typedef struct {
   long nv_calls;    // NVM3 writes and deletes the action made
   long refuse_at;   // the one refused; -1 for none
   bool refuse_on;   // and every one after it
+  bool unreadable;  // PSA's storage cannot be read
   bool installed;   // the install succeeded, so the node joins, as
   cred_t given;     // the credential the stack was given
   uint8_t identity[32];   // SHA-256 of the certificate the mesh knows the node by: a cached one, when the stack had one
@@ -201,6 +202,9 @@ psa_status_t psa_its_get_info(psa_storage_uid_t uid, struct psa_storage_info_t *
 {
   uint32_t type;
   size_t len;
+  if (g->unreadable) {
+    return PSA_ERROR_STORAGE_FAILURE;
+  }
   if (nvm3_getObjectInfo(nvm3_defaultHandle, ITS_KEY(uid), &type, &len) != ECODE_NVM3_OK) {
     return PSA_ERROR_DOES_NOT_EXIST;
   }
@@ -640,8 +644,8 @@ static void refuse_everywhere(const char *what, act_t act, const void *arg, cons
         CHECK(boot(act, arg, -1) && outcome(old, new, what, n) == end, "%s: run again, it is", what);
       }
       if (new == NULL && !is_done) {
-        CHECK(boot(act, arg, -1) && strstr(g->reply_to_act, done) != NULL && records_left() == 0,
-              "%s: run again, nothing is left: %s", what, g->reply_to_act);
+        CHECK(boot(act, arg, -1) && strstr(g->reply_to_act, done) != NULL, "%s: run again: %s", what, g->reply_to_act);
+        CHECK(records_left() == 0, "%s: run again, nothing is left", what);
       }
     }
   }
@@ -751,6 +755,19 @@ int main(void)
   memcpy(g->flash, keyed, sizeof g->flash);
   CHECK(boot(act_enrol, &b_most, -1), "enrolled");
   refuse_everywhere("cred wipe, NVM3 refusing", act_line, "cred wipe", "wiped", &b_most, NULL, NONE);
+
+  // A key that cannot be read is not a key that is gone.
+  memcpy(g->flash, keyed, sizeof g->flash);
+  g->unreadable = true;
+  CHECK(boot(act_line, "cred wipe", -1) && strstr(g->reply_to_act, "error") != NULL, "the key unreadable: %s",
+        g->reply_to_act);
+  g->unreadable = false;
+  CHECK(records_left() == 1, "the key is still stored");
+  for (int i = 0; i < 2; i++) {   // the second with nothing stored
+    CHECK(boot(act_line, "cred wipe", -1) && strstr(g->reply_to_act, "wiped") != NULL, "cred wipe: %s",
+          g->reply_to_act);
+    CHECK(records_left() == 0, "nothing is left");
+  }
 
   printf("test_wisun_cred_reset: %d checks ok\n", s_checks);
   return 0;

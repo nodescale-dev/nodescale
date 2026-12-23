@@ -144,6 +144,15 @@ static bool key_present(void)
   return key_stored(&usable) && usable;
 }
 
+// Destroys the key. True only when PSA says there is none: a store that could
+// not be read is not one without a key.
+static bool key_destroy(void)
+{
+  (void)psa_crypto_init();
+  psa_status_t st = psa_destroy_key(WISUN_CRED_KEY_ID);
+  return (st == PSA_SUCCESS || st == PSA_ERROR_INVALID_HANDLE) && !key_stored(NULL);
+}
+
 // The node's public key, as the 65-byte uncompressed point.
 static bool own_public_point(uint8_t out[65])
 {
@@ -632,16 +641,14 @@ static void cred_apply(void)
 static void cred_wipe(void)
 {
   (void)mark_change();   // the next `cred apply` keeps it if this did not
-  if (key_stored(NULL)) {
-    (void)psa_destroy_key(WISUN_CRED_KEY_ID);
-  }
-  bool gone = nv_delete_der(NV_KEY_WISUN_CERT);
+  bool gone = key_destroy();
+  gone = nv_delete_der(NV_KEY_WISUN_CERT) && gone;
   gone = nv_delete_der(NV_KEY_WISUN_CA) && gone;
   s_stage_cert_len = 0;
   s_stage_ca_len = 0;
   refresh();
   core_post_delayed(rejoin_later, NULL, WISUN_CRED_REJOIN_MS);
-  if (!gone || key_stored(NULL)) {
+  if (!gone) {
     reply_error("the NVM3 delete failed; cred wipe again");
     return;
   }
