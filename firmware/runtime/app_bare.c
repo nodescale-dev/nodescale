@@ -33,11 +33,13 @@ static volatile uint32_t s_head;   // next to dispatch; AppMain moves it
 static volatile uint32_t s_tail;   // next free; post_event() moves it
 static volatile uint32_t s_drops;  // lost since AppMain last reported
 
+// A delayed event's place: taken until its timer has fired, and then while the
+// event waits for room in the ring.
 typedef struct {
   sl_sleeptimer_timer_handle_t handle;
-  AppEventHandler_t func;
-  void *arg;
-  volatile bool in_use;
+  AppEvent_t event;
+  app_sure_t sure;
+  volatile bool taken;
 } delayed_t;
 
 typedef struct {
@@ -59,21 +61,27 @@ static uint32_t queue_depth(void)
   return (s_tail + QUEUE_SIZE - s_head) % QUEUE_SIZE;
 }
 
+bool app_port_put(const AppEvent_t *e)
+{
+  uint32_t next = (s_tail + 1) % QUEUE_SIZE;
+  if (next == s_head) {
+    return false;
+  }
+  s_queue[s_tail] = *e;
+  s_tail = next;
+  return true;
+}
+
 bool post_event(const AppEvent_t *e)
 {
-  bool ok;
+  if (app_queue(e)) {
+    return true;
+  }
   CORE_DECLARE_IRQ_STATE;
   CORE_ENTER_ATOMIC();
-  uint32_t next = (s_tail + 1) % QUEUE_SIZE;
-  ok = (next != s_head);
-  if (ok) {
-    s_queue[s_tail] = *e;
-    s_tail = next;
-  } else {
-    s_drops++;
-  }
+  s_drops++;
   CORE_EXIT_ATOMIC();
-  return ok;
+  return false;
 }
 
 static bool take(AppEvent_t *e)
@@ -138,6 +146,7 @@ void app_main_start(uint32_t stack_bytes)
     if (got || s_polling) {
       app_loop_pass(got ? &e : NULL, queue_count);
     }
+    app_run_held(queue_count);
   }
 }
 
@@ -157,47 +166,57 @@ void app_port_set_poll_period(uint32_t period_ms)
   }
 }
 
+void *app_port_take(void)
+{
+  delayed_t *ctx = NULL;
+  uint32_t pending = 1;
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
+    delayed_t *c = &s_delayed[i];
+    if (c->taken || c->sure.waiting) {
+      pending++;
+    } else if (ctx == NULL) {
+      ctx = c;
+      ctx->taken = true;
+    }
+  }
+  CORE_EXIT_ATOMIC();
+  if (ctx != NULL) {
+    app_delayed_pending(pending);
+  }
+  return ctx;
+}
+
+void app_port_drop(void *room)
+{
+  ((delayed_t *)room)->taken = false;
+}
+
+// Its time has come: queue it, or have it wait where it is.
+static void deliver(delayed_t *ctx)
+{
+  if (!app_queue(&ctx->event)) {
+    app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
+  }
+  ctx->taken = false;
+}
+
 // One-shot timer callback - executes in the sleeptimer's interrupt
 static void delayed_event_timer_callback(sl_sleeptimer_timer_handle_t *handle, void *data)
 {
   (void)handle;
-  delayed_t *ctx = data;
-  (void)post_event_handler(ctx->func, ctx->arg);
-  ctx->in_use = false;
+  deliver(data);
+  app_start_delayed();
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms)
 {
-  if (func == NULL || delay_ms == 0) {
-    if (func != NULL) {
-      post_event_handler(func, arg);
-    }
-    return;
-  }
-
-  delayed_t *ctx = NULL;
-  CORE_DECLARE_IRQ_STATE;
-  CORE_ENTER_ATOMIC();
-  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
-    if (!s_delayed[i].in_use) {
-      ctx = &s_delayed[i];
-      ctx->in_use = true;
-      break;
-    }
-  }
-  CORE_EXIT_ATOMIC();
-
-  if (ctx == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: No free slots for delayed event\n");
-    return;
-  }
-
-  ctx->func = func;
-  ctx->arg = arg;
+  delayed_t *ctx = room;
+  ctx->event = *e;
   if (sl_sleeptimer_start_timer_ms(&ctx->handle, delay_ms, delayed_event_timer_callback,
                                    ctx, 0, 0) != SL_STATUS_OK) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to start delayed event timer\n");
-    ctx->in_use = false;
+    deliver(ctx);   // early, not lost
   }
 }
 

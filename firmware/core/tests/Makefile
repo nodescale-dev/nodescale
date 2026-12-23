@@ -78,6 +78,12 @@
 # test_ble_ad: the AD structure reader of the coprocessor's BLE scan (ble_ad.h):
 # BTHome service data, an AltBeacon, both in one frame, a truncated structure
 # and a zero-length one.
+# test_app_loop: AppMain's loop (runtime/app.c) with app_rtos.c, and with
+# app_bare.c (test_app_loop_bare), over a queue, timers and a clock of the
+# test's: an event the full queue refuses still runs, once and in its turn,
+# and does not run while AppMain is stuck; a delayed
+# one is late and not lost with 16 pending; and a download (ota/tftp_get.c)
+# over the RTOS loop ends.
 # test_ble_core_listen: the application's BLE listen (node/ble_core.c) against
 # the file itself and the real link client, with a fake coprocessor on the
 # UART and AppMain's queue and the RTOS stubbed: listening() is what the
@@ -218,7 +224,8 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
          $(BUILD)/test_app_area $(BUILD)/test_bundle_mgr $(BUILD)/test_bundle_mgr_secure $(BUILD)/test_fw_target \
          $(BUILD)/test_uart_frame $(BUILD)/test_uart_frame_link $(BUILD)/test_uart_frame_boot \
          $(BUILD)/test_hex_decode $(BUILD)/test_ble_ad $(BUILD)/test_ble_core_listen \
-         $(BUILD)/test_net_mesh $(BUILD)/test_net_thread_ot $(BUILD)/test_net_thread_ot_secure $(BUILD)/test_console_busy $(BUILD)/test_lzma_enc
+         $(BUILD)/test_net_mesh $(BUILD)/test_net_thread_ot $(BUILD)/test_net_thread_ot_secure $(BUILD)/test_console_busy $(BUILD)/test_lzma_enc \
+         $(BUILD)/test_app_loop $(BUILD)/test_app_loop_bare
 
 # The SDK's NVM3 itself, configured as the image's (host/nvm3_default_config.h
 # holds wp2_fg25_app.slcp's NVM3 settings), with host/nvm3_sdk standing in for
@@ -337,6 +344,16 @@ $(BUILD)/test_hex_decode: test_hex_decode.c $(NODE)/hex_decode.h | $(BUILD)
 
 $(BUILD)/test_ble_ad: test_ble_ad.c ../ble_ad.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote .. -o $@ $<
+
+APP_LOOP_DEPS := test_app_loop.c ../../runtime/app.c ../../runtime/app.h ../../runtime/app_port.h host/cmsis_os2.h \
+                 $(wildcard host/app_loop/*.h)
+APP_LOOP_INC  := -iquote host/app_loop -iquote host -iquote ../../runtime
+$(BUILD)/test_app_loop: $(APP_LOOP_DEPS) ../../runtime/app_rtos.c ../ota/tftp_get.c ../ota/tftp_get.h ../core_port.h $(LOG_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) $(APP_LOOP_INC) -iquote .. -o $@ test_app_loop.c ../../runtime/app_rtos.c \
+	    ../ota/tftp_get.c $(LOG_SRC) host/core_log_host.c
+
+$(BUILD)/test_app_loop_bare: $(APP_LOOP_DEPS) ../../runtime/app_bare.c | $(BUILD)
+	$(CC) $(CFLAGS) -DAPP_BARE $(SAN) $(APP_LOOP_INC) -o $@ test_app_loop.c ../../runtime/app_bare.c
 
 BLE_CORE_SRC := $(NODE)/ble_core.c ../coproc_link/coproc_link.c ../coproc_link/coproc_link_client.c $(LOG_SRC) \
                 host/core_log_host.c $(QCBOR_SRC)

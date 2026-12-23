@@ -28,7 +28,7 @@
 // The longest registration delay a node draws, whatever an advertisement says:
 // a bound on a corrupt or hostile value, well above what a gateway asks.
 #define REGISTRATION_DELAY_MAX_S             600U
-// How far past its due time a pending registration is presumed lost (s_reg_due_ms).
+// How far past its due time a pending registration is taken as held up (s_reg_due_ms).
 #define REGISTRATION_PENDING_GRACE_MS        30000U
 
 typedef struct _Advertisement {
@@ -89,8 +89,8 @@ static uint64_t s_status_word = 0;
 // A registration is scheduled and has not yet run. While it is, an
 // advertisement schedules no other: one pending send at a time, however long
 // the gateway's spread is against its advertisement interval. s_reg_due_ms is
-// the uptime it should run at: one still pending well past it was never run
-// (the delayed-event pool was full), and must not block registration for good.
+// the uptime it should run at: one still pending well past it is held up,
+// and the next advertisement may schedule it again.
 static bool s_reg_pending = false;
 static uint64_t s_reg_due_ms = 0;
 // An advertisement has been heard since boot. Until one has, a request does
@@ -525,7 +525,8 @@ static void udp_rpc_handler(const net_addr_t *remote_addr, const char *command, 
              (unsigned long)last_advertisement.spread);
     s_reg_pending = true;
     s_reg_due_ms = core_uptime_ms() + delay_ms;
-    core_post_delayed(send_registration_handler, NULL, delay_ms);
+    static core_place_t s_later;
+    core_post_delayed(&s_later, send_registration_handler, NULL, delay_ms);
 
   } else {
     core_log(CORE_LOG_WARNING, "Unknown UDP RPC command: %s\n", command);

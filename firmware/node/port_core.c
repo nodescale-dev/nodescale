@@ -157,7 +157,8 @@ static void expire_now(void *arg);
 static void expiry_fired(void *arg)
 {
   (void)arg;
-  (void)post_event_handler(expire_now, NULL);
+  static app_sure_t s_post;
+  post_event_sure(&s_post, expire_now, NULL);
 }
 
 // Aim the timer at the earliest pending deadline, or leave it idle.
@@ -639,7 +640,8 @@ void port_core_release(void)
   (void)osMutexRelease(s_async_lock);
   if (s_vm_opened) {
     s_vm_opened = false;
-    (void)post_event_handler(release, NULL);
+    static app_sure_t s_post;
+    post_event_sure(&s_post, release, NULL);
   }
 }
 

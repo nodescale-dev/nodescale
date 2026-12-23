@@ -81,7 +81,7 @@ a valid one it takes the time and the status word, and resets its poll-versus-br
   `register` after a random delay in `[0, spread_s)`, or `[0, window_s)` when there is no spread.
   It holds one registration pending at a time: an advertisement that arrives while one waits
   schedules nothing, so the next one after it has run is its retry. A pending one still waiting
-  30 s past its due time is taken as lost (its delayed event was never run) and replaced. When it
+  30 s past its due time is held up, and the next advertisement schedules it again. When it
   runs, a registration that a request has confirmed in the meantime is not sent: the gateway has
   the node already, and would read a fresh `register` as a reboot.
 - **Registration confirmed**: nothing more. The advertisement only counts as contact.

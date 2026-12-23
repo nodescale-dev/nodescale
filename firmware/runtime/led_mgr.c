@@ -47,7 +47,8 @@ static void phase(void *arg);
 void led_mgr_init(void)
 {
     app_log_level(APP_LOG_LEVEL_INFO, "Initializing LED manager\n");
-    post_event_handler_delayed(phase, NULL, s_off_ms);
+    static app_sure_t s_later;
+    post_event_sure_delayed(&s_later, phase, NULL, s_off_ms);
 }
 
 void led_mgr_set(led_mgr_id_t id, bool on)
@@ -108,5 +109,6 @@ static void phase(void *arg)
     (void)arg;
     s_wink = s_hb_enabled && !s_wink;
     drive(LED_MGR_GREEN, s_wink ? !s_base[LED_MGR_GREEN] : s_base[LED_MGR_GREEN]);
-    post_event_handler_delayed(phase, NULL, s_wink ? s_on_ms : s_off_ms);
+    static app_sure_t s_later;
+    post_event_sure_delayed(&s_later, phase, NULL, s_wink ? s_on_ms : s_off_ms);
 }

@@ -51,7 +51,8 @@ static void apply_verdicts(void *arg)
 {
   (void)arg;
   if (!data_model_lock(0)) {   // the application holds it (dm.batch()): shortly
-    post_event_handler_delayed(apply_verdicts, NULL, 20);
+    static app_sure_t s_later;
+    post_event_sure_delayed(&s_later, apply_verdicts, NULL, 20);
     return;
   }
   for (int g = 0; g < DM_MAX_GUARDS; g++) {
@@ -70,9 +71,8 @@ void dm_core_guard_verdict(int guard, uint32_t generation, uint8_t code)
     return;
   }
   __atomic_store_n(&s_verdicts[guard], ((generation & DM_GUARD_GEN_MASK) << 8) | code, __ATOMIC_RELAXED);
-  if (!post_event_handler(apply_verdicts, NULL)) {
-    post_event_handler_delayed(apply_verdicts, NULL, 20);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, apply_verdicts, NULL);
 }
 
 // ------------------------------------------------------------------- dm

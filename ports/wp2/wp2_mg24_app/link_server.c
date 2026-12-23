@@ -132,7 +132,8 @@ static bool ctl_handle(const char *cmd, QCBORDecodeContext *args)
     link_send();
   } else {
     link_reply(id, COPROC_LINK_OK);
-    post_event_handler_delayed(reboot ? do_reboot : do_bootloader, NULL, REBOOT_DELAY_MS);
+    static app_sure_t s_post;
+    post_event_sure_delayed(&s_post, reboot ? do_reboot : do_bootloader, NULL, REBOOT_DELAY_MS);
   }
   return true;
 }

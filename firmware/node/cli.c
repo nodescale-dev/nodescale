@@ -180,9 +180,9 @@ static void cmd_events(int argc, char *argv[])
   const EventLoopStats_t *st = get_event_loop_stats();
   printf("\r\nMain:   longest handler %lu us, average %lu us, longest poll %lu us",
          (unsigned long)st->t_ev_max_us, (unsigned long)st->t_ev_avg_us, (unsigned long)st->t_poll_max_us);
-  printf("\r\n        %llu handlers run; queue peak %lu, %lu dropped",
+  printf("\r\n        %llu handlers run; queue peak %lu, %lu dropped; delayed peak %lu",
          (unsigned long long)st->total_iterations, (unsigned long)st->max_queue_count,
-         (unsigned long)st->evt_drops);
+         (unsigned long)st->evt_drops, (unsigned long)st->delayed_max);
   if (coproc_link_client_up()) {
     const coproc_link_peer_t *peer = coproc_link_client_peer();
     printf("\r\nCoproc: longest handler %lu us, longest poll %lu us, as of the last ping",
@@ -285,13 +285,15 @@ void cli_reply(uint32_t seq, const char *text)
     s_remote_reply_seq = seq;
     strncpy(s_remote_reply, text, CLI_REPLY_MAX - 1);
     s_remote_reply[CLI_REPLY_MAX - 1] = '\0';
-    (void)post_event_handler(remote_reply_handler, NULL);
+    static app_sure_t s_post;
+    post_event_sure(&s_post, remote_reply_handler, NULL);
     return;
   }
   s_reply_seq = seq;
   strncpy(s_reply, text, CLI_REPLY_MAX - 1);
   s_reply[CLI_REPLY_MAX - 1] = '\0';
-  (void)post_event_handler(reply_handler, NULL);
+  static app_sure_t s_post;
+  post_event_sure(&s_post, reply_handler, NULL);
 }
 
 void cli_on_remote_answer(cli_answer_fn_t fn)

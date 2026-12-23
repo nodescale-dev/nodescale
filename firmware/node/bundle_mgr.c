@@ -72,13 +72,13 @@ static void unlock(void)
 }
 
 // An AppMain handler's lock: held by the VM task, the handler runs again
-// shortly instead.
-static bool handler_lock(AppEventHandler_t again)
+// shortly instead, waiting in its own place.
+static bool handler_lock(app_sure_t *later, AppEventHandler_t again)
 {
   if (try_lock()) {
     return true;
   }
-  post_event_handler_delayed(again, NULL, LOCK_RETRY_MS);
+  post_event_sure_delayed(later, again, NULL, LOCK_RETRY_MS);
   return false;
 }
 
@@ -292,9 +292,8 @@ static bool refetch_signed(const char *why);
 
 static void verify_next(void)
 {
-  if (!post_event_handler(verify_step, NULL)) {
-    post_event_handler_delayed(verify_step, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, verify_step, NULL);
 }
 
 static bool unsettled(void);
@@ -372,7 +371,8 @@ static void verify_step_locked(void)
 static void verify_step(void *arg)
 {
   (void)arg;
-  if (handler_lock(verify_step)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, verify_step)) {
     verify_step_locked();
     unlock();
   }
@@ -531,7 +531,8 @@ static fetch_form_t first_form(void)
 static void fetch_next(void *arg)
 {
   (void)arg;
-  if (!handler_lock(fetch_next)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, fetch_next)) {
     return;
   }
   if (s_state == ST_FETCHING && !fetch_form(first_form())) {
@@ -554,9 +555,8 @@ static void fall_back(fetch_form_t form, bool checked, const char *what, const c
   s_fallback = form;
   s_fallback_checked = checked;
   app_log_info("Bundle: %s %s %s %s; fetching it %s\n", s_fallback_for, as[s_fetch_form], what, why, as[form]);
-  if (!post_event_handler(fetch_next, NULL)) {
-    post_event_handler_delayed(fetch_next, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, fetch_next, NULL);
 }
 
 // A form that did not serve: fetch the next at once, in the same attempt. The
@@ -656,7 +656,8 @@ static void fetch_done_locked(fw_fetch_result_t result)
 static void fetch_done(fw_fetch_result_t result)
 {
   s_fetch_result = result;
-  if (handler_lock(fetch_again)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, fetch_again)) {
     fetch_done_locked(result);
     unlock();
   }
@@ -667,7 +668,8 @@ static void fetch_done(fw_fetch_result_t result)
 static void on_install_refused(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_install_refused)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_install_refused)) {
     return;
   }
   if (s_state == ST_INSTALLING) {
@@ -798,9 +800,8 @@ bool bundle_mgr_install_starts(void)
     s_install_pending = false;
     s_unsettled_since = get_system_time_ms();
     s_unsettled_since += s_unsettled_since == 0;
-    if (!post_event_handler(on_install_refused, NULL)) {
-      post_event_handler_delayed(on_install_refused, NULL, 10);
-    }
+    static app_sure_t s_post;
+    post_event_sure(&s_post, on_install_refused, NULL);
     unlock();
     return false;
   }
@@ -910,7 +911,8 @@ static void on_installed_locked(void)
 static void on_installed(void *arg)
 {
   (void)arg;
-  if (handler_lock(on_installed)) {
+  static app_sure_t s_later;
+  if (handler_lock(&s_later, on_installed)) {
     on_installed_locked();
     unlock();
   }
@@ -943,9 +945,8 @@ void bundle_mgr_installed(bool ok, const char *why)
   strncpy(s_installed.why, why != NULL ? why : "", sizeof s_installed.why - 1);
   s_trial = ok;
   s_install_pending = false;
-  if (!post_event_handler(on_installed, NULL)) {
-    post_event_handler_delayed(on_installed, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_installed, NULL);
   unlock();
 }
 
@@ -1057,7 +1058,8 @@ static void report_cur(const char *app, const char *version, const char *hash)
 static void on_running(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_running)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_running)) {
     return;
   }
   if (!s_trial) {
@@ -1091,9 +1093,8 @@ void bundle_mgr_running(const char *app, const char *version, const char *hash, 
   // On trial, the image failed its check and the copy came back
   // (_install.start()): the trial has nothing to pass.
   s_other = s_trial && !hold && strncmp(s_run_hash, s_hash_hex, 16) != 0;
-  if (!post_event_handler(on_running, NULL)) {
-    post_event_handler_delayed(on_running, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_running, NULL);
   unlock();
 }
 
@@ -1118,7 +1119,8 @@ static void load_failed(void);
 static void on_lost(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_lost)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_lost)) {
     return;
   }
   s_lost = s_lost_msg;
@@ -1142,9 +1144,8 @@ void bundle_mgr_lost(app_err_t err, const char *why, const char *app, const char
   if (app != NULL && app[0] != '\0') {
     (void)snprintf(s_lost_msg.goal, sizeof s_lost_msg.goal, "%s@%s", app, version != NULL ? version : "");
   }
-  if (!post_event_handler(on_lost, NULL)) {
-    post_event_handler_delayed(on_lost, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_lost, NULL);
 }
 
 bool bundle_mgr_busy(void)
@@ -1884,7 +1885,8 @@ bool bundle_mgr_rollback_pending(void)
 static void on_rolled_back(void *arg)
 {
   (void)arg;
-  if (!handler_lock(on_rolled_back)) {
+  static app_sure_t s_later;
+  if (!handler_lock(&s_later, on_rolled_back)) {
     return;
   }
   if (s_rolled.ok) {
@@ -1907,9 +1909,8 @@ void bundle_mgr_rolled_back(bool ok, const char *why, const char *app, const cha
   (void)snprintf(s_rolled.why, sizeof s_rolled.why, "%s", why);
   (void)snprintf(s_rolled.app, sizeof s_rolled.app, "%s", app);
   (void)snprintf(s_rolled.version, sizeof s_rolled.version, "%s", version);
-  if (!post_event_handler(on_rolled_back, NULL)) {
-    post_event_handler_delayed(on_rolled_back, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, on_rolled_back, NULL);
   unlock();
 }
 

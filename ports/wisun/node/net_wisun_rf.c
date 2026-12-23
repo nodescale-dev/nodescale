@@ -75,7 +75,8 @@ static void rf_leave_poll(void *arg)
                     (unsigned)state);
       return;
     }
-    core_post_delayed(rf_leave_poll, NULL, LEAVE_POLL_MS);
+    static core_place_t s_later;
+    core_post_delayed(&s_later, rf_leave_poll, NULL, LEAVE_POLL_MS);
     return;
   }
   s_rf.mode = NET_WISUN_RF_IDLE;

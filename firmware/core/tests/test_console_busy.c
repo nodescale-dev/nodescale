@@ -113,11 +113,16 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
 {
-  (void)func;
-  (void)arg;
+  (void)place;
+  (void)post_event_handler(func, arg);
+}
+
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
+{
   (void)delay_ms;
+  post_event_sure(place, func, arg);
 }
 
 #define MAX_COMMANDS 16

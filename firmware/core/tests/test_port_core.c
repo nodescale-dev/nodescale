@@ -170,6 +170,12 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  (void)place;
+  CHECK(post_event_handler(func, arg));
+}
+
 uint64_t get_system_time_ms(void) { return s_now_ms; }
 uint64_t core_uptime_ms(void) { return s_now_ms; }   // the log ring's clock
 

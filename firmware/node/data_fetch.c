@@ -151,9 +151,8 @@ bool data_fetch_start(const char *name)
   s.state = DATA_FETCH_FETCHING;
   s_asked++;
   df_unlock(l);
-  if (!post_event_handler(start_on_appmain, NULL)) {
-    post_event_handler_delayed(start_on_appmain, NULL, 10);
-  }
+  static app_sure_t s_post;
+  post_event_sure(&s_post, start_on_appmain, NULL);
   return true;
 }
 
@@ -257,7 +256,8 @@ void data_fetch_release(void)
   memset(&s, 0, sizeof s);
   s_asked++;
   df_unlock(l);
-  if (fetching && !post_event_handler(abort_fetch, NULL)) {
-    post_event_handler_delayed(abort_fetch, NULL, 10);
+  if (fetching) {
+    static app_sure_t s_post;
+    post_event_sure(&s_post, abort_fetch, NULL);
   }
 }

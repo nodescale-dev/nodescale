@@ -12,23 +12,28 @@
 #include "app_port.h"
 #include "app_log.h"
 #include "cmsis_os2.h"
+#include "sl_core.h"
 
 static osMessageQueueId_t g_evtq;
+#define QUEUE_EVENTS 10
 
 // How long the loop waits for an event while a loop poll is set, in kernel
 // ticks.
 static uint32_t g_loop_poll_ticks = osWaitForever;
 
-// Context for delayed one-shot events (static pool)
+// A delayed event's place, of a static pool: taken until its timer has fired,
+// and then while the event waits for room in the queue.
 typedef struct {
-  AppEventHandler_t func;
-  void *arg;
-  osTimerId_t timer_id;
-  bool in_use;
+  AppEvent_t event;
+  osTimerId_t timer_id;   // made as AppMain starts, so that none has to be found later
+  app_sure_t sure;
+  volatile bool taken;
 } DelayedEventContext_t;
 
 #define MAX_PENDING_DELAYED_EVENTS 16
 static DelayedEventContext_t g_delayed_events[MAX_PENDING_DELAYED_EVENTS];
+
+static void delayed_event_timer_callback(void *arg);
 
 // Main application task "AppMain" - runs the main event loop
 static void app_task(void *args)
@@ -46,6 +51,7 @@ static void app_task(void *args)
     osStatus_t status = osMessageQueueGet(g_evtq, &e, NULL, g_loop_poll_ticks);
 
     app_loop_pass((status == osOK) ? &e : NULL, queue_count);
+    app_run_held(queue_count);
   }
 }
 
@@ -61,8 +67,14 @@ void app_port_set_poll_period(uint32_t period_ms)
 
 void app_main_start(uint32_t stack_bytes)
 {
-  g_evtq = osMessageQueueNew(10, sizeof(AppEvent_t), NULL);
+  g_evtq = osMessageQueueNew(QUEUE_EVENTS, sizeof(AppEvent_t), NULL);
   assert(g_evtq != NULL);
+  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
+    const osTimerAttr_t timer_attr = { .name = "DelayedEvent" };
+    g_delayed_events[i].timer_id = osTimerNew(delayed_event_timer_callback, osTimerOnce,
+                                              &g_delayed_events[i], &timer_attr);
+    assert(g_delayed_events[i].timer_id != NULL);
+  }
 
   const osThreadAttr_t attr = {
     .name       = "AppMain",
@@ -75,80 +87,70 @@ void app_main_start(uint32_t stack_bytes)
   (void)id;  // assert() compiles out of release builds
 }
 
+bool app_port_put(const AppEvent_t *e)
+{
+  return osMessageQueuePut(g_evtq, e, 0, 0) == osOK;
+}
+
 bool post_event(const AppEvent_t *e)
 {
-  if (osMessageQueuePut(g_evtq, e, 0, 0) != osOK) {
+  if (!app_queue(e)) {
     app_loop_dropped(1);
     return false;
   }
   return true;
 }
 
+void *app_port_take(void)
+{
+  DelayedEventContext_t *ctx = NULL;
+  uint32_t pending = 1;
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
+    DelayedEventContext_t *c = &g_delayed_events[i];
+    if (c->taken || c->sure.waiting) {
+      pending++;
+    } else if (ctx == NULL) {
+      ctx = c;
+      ctx->taken = true;
+    }
+  }
+  CORE_EXIT_ATOMIC();
+  if (ctx != NULL) {
+    app_delayed_pending(pending);
+  }
+  return ctx;
+}
+
+void app_port_drop(void *room)
+{
+  ((DelayedEventContext_t *)room)->taken = false;
+}
+
+// Its time has come: queue it, or have it wait where it is.
+static void deliver(DelayedEventContext_t *ctx)
+{
+  if (!app_queue(&ctx->event)) {
+    app_hold(&ctx->sure, ctx->event.func, ctx->event.arg);
+  }
+  ctx->taken = false;
+}
+
 // One-shot timer callback - executes in timer service task context
 static void delayed_event_timer_callback(void *arg)
 {
-  DelayedEventContext_t *ctx = (DelayedEventContext_t *)arg;
-
-  // Post the event to the main event loop
-  post_event_handler(ctx->func, ctx->arg);
-
-  // Clean up: delete the timer and free the slot
-  osTimerDelete(ctx->timer_id);
-  ctx->in_use = false;
+  deliver(arg);
+  app_start_delayed();
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms)
 {
-  if (func == NULL || delay_ms == 0) {
-    // If no delay, just post immediately
-    if (func != NULL) {
-      post_event_handler(func, arg);
-    }
-    return;
-  }
-
-  // Find a free slot in the static pool
-  DelayedEventContext_t *ctx = NULL;
-  for (int i = 0; i < MAX_PENDING_DELAYED_EVENTS; i++) {
-    if (!g_delayed_events[i].in_use) {
-      ctx = &g_delayed_events[i];
-      ctx->in_use = true;
-      break;
-    }
-  }
-
-  if (ctx == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: No free slots for delayed event\n");
-    return;
-  }
-
-  ctx->func = func;
-  ctx->arg = arg;
-  ctx->timer_id = NULL;
-
-  // Create a one-shot timer
-  osTimerAttr_t timer_attr = {
-    .name = "DelayedEvent",
-    .attr_bits = 0,
-    .cb_mem = NULL,
-    .cb_size = 0
-  };
-
-  osTimerId_t timer_id = osTimerNew(delayed_event_timer_callback, osTimerOnce, ctx, &timer_attr);
-  if (timer_id == NULL) {
-    app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to create delayed event timer\n");
-    ctx->in_use = false;
-    return;
-  }
-
-  ctx->timer_id = timer_id;
-
-  // Start the one-shot timer
-  if (osTimerStart(timer_id, delay_ms) != osOK) {
+  DelayedEventContext_t *ctx = room;
+  ctx->event = *e;
+  if (osTimerStart(ctx->timer_id, delay_ms) != osOK) {
     app_log_level(APP_LOG_LEVEL_ERROR, "ERROR: Failed to start delayed event timer\n");
-    osTimerDelete(timer_id);
-    ctx->in_use = false;
-    return;
+    deliver(ctx);   // early, not lost
   }
 }
 

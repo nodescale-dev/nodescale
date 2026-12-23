@@ -23,6 +23,38 @@ void app_loop_pass(const AppEvent_t *e, uint32_t queue_count);
  *  interrupts, tallies drops there and reports them from AppMain. */
 void app_loop_dropped(uint32_t count);
 
+/** Queue @p e if there is room, counting no loss. Any context. */
+bool app_queue(const AppEvent_t *e);
+
+/** app_queue()'s put, in its critical section: the build's. */
+bool app_port_put(const AppEvent_t *e);
+
+/** Have @p func(@p arg), which the full queue refused, wait in @p place for
+ *  AppMain. Any context. */
+void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg);
+
+/** Run the events that wait whose turn has come, oldest first: the events that
+ *  were queued before them have run, and none queued since. AppMain calls it
+ *  after each pass; an event that waits again takes a new turn.
+ *  @p queue_count as app_loop_pass()'s. */
+void app_run_held(uint32_t queue_count);
+
+/** Room to time one delayed event, or NULL with all 16 taken: the build's. Any
+ *  context. app_port_delay() uses it, app_port_drop() gives it back. */
+void *app_port_take(void);
+void app_port_drop(void *room);
+
+/** Post @p e after @p delay_ms, in @p room: the build's. Any context in
+ *  app_bare.c; a task's in app_rtos.c, whose timers do not start in an interrupt. */
+void app_port_delay(void *room, const AppEvent_t *e, uint32_t delay_ms);
+
+/** Room for a delayed event was given back: time the ones that wait for it.
+ *  Context as app_port_delay()'s. */
+void app_start_delayed(void);
+
+/** @p count delayed events are pending. */
+void app_delayed_pending(uint32_t count);
+
 /** The image set (period_ms > 0) or cleared (0) its loop poll: the build
  *  bounds its wait for an event to @p period_ms. */
 void app_port_set_poll_period(uint32_t period_ms);

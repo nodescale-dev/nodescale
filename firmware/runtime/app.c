@@ -11,10 +11,23 @@
 #include "app.h"
 #include "app_port.h"
 #include "app_log.h"
+#include "sl_core.h"
 #include "sl_sleeptimer.h"
 
 // The image's loop poll (app_set_loop_poll).
 static void (*g_loop_poll)(void);
+
+enum { FOR_QUEUE = 1, FOR_TIMER };   // app_sure_t's `waiting`
+
+typedef struct {
+  app_sure_t *first;
+  app_sure_t *last;
+} waiting_t;
+
+static waiting_t g_held;      // FOR_QUEUE, after the first `mark` events queued
+static waiting_t g_delayed;   // FOR_TIMER, due at `mark` in milliseconds
+static uint32_t g_queued;     // events queued since the start
+static uint32_t g_taken;      // of those, how many AppMain has taken; AppMain's alone
 
 // Event loop statistics tracking
 #define MSQ_WARN_TIMEOUT_MS 50  // Warning threshold for event handler execution time
@@ -27,7 +40,17 @@ static void track_evt_loop_stats(uint64_t start_ticks, uint64_t end_ticks, uint3
                                  AppEventHandler_t func);
 static void track_poll_stats(uint64_t start_ticks, uint64_t end_ticks);
 
+static void run_event(const AppEvent_t *e, uint32_t queue_count);
+
 void app_loop_pass(const AppEvent_t *e, uint32_t queue_count)
+{
+  if (e != NULL) {
+    g_taken++;
+  }
+  run_event(e, queue_count);
+}
+
+static void run_event(const AppEvent_t *e, uint32_t queue_count)
 {
   uint64_t start_ticks = sl_sleeptimer_get_tick_count64();
 
@@ -144,6 +167,166 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return post_event(&e);
 }
 
+bool app_queue(const AppEvent_t *e)
+{
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();   // so that an event that waits counts exactly those ahead of it
+  bool ok = app_port_put(e);
+  if (ok) {
+    g_queued++;
+  }
+  CORE_EXIT_ATOMIC();
+  return ok;
+}
+
+static void wake(void *arg)
+{
+  (void)arg;
+}
+
+// In a critical section: @p place no longer waits.
+static void leave(app_sure_t *place)
+{
+  waiting_t *w = place->waiting == FOR_QUEUE ? &g_held : &g_delayed;
+  app_sure_t *before = NULL;
+  for (app_sure_t *p = w->first; p != place; p = p->next) {
+    before = p;
+  }
+  if (before == NULL) {
+    w->first = place->next;
+  } else {
+    before->next = place->next;
+  }
+  if (w->last == place) {
+    w->last = before;
+  }
+  place->waiting = 0;
+}
+
+// In a critical section: @p place waits for @p what, with the new event. One
+// that waits for the queue already keeps its turn.
+static void wait_for(uint8_t what, app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t mark)
+{
+  waiting_t *w = what == FOR_QUEUE ? &g_held : &g_delayed;
+  place->event = (AppEvent_t){ .func = func, .arg = arg };
+  if (place->waiting == what) {
+    if (what == FOR_TIMER) {
+      place->mark = mark;
+    }
+    return;
+  }
+  if (place->waiting != 0) {
+    leave(place);
+  }
+  place->mark = mark;
+  place->waiting = what;
+  place->next = NULL;
+  if (w->first == NULL) {
+    w->first = place;
+  } else {
+    w->last->next = place;
+  }
+  w->last = place;
+}
+
+// The wake is queued next after what the event waits for, or the queue is full.
+// AppMain has a pass to make either way, so it never sleeps on an event that
+// waits, nor runs one queued since before it.
+void app_hold(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  wait_for(FOR_QUEUE, place, func, arg, g_queued);
+  (void)app_queue(&(AppEvent_t){ .func = wake });
+  CORE_EXIT_ATOMIC();
+}
+
+void app_run_held(uint32_t queue_count)
+{
+  while (*(app_sure_t *volatile *)&g_held.first != NULL) {
+    AppEvent_t e = { 0 };
+    CORE_DECLARE_IRQ_STATE;
+    CORE_ENTER_ATOMIC();
+    // Until then, events queued before it are still to run.
+    if (g_held.first != NULL && (int32_t)(g_taken - g_held.first->mark) >= 0) {
+      e = g_held.first->event;
+      leave(g_held.first);
+    }
+    CORE_EXIT_ATOMIC();
+    if (e.func == NULL) {
+      return;
+    }
+    app_start_delayed();   // a delayed event waits for the queue in the room it was timed in
+    run_event(&e, queue_count);
+  }
+}
+
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  bool held = place->waiting == FOR_QUEUE;
+  if (held) {
+    // Only the event changes: a second in the queue would run it twice.
+    wait_for(FOR_QUEUE, place, func, arg, 0);
+  } else if (place->waiting == FOR_TIMER) {
+    leave(place);   // due now
+  }
+  CORE_EXIT_ATOMIC();
+  if (!held && !app_queue(&(AppEvent_t){ .func = func, .arg = arg })) {
+    app_hold(place, func, arg);
+  }
+}
+
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
+{
+  if (delay_ms == 0) {
+    post_event_sure(place, func, arg);
+    return;
+  }
+  uint32_t due = (uint32_t)get_system_time_ms() + delay_ms;
+  CORE_DECLARE_IRQ_STATE;
+  CORE_ENTER_ATOMIC();
+  wait_for(FOR_TIMER, place, func, arg, due);
+  CORE_EXIT_ATOMIC();
+  app_start_delayed();
+}
+
+// Every event is linked in before its poster comes here, and every room is
+// given back before its owner does: whichever is last finds both.
+void app_start_delayed(void)
+{
+  while (*(app_sure_t *volatile *)&g_delayed.first != NULL) {
+    void *room = app_port_take();
+    if (room == NULL) {
+      return;
+    }
+    AppEvent_t e = { 0 };
+    uint32_t due = 0;
+    CORE_DECLARE_IRQ_STATE;
+    CORE_ENTER_ATOMIC();
+    if (g_delayed.first != NULL) {
+      e = g_delayed.first->event;
+      due = g_delayed.first->mark;
+      leave(g_delayed.first);
+    }
+    CORE_EXIT_ATOMIC();
+    if (e.func == NULL) {
+      app_port_drop(room);
+      continue;
+    }
+    int32_t left = (int32_t)(due - (uint32_t)get_system_time_ms());
+    app_port_delay(room, &e, left > 0 ? (uint32_t)left : 1U);
+  }
+}
+
+void app_delayed_pending(uint32_t count)
+{
+  if (count > g_event_loop_stats.delayed_max) {
+    g_event_loop_stats.delayed_max = count;
+  }
+}
+
 const EventLoopStats_t* get_event_loop_stats(void)
 {
   return &g_event_loop_stats;
@@ -158,5 +341,6 @@ void clear_event_loop_stats(void)
   g_event_loop_stats.total_exec_time_us = 0;
   g_event_loop_stats.evt_drops = 0;
   g_event_loop_stats.t_poll_max_us = 0;
+  g_event_loop_stats.delayed_max = 0;
   g_evt_queue_full_count = 0;
 }

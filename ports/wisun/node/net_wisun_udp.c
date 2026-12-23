@@ -51,7 +51,6 @@ struct net_udp {
 // -----------------------------------------------------------------------------
 static struct net_udp s_udp[NET_WISUN_MAX_UDP];
 static uint8_t s_rx_buf[NET_WISUN_RX_BUF_SIZE];
-static bool s_data_cb_registered = false;
 
 // -----------------------------------------------------------------------------
 //                          Static Function Definitions
@@ -170,15 +169,26 @@ static void drain_socket(void *arg)
 static void data_available_cb(sl_wisun_evt_t *evt)
 {
   int32_t socket_id = evt->evt.socket_data_available.socket_id;
-  if (!net_wisun_post(drain_socket, (void *)(intptr_t)socket_id)) {
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, socket %ld read deferred\n",
-                  (long)socket_id);
-  }
+  net_wisun_post(drain_socket, (void *)(intptr_t)socket_id);
 }
 
 // -----------------------------------------------------------------------------
 //                          Public Function Definitions
 // -----------------------------------------------------------------------------
+
+// One registration serves every socket: the callback is keyed to the event id,
+// and drain_socket matches the socket id against the table.
+int net_wisun_udp_init(void)
+{
+  int32_t result = app_wisun_em_custom_callback_register(SL_WISUN_MSG_SOCKET_DATA_AVAILABLE_IND_ID,
+                                                         data_available_cb);
+  if (result != 0) {
+    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Failed to register socket data callback (result: %ld)\n",
+                  (long)result);
+    return -1;
+  }
+  return 0;
+}
 
 net_udp_t net_wisun_udp_open(uint16_t port, uint8_t hop_limit, net_udp_rx_cb_t rx_cb, void *ctx)
 {
@@ -192,19 +202,6 @@ net_udp_t net_wisun_udp_open(uint16_t port, uint8_t hop_limit, net_udp_rx_cb_t r
   if (udp == NULL) {
     core_log(APP_LOG_LEVEL_ERROR, "ERROR: No free UDP endpoint (port %u)\n", port);
     return NULL;
-  }
-
-  // One registration serves every socket: the callback is keyed to the event
-  // id, and drain_socket matches the socket id against the table.
-  if (rx_cb != NULL && !s_data_cb_registered) {
-    int32_t result = app_wisun_em_custom_callback_register(SL_WISUN_MSG_SOCKET_DATA_AVAILABLE_IND_ID,
-                                                           data_available_cb);
-    if (result != 0) {
-      core_log(APP_LOG_LEVEL_ERROR, "ERROR: Failed to register socket data callback (result: %ld)\n",
-                    (long)result);
-      return NULL;
-    }
-    s_data_cb_registered = true;
   }
 
   *udp = (struct net_udp){

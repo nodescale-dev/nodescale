@@ -120,6 +120,30 @@ static inline bool net_policy_watchdog_hold(uint32_t window_ms, uint32_t request
   return request_age_ms < window_ms;
 }
 
+typedef enum {
+  NET_WD_WAIT,        // the state moved since the timer was set: wait out the rest of the window
+  NET_WD_UP,          // the node is up: act on that, and never disconnect
+  NET_WD_HOLD,        // the gateway is talking to it: watch another window
+  NET_WD_DISCONNECT,  // stuck: disconnect and join again
+} net_wd_expiry_t;
+
+// What the join watchdog does when its timer has expired: @p idle_ms since the
+// last progress, @p join_state as the stack gives it now, and not as last
+// handled, since the event that says the node is up may still be on its way, or
+// lost to a full queue in the SDK. @p request_age_ms: the gateway's last
+// request, UINT32_MAX for none.
+static inline net_wd_expiry_t net_policy_watchdog_expiry(uint32_t idle_ms, uint32_t window_ms, uint32_t join_state,
+                                                         uint32_t request_age_ms)
+{
+  if (idle_ms < window_ms) {
+    return NET_WD_WAIT;
+  }
+  if (net_policy_major_state(join_state) == NET_JOIN_OPERATIONAL) {
+    return NET_WD_UP;
+  }
+  return net_policy_watchdog_hold(window_ms, request_age_ms) ? NET_WD_HOLD : NET_WD_DISCONNECT;
+}
+
 // Whether registration may be sent: from
 // OPERATIONAL always; from CONFIGURE_ROUTING (or its sub-states) once the node
 // holds a global address and a parent, i.e. is routable. Registration is a

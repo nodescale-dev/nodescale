@@ -49,7 +49,7 @@ static struct {
   bool unsure;
 } s_cop;
 static bool s_bench;               // the `ble scan` bench scan replaces the application's
-static uint32_t s_bench_seq;
+static uint64_t s_bench_end_ms;
 
 // A nodescale.ble call: the VM fills the request, AppMain applies it and answers.
 enum { REQ_SCAN, REQ_LISTEN, REQ_ADV };
@@ -279,11 +279,17 @@ static void state_seen(int64_t status, QCBORDecodeContext *r, void *ctx)
   }
 }
 
-// Every WATCH_MS: while a listen is wanted, runs, or may run (s_cop.unsure)
-// and the link is up, ask the coprocessor whether it runs one.
+static void bench_end(void);
+
+// Every WATCH_MS: end a bench scan whose time is up; and while a listen is
+// wanted, runs, or may run (s_cop.unsure) and the link is up, ask the
+// coprocessor whether it runs one.
 static void watch(void *arg)
 {
   (void)arg;
+  if (s_bench && get_system_time_ms() >= s_bench_end_ms) {
+    bench_end();
+  }
   if ((s_listen.n_uuids != 0 || s_cop.listening || s_cop.unsure) && coproc_link_client_up() &&
       request(COPROC_LINK_BLE_STATE, state_seen, NULL) != NULL) {
     (void)coproc_link_client_send();
@@ -400,7 +406,8 @@ bool ble_core_listening(void)
 
 void ble_core_release(void)
 {
-  (void)post_event_handler(release, NULL);
+  static app_sure_t s_post;
+  post_event_sure(&s_post, release, NULL);
 }
 
 // ------------------------------------------------------------- receiving
@@ -562,11 +569,8 @@ static void state_reply(int64_t status, QCBORDecodeContext *r, void *ctx)
   cli_reply((uint32_t)(uintptr_t)ctx, text);
 }
 
-static void bench_end(void *arg)
+static void bench_end(void)
 {
-  if ((uint32_t)(uintptr_t)arg != s_bench_seq || !s_bench) {
-    return;
-  }
   s_bench = false;
   app_log_info("BLE: bench scan over\n");
   if (coproc_link_client_up()) {
@@ -589,9 +593,8 @@ static void cmd_ble(int argc, char *argv[])
     }
     s_bench_cfg.duty_pct = (uint8_t)duty;
     s_bench = true;
-    s_bench_seq++;
+    s_bench_end_ms = get_system_time_ms() + (uint64_t)seconds * 1000U;
     send_scan(bench_cfg(), log_failure, "the bench scan");
-    post_event_handler_delayed(bench_end, (void *)(uintptr_t)s_bench_seq, (uint32_t)seconds * 1000U);
     printf("\r\nscanning %d s at %d%% duty for AltBeacons; they are logged each second%s", seconds, duty,
            s_scan.enable ? " (the application's scan resumes after)" : "");
     return;

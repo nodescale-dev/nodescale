@@ -54,8 +54,9 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
+void post_event_sure_delayed(app_sure_t *place, AppEventHandler_t func, void *arg, uint32_t delay_ms)
 {
+  (void)place;
   (void)delay_ms;
   s_delayed = (AppEvent_t){ func, arg };
   s_delays++;
@@ -465,7 +466,7 @@ static void case_no_scan_after(void)
   CHECK(s_discovers == 1 && !s_enabled);
 }
 
-// Scans that do not start, their retries lost too, are tried again at a slow pace.
+// Scans that do not start, their retries still to come, are tried again at a slow pace.
 static void case_scan_does_not_start(void)
 {
   s_discover_err = OT_ERROR_FAILED;

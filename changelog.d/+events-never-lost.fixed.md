@@ -1,0 +1,1 @@
+A burst of work on the node's main loop no longer loses events that nothing else makes up for. Before, one lost at the wrong moment could leave a node off its network, a firmware download or an application's install unfinished, or a reboot not done, until the node was reset. The `ble scan` command's scan now ends up to 2 seconds after the time asked for.

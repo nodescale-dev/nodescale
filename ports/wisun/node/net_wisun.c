@@ -166,6 +166,9 @@ static bool s_join_held = false;
 // so both the window and the delay plateau; the ~25 min plateau cycle is what
 // net_mon's 3 h rejoin escalation is sized against.
 static osTimerId_t s_join_watchdog_timer = NULL;
+// Armed, and not stopped since: an expiry or a reconnect still on its way to
+// AppMain when the node came up is void.
+static bool s_join_watchdog_on = false;
 static uint32_t s_join_watchdog_timeout_ms = 30UL * 60 * 1000 / 3;  // default: pan_timeout_m/3 for SMALL
 static uint32_t s_watchdog_retry_count = 0;
 #define JOIN_WATCHDOG_WIN_BASE_MS   240000U // floor for the 1st window (4 min); raised per network-size params
@@ -207,24 +210,19 @@ static void link_report(net_link_state_t state, bool rejoined)
 //                     From the Wi-SUN event task
 // -----------------------------------------------------------------------------
 
-// How long the event task waits for room in the application task's queue. A
-// lost event is not harmless: a DISCONNECTED never handled leaves the join
-// watchdog stopped, and nothing else re-arms it: the node parks in
+// The event task waits for room in the application task's queue for as long as
+// it takes: a lost event is not harmless. A DISCONNECTED never handled leaves
+// the join watchdog stopped, and nothing else re-arms it: the node parks in
 // DISCONNECTED (the first rule above).
 // The queue drains in milliseconds unless AppMain is stuck, which its own
-// watchdog answers.
+// watchdog answers. Each refused try counts in `events` as a drop.
 #define POST_RETRY_MS 10U
-#define POST_RETRIES  100U
 
-bool net_wisun_post(core_fn_t fn, void *arg)
+void net_wisun_post(core_fn_t fn, void *arg)
 {
-    for (uint32_t i = 0; i < POST_RETRIES; i++) {
-        if (core_post(fn, arg)) {
-            return true;
-        }
+    while (!core_post(fn, arg)) {
         osDelay(POST_RETRY_MS);
     }
-    return false;
 }
 
 // -----------------------------------------------------------------------------
@@ -243,7 +241,11 @@ static int port_init(net_link_cb_t link_cb, void *ctx)
   s_link_cb = link_cb;
   s_link_ctx = ctx;
 
-  // Register Wi-SUN callbacks
+  // Every registration comes before the join: the SDK's event manager holds the
+  // lock it takes while its task waits in net_wisun_post() for this one.
+  if (net_wisun_udp_init() != 0) {
+    return -1;
+  }
   app_wisun_em_custom_callback_register(SL_WISUN_MSG_JOIN_STATE_IND_ID, join_state_cb);
   app_wisun_em_custom_callback_register(SL_WISUN_MSG_CONNECTION_LOST_IND_ID, connection_lost_cb);
 
@@ -689,17 +691,21 @@ static void connection_lost_handle(void *arg)
 static void connection_lost_cb(sl_wisun_evt_t *evt)
 {
   (void)evt;
-  if (!net_wisun_post(connection_lost_handle, NULL)) {
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, connection loss not handled\n");
-  }
+  net_wisun_post(connection_lost_handle, NULL);
 }
 
 // Timer callback runs in RTOS timer-service context — bounce to the
 // application task so all Wi-SUN API calls happen in a single thread.
+#define JOIN_WATCHDOG_REPOST_TICKS 10U
+
 static void join_watchdog_timer_cb(void *arg)
 {
     (void)arg;
-    core_post(join_watchdog_fired, NULL);
+    // With the queue full, the timer comes back: nothing else would, and
+    // stopping it still stops the expiry.
+    if (!core_post(join_watchdog_fired, NULL)) {
+        osTimerStart(s_join_watchdog_timer, JOIN_WATCHDOG_REPOST_TICKS);
+    }
 }
 
 // Returns the no-progress watchdog window for a given retry count.
@@ -739,6 +745,7 @@ static void join_watchdog_arm(void)
     if (s_join_watchdog_timer == NULL || s_join_held) {
         return;
     }
+    s_join_watchdog_on = true;
     s_last_join_progress_ms = osKernelGetTickCount();
     osTimerStart(s_join_watchdog_timer, join_watchdog_compute_window_ms(s_watchdog_retry_count));
 }
@@ -754,8 +761,8 @@ static void join_watchdog_arm(void)
 static void join_watchdog_fired(void *arg)
 {
     (void)arg;
-    if (s_join_held) {
-        return;  // a timer that fired as the RF test took the radio
+    if (s_join_held || !s_join_watchdog_on) {
+        return;  // a timer that fired as the RF test took the radio, or the node came up
     }
     // The window that just expired was sized from the *current* retry_count
     // (pre-increment) -- capture it before bumping the counter.
@@ -766,27 +773,31 @@ static void join_watchdog_fired(void *arg)
     // join_state_handle restarted the timer, so the progress is real and we must not
     // disconnect. Re-arm for whatever remains and bail.
     uint32_t idle_ms = osKernelGetTickCount() - s_last_join_progress_ms;
-    if (idle_ms < window_ms) {
+    sl_wisun_join_state_t now = SL_WISUN_JOIN_STATE_DISCONNECTED;
+    (void)sl_wisun_get_join_state(&now);
+    uint32_t request_age = s_cfg.gateway_request_age_ms != NULL ? s_cfg.gateway_request_age_ms() : UINT32_MAX;
+    switch (net_policy_watchdog_expiry(idle_ms, window_ms, (uint32_t)now, request_age)) {
+      case NET_WD_WAIT:
         osTimerStart(s_join_watchdog_timer, window_ms - idle_ms);
         return;
-    }
-
-    // No major-state change all window -- but has the gateway been talking to
-    // us? An inbound request inside the window means our registration reached
-    // it and unicast works both ways: a routable CONFIGURE_ROUTING relay is
-    // carrying traffic, not stuck, and kicking it would drop its children every
-    // window. Hold, and watch another.
-    if (s_cfg.gateway_request_age_ms != NULL) {
-        uint32_t request_age = s_cfg.gateway_request_age_ms();
-        if (net_policy_watchdog_hold(window_ms, request_age)) {
-            app_log_level(APP_LOG_LEVEL_INFO,
-                "Join watchdog: no state progress for %lu s, but the gateway polled us %lu s ago "
-                "- holding, next window %lu s\n",
-                (unsigned long)(idle_ms / 1000U), (unsigned long)(request_age / 1000U),
-                (unsigned long)(window_ms / 1000U));
-            join_watchdog_arm();
-            return;
-        }
+      case NET_WD_UP:
+        // As its event would, which stops the watchdog.
+        join_state_handle((void *)(uintptr_t)now);
+        return;
+      case NET_WD_HOLD:
+        // An inbound request inside the window means our registration reached
+        // the gateway and unicast works both ways: a routable CONFIGURE_ROUTING
+        // relay is carrying traffic, not stuck, and kicking it would drop its
+        // children every window. Watch another.
+        app_log_level(APP_LOG_LEVEL_INFO,
+            "Join watchdog: no state progress for %lu s, but the gateway polled us %lu s ago "
+            "- holding, next window %lu s\n",
+            (unsigned long)(idle_ms / 1000U), (unsigned long)(request_age / 1000U),
+            (unsigned long)(window_ms / 1000U));
+        join_watchdog_arm();
+        return;
+      case NET_WD_DISCONNECT:
+        break;
     }
 
     // Saturate the counter at SHIFT_CAP + 1 so it doesn't grow without bound
@@ -807,8 +818,11 @@ static void join_watchdog_fired(void *arg)
         (unsigned long)s_watchdog_fires_since_contact);
     sl_wisun_disconnect();
     // Schedule reconnect directly instead of relying on DISCONNECTED callback
-    // (the callback may never fire if the stack is already disconnected).
-    core_post_delayed(join_watchdog_reconnect, NULL, delay_ms);
+    // (the callback may never fire if the stack is already disconnected). The
+    // watchdog, armed again, retries should the reconnect not come.
+    join_watchdog_arm();
+    static core_place_t s_later;
+    core_post_delayed(&s_later, join_watchdog_reconnect, NULL, delay_ms);
 }
 
 // Runs in the application task. Re-joins, which restarts the watchdog timer for
@@ -816,7 +830,9 @@ static void join_watchdog_fired(void *arg)
 static void join_watchdog_reconnect(void *arg)
 {
     (void)arg;
-    wisun_join_network("Join watchdog");
+    if (s_join_watchdog_on) {
+        wisun_join_network("Join watchdog");
+    }
 }
 
 // Application task: one join-state event, in the order the stack sent them.
@@ -874,6 +890,7 @@ static void join_state_handle(void *arg)
         switch (net_policy_watchdog_action(s_major_state, (uint32_t)join_state)) {
           case NET_WD_STOP:
             osTimerStop(s_join_watchdog_timer);
+            s_join_watchdog_on = false;
             s_watchdog_retry_count = 0;
             break;
           case NET_WD_ARM:
@@ -890,10 +907,7 @@ static void join_state_handle(void *arg)
 static void join_state_cb(sl_wisun_evt_t *evt)
 {
     uint32_t state = evt->evt.join_state.join_state;
-    if (!net_wisun_post(join_state_handle, (void *)(uintptr_t)state)) {
-        core_log(APP_LOG_LEVEL_ERROR, "ERROR: Event queue full, join state %lu lost\n",
-                      (unsigned long)state);
-    }
+    net_wisun_post(join_state_handle, (void *)(uintptr_t)state);
 }
 
 const net_port_ops_t net_wisun_port = {

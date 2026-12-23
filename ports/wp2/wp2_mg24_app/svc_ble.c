@@ -427,9 +427,11 @@ static void set_listen_filter(void)
 void sl_bt_on_event(sl_bt_msg_t *evt)
 {
   switch (SL_BT_MSG_ID(evt->header)) {
-    case sl_bt_evt_system_boot_id:
-      (void)post_event_handler(on_boot, NULL);
+    case sl_bt_evt_system_boot_id: {
+      static app_sure_t s_post;
+      post_event_sure(&s_post, on_boot, NULL);
       break;
+    }
     case sl_bt_evt_scanner_legacy_advertisement_report_id:
       on_report(&evt->data.evt_scanner_legacy_advertisement_report);
       break;

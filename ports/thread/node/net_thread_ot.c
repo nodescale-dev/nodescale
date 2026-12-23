@@ -53,7 +53,7 @@
 #define REDISCOVER_AFTER_MS    (3U * 60U * 1000U)
 #define DISCOVER_RETRY_MS      (30U * 1000U)
 // Joining by name with no scan running for longer than that wait: the event
-// that ended the scan, or the retry's, did not fit AppMain's queue. Scan again.
+// that ended the scan did not fit AppMain's queue. Scan again.
 #define DISCOVER_LOST_MS       (DISCOVER_RETRY_MS + 15U * 1000U)
 #define RLOC16_NONE            0xFFFEU
 #define ALOC16_FIRST           0xfc00U
@@ -303,6 +303,12 @@ static void discover_retry(void *arg)
   }
 }
 
+static void retry_later(void)
+{
+  static app_sure_t s_later;
+  post_event_sure_delayed(&s_later, discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+}
+
 static void begin_discovery(bool all)
 {
   s_join = JOIN_DISCOVERING;
@@ -322,7 +328,7 @@ static void begin_discovery(bool all)
   unlock();
   if (err != OT_ERROR_NONE) {
     app_log_level(APP_LOG_LEVEL_WARNING, "Thread: discovery did not start (%d), retrying\n", (int)err);
-    post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+    retry_later();
   } else {
     app_log_info("Thread: scanning %s for \"%s\"\n", all ? "the band" : "channels 15, 20, 25", s_name);
   }
@@ -340,7 +346,7 @@ static void discover_done(void *arg)
     } else {
       app_log_info("Thread: \"%s\" not heard; scanning again in %lu s\n", s_name,
                    (unsigned long)(DISCOVER_RETRY_MS / 1000U));
-      post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+      retry_later();
     }
     return;
   }
@@ -369,7 +375,7 @@ static void discover_done(void *arg)
   unlock();
   if (err != OT_ERROR_NONE) {
     app_log_level(APP_LOG_LEVEL_WARNING, "Thread: \"%s\" found but did not start (%d), retrying\n", s_name, (int)err);
-    post_event_handler_delayed(discover_retry, (void *)(uintptr_t)s_discover_seq, DISCOVER_RETRY_MS);
+    retry_later();
     return;
   }
   app_log_info("Thread: \"%s\" on channel %u, PAN 0x%04x; attaching\n", s_name, s_best.mChannel, s_best.mPanId);

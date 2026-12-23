@@ -19,9 +19,11 @@ bool core_post(core_fn_t fn, void *arg)
   return post_event_handler(fn, arg);
 }
 
-void core_post_delayed(core_fn_t fn, void *arg, uint32_t delay_ms)
+_Static_assert(sizeof(app_sure_t) <= sizeof(core_place_t), "core_place_t holds the runtime's");
+
+void core_post_delayed(core_place_t *place, core_fn_t fn, void *arg, uint32_t delay_ms)
 {
-  post_event_handler_delayed(fn, arg, delay_ms);
+  post_event_sure_delayed((app_sure_t *)place, fn, arg, delay_ms);
 }
 
 uint32_t core_random32(void)

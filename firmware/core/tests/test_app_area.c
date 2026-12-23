@@ -488,6 +488,12 @@ bool post_event_handler(AppEventHandler_t func, void *arg)
   return true;
 }
 
+void post_event_sure(app_sure_t *place, AppEventHandler_t func, void *arg)
+{
+  (void)place;
+  (void)post_event_handler(func, arg);
+}
+
 // Runs what was queued, in order; what those post runs at once.
 static void run_posts(void)
 {
@@ -496,40 +502,6 @@ static void run_posts(void)
   s_queue_posts = false;
   for (int i = 0; i < n; i++) {
     s_posts[i].func(s_posts[i].arg);
-  }
-}
-
-// A delayed post as the runtime makes one (runtime/app_rtos.c): a one-shot
-// timer that posts when it fires, dropped when the timer does not start or
-// the queue refuses the post. Nothing here uses it; a commit reboot made with
-// it would be lost, and the_commit_reboot_is_never_lost fails.
-static struct {
-  AppEventHandler_t func;
-  void *arg;
-  osTimerId_t timer;
-} s_later[2];
-
-static void later_fire(void *arg)
-{
-  int i = (int)(intptr_t)arg;
-  (void)post_event_handler(s_later[i].func, s_later[i].arg);
-  s_later[i].func = NULL;
-}
-
-void post_event_handler_delayed(AppEventHandler_t func, void *arg, uint32_t delay_ms)
-{
-  for (int i = 0; i < (int)(sizeof s_later / sizeof s_later[0]); i++) {
-    if (s_later[i].func == NULL) {
-      if (s_later[i].timer == NULL) {
-        s_later[i].timer = osTimerNew(later_fire, osTimerOnce, (void *)(intptr_t)i, NULL);
-      }
-      s_later[i].func = func;
-      s_later[i].arg = arg;
-      if (osTimerStart(s_later[i].timer, delay_ms) != osOK) {
-        s_later[i].func = NULL;
-      }
-      return;
-    }
   }
 }
 
