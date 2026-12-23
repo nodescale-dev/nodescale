@@ -1,1 +1,0 @@
-A failed core or coprocessor update waits its 5 minutes before the same version is downloaded again, however many times it has failed. Before, a later failure of the same version could be downloaded again after 5 seconds.

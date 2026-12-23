@@ -1,1 +1,0 @@
-A core update whose commit is refused (its trial record does not write, or the bootloader does not take the image) is armed again after a minute, so the gateway's next commit can install it. Before, the node reported the error and held the update until it was rebooted or given another version.
