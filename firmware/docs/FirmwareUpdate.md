@@ -151,10 +151,11 @@ tick makes it (`fw_slot_poll()`), in the main loop, so a tick lost to a full eve
 delays it.
 `fwMainCmt` is not NV, so it is 0 again in the image that boots. The bootloader installs the image
 only at that reboot: setting it to bootload writes nothing, so any other reset before it boots
-the running core again. The bootloader writes the core's start address last, so after a reset mid-install
-it finds no core to start and installs the image again, in an ordinary build as in a secure one. Two
-moments are exceptions: while it erases the core's first page, and while it writes the start
-address. What a power loss then can leave is in `Security.md` §7. The staged record
+the running core again, and so does a power loss before the bootloader starts to write the core. The
+bootloader writes the core's start address last, so after a reset once it has started, it finds no
+core to start and installs the image again, in an ordinary build as in a secure one. Two moments are
+exceptions: while it erases the core's first page, and while it writes the start address. What a
+power loss then can leave is in `Security.md` §7. The staged record
 is deleted once the new version runs. The application and `/data` survive in LittleFS, unless the
 new core took the file system's room (§4.5).
 
