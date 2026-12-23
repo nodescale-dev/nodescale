@@ -1,0 +1,1 @@
+`SECURITY.md` sets out how a vulnerability is handled: report it privately, to security@nodescale.org or through GitHub's private reporting; fixes go into the latest release and are noted in its release notes. Reports are reviewed as time allows, with no commitment on response or fix times: the earlier promise of a published fix within 90 days is withdrawn.

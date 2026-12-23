@@ -197,8 +197,11 @@ with `SECURITY.md`, which you read from a source other than the download.
    `deploy/keys/statements/`). It attaches them with `SHA256SUMS` and the signing record to a
    GitHub release whose notes give the key's fingerprint. A release is a draft for its tag, which
    a person reviews and publishes once its candidate has passed the hardware checks
-   (`docs/release-checklist.md`). A dry run is a prerelease named `dryrun-<run id>`, titled
-   and noted DRY RUN, with no install steps in its notes. It changes nothing in the bundles.
+   (`docs/release-checklist.md`). The workflow's notes name no fixes: before publishing, that
+   person adds a line for each security fix in the release, from its section of `CHANGELOG.md`,
+   crediting whoever reported it unless they asked not to be named (`SECURITY.md`). A dry run is a
+   prerelease named `dryrun-<run id>`, titled and noted DRY RUN, with no install steps in its
+   notes. It changes nothing in the bundles.
 
 The workflow reads four repository variables, and the sign job fails naming any that is unset:
 `GCP_WIF_PROVIDER` (the workload identity provider), `GCP_SIGNER_SA` (the service account
@@ -230,11 +233,11 @@ admits tags alone. The signing service account may only sign with the one key ve
   and their statements behind.
 - **A root key.** The two other root holders sign a statement that replaces it.
 - **Two root keys.** The holders can make any trust set. Gateways must be moved by hand, the
-  same two ways, and the security advisory says how.
+  same two ways, and the release notes say how.
 
 The limit: a gateway receives a statement only when its owner updates it. A gateway that is
 never updated keeps trusting a leaked key, and anyone holding that key can sign a release it
-installs. The advisory tells owners to update, or to remove the key by hand.
+installs. The release notes tell owners to update, or to remove the key by hand.
 
 A statement reaches a gateway only through the release it updates from: the bundle, or the
 host that serves the manifest. Whoever controls that bundle or host can withhold a statement
