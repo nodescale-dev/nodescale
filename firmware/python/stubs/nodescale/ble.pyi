@@ -85,36 +85,41 @@ def listen(uuids: list[int] | tuple[int, ...] | None, *, window_ms: int = 1000, 
     :raises TypeError: when ``uuids`` is not a list, a tuple or ``None``.
     :raises OSError: ``ETIMEDOUT`` when the coprocessor does not answer, ``EIO``
         for another failure: a coprocessor too old to listen, one whose
-        scanner does not start, the coprocessor link down or busy.
+        scanner does not start, the coprocessor link down or busy, the core's
+        event queue full.
 
     The call's outcome is not the listen's: a call that times out may have
     been applied, and a coprocessor that restarts forgets the listen. Read
     :func:`listening` for what runs. A stop made while the link is down
-    returns without an error: a new link session starts with no listen.
+    returns without an error: a new link session starts with no listen. A
+    call that raises ``EIO`` may not have reached the core (its event queue
+    full): the core may then hold the listen it held before, and does not look
+    because of it, so make the call again, a few times, a few seconds apart.
     """
 
 def listening() -> bool:
     """Whether the coprocessor runs a listen, as the core last saw it.
 
     While the coprocessor link is up and a listen is wanted or runs, or a
-    :func:`listen` or a stop failed and no look has succeeded since, the core
-    asks the coprocessor every 2 seconds whether its scanner runs one, and
-    this is its answer; a :func:`listen` the coprocessor answers with success
-    counts too, until the next look. A coprocessor that drops its listen (its
-    scanner did not start again) reads false at the next look. A new link
-    session (the coprocessor restarted, or the link was lost) makes it false;
-    a look or a call that fails (a refusal, a timeout, the link busy or down)
-    leaves it as it was until a look succeeds. A coprocessor too old to know
-    :func:`listen` reads false.
+    :func:`listen` or a stop that reached the core failed and no look has
+    succeeded since, the core asks the coprocessor every 2 seconds whether its
+    scanner runs one, and this is its answer; a :func:`listen` the coprocessor
+    answers with success counts too, until the next look. A coprocessor that
+    drops its listen (its scanner did not start again) reads false at the next
+    look. A new link session (the coprocessor restarted, or the link was lost)
+    makes it false; a look or a call that fails (a refusal, a timeout, the
+    link busy or down) leaves it as it was until a look succeeds. A
+    coprocessor too old to know :func:`listen` reads false.
 
     The core does not keep a listen across a coprocessor restart. An
     application that wants one keeps it by comparing this with what it wants
     and calling :func:`listen` again, or ``listen(None)``, while they differ,
-    a few seconds apart, and once whenever what it wants changes, even while
-    they agree: this may still show a listen whose stop never landed, which
-    the core stops at its next look unless a listen is wanted, and a listen
-    the coprocessor refused stays wanted, and looked for, until a stop. A
-    repeated call is harmless. ``blesens.py`` does so.
+    a few seconds apart, a few times more after a call that raised
+    ``OSError``, and once whenever what it
+    wants changes, even while they agree: this may still show a listen whose
+    stop never landed, which the core stops at its next look unless a listen
+    is wanted, and a listen the coprocessor refused stays wanted, and looked
+    for, until a stop. A repeated call is harmless. ``blesens.py`` does so.
     """
 
 def on_service_data(

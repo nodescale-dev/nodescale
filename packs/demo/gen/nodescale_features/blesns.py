@@ -11,7 +11,7 @@ SCHEMA = b'\x01A\r\x0f\x06blesns\x01\x00\x07\x00\x00\x00\xff\tlisten_en\x01\x00\
 
 # Property keys
 LISTEN_EN = const(1)                     # Listen for BLE sensors
-SENS_TIMEOUT = const(2)                  # Seconds not heard before a sensor is dropped
+SENS_TIMEOUT = const(2)                  # Seconds not heard before a sensor is dropped (at most 250)
 RSSI_THRESH = const(3)                   # Min RSSI to consider a sensor in range (dBm)
 SENS_COUNT = const(8)                    # Number of sensors reported
 ALARM = const(12)                        # Overall alarm state
@@ -24,7 +24,7 @@ SENS_HUM = const(18)                     # Per-sensor relative humidity (%); NaN
 SENS_BATT = const(19)                    # Per-sensor battery level (%); BLESNS_BATT_NONE when not sent
 SENS_VOLT = const(20)                    # Per-sensor battery voltage (V); NaN when not sent
 SENS_RSSI = const(21)                    # Per-sensor RSSI (dBm), the strongest in the last window it was heard
-SENS_AGE = const(22)                     # Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most 250)
+SENS_AGE = const(22)                     # Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most sens_timeout)
 
 # Constants
 BLESNS_MAX_SENSORS = const(6)            # Maximum number of BLE sensors reported

@@ -376,14 +376,18 @@ refuses.</p></li>
 <li><p><strong>TypeError</strong> – when <code class="docutils literal notranslate"><span class="pre">uuids</span></code> is not a list, a tuple or <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
 <li><p><strong>OSError</strong> – <code class="docutils literal notranslate"><span class="pre">ETIMEDOUT</span></code> when the coprocessor does not answer, <code class="docutils literal notranslate"><span class="pre">EIO</span></code>
 for another failure: a coprocessor too old to listen, one whose
-scanner does not start, the coprocessor link down or busy.</p></li>
+scanner does not start, the coprocessor link down or busy, the core’s
+event queue full.</p></li>
 </ul>
 </dd>
 </dl>
 <p>The call’s outcome is not the listen’s: a call that times out may have
 been applied, and a coprocessor that restarts forgets the listen. Read
 <a class="reference internal" href="#nodescale.ble.listening" title="nodescale.ble.listening"><code class="xref py py-func docutils literal notranslate"><span class="pre">listening()</span></code></a> for what runs. A stop made while the link is down
-returns without an error: a new link session starts with no listen.</p>
+returns without an error: a new link session starts with no listen. A
+call that raises <code class="docutils literal notranslate"><span class="pre">EIO</span></code> may not have reached the core (its event queue
+full): the core may then hold the listen it held before, and does not look
+because of it, so make the call again, a few times, a few seconds apart.</p>
 </dd></dl>
 
 <dl class="py function">
@@ -391,23 +395,24 @@ returns without an error: a new link session starts with no listen.</p>
 <span class="sig-prename descclassname"><span class="pre">nodescale.ble.</span></span><span class="sig-name descname"><span class="pre">listening</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#nodescale.ble.listening" title="Link to this definition">¶</a></dt>
 <dd><p>Whether the coprocessor runs a listen, as the core last saw it.</p>
 <p>While the coprocessor link is up and a listen is wanted or runs, or a
-<a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> or a stop failed and no look has succeeded since, the core
-asks the coprocessor every 2 seconds whether its scanner runs one, and
-this is its answer; a <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> the coprocessor answers with success
-counts too, until the next look. A coprocessor that drops its listen (its
-scanner did not start again) reads false at the next look. A new link
-session (the coprocessor restarted, or the link was lost) makes it false;
-a look or a call that fails (a refusal, a timeout, the link busy or down)
-leaves it as it was until a look succeeds. A coprocessor too old to know
-<a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> reads false.</p>
+<a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> or a stop that reached the core failed and no look has
+succeeded since, the core asks the coprocessor every 2 seconds whether its
+scanner runs one, and this is its answer; a <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> the coprocessor
+answers with success counts too, until the next look. A coprocessor that
+drops its listen (its scanner did not start again) reads false at the next
+look. A new link session (the coprocessor restarted, or the link was lost)
+makes it false; a look or a call that fails (a refusal, a timeout, the
+link busy or down) leaves it as it was until a look succeeds. A
+coprocessor too old to know <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> reads false.</p>
 <p>The core does not keep a listen across a coprocessor restart. An
 application that wants one keeps it by comparing this with what it wants
 and calling <a class="reference internal" href="#nodescale.ble.listen" title="nodescale.ble.listen"><code class="xref py py-func docutils literal notranslate"><span class="pre">listen()</span></code></a> again, or <code class="docutils literal notranslate"><span class="pre">listen(None)</span></code>, while they differ,
-a few seconds apart, and once whenever what it wants changes, even while
-they agree: this may still show a listen whose stop never landed, which
-the core stops at its next look unless a listen is wanted, and a listen
-the coprocessor refused stays wanted, and looked for, until a stop. A
-repeated call is harmless. <code class="docutils literal notranslate"><span class="pre">blesens.py</span></code> does so.</p>
+a few seconds apart, a few times more after a call that raised
+<code class="docutils literal notranslate"><span class="pre">OSError</span></code>, and once whenever what it
+wants changes, even while they agree: this may still show a listen whose
+stop never landed, which the core stops at its next look unless a listen
+is wanted, and a listen the coprocessor refused stays wanted, and looked
+for, until a stop. A repeated call is harmless. <code class="docutils literal notranslate"><span class="pre">blesens.py</span></code> does so.</p>
 </dd></dl>
 
 <dl class="py function">

@@ -65,6 +65,12 @@ def test_the_catalog_maps_every_bit_with_its_spec_severity() -> None:
     assert entry.count == 2
 
 
+def test_only_the_listener_fault_is_a_failed_sensor() -> None:
+    """Overflow needs no service and clears by itself: the application's own alarm, not a fault."""
+    entry = blesns_alarm_catalog()
+    assert entry.type_map == {0: "sensor_failure", 1: "app_alarm"}
+
+
 def test_the_mock_node_reports_its_sensors_through_the_codec() -> None:
     node = EnvSensorNode("env-ble-1", drift=False)
     decoded = decode_message(asyncio.run(node.handle_fget(None, [])))

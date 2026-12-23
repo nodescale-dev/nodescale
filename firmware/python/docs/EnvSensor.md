@@ -147,31 +147,36 @@ service data under the 16-bit UUID 0xFCD2, unencrypted. It runs as a third `asyn
   dropped; the strongest `BLESNS_MAX_SENSORS` (6) are written to the per-sensor arrays, ordered
   by address so each keeps its place while the same ones stay in range (`blesensel.select()`).
   A value a sensor does not send is NaN, or `BLESNS_BATT_NONE` (255) for the battery level.
-  `sens_age` moves in ten-second steps, so the set does not change on every poll.
+  `sens_age` moves in ten-second steps, so the set does not change on every poll. It is a uint8,
+  so `sens_timeout` goes to 250 seconds at most (its spec's range; the node takes a larger value
+  as 250), and no reported sensor's age reaches a cap: each is the real one, rounded down to ten seconds.
 - **Keeping the listen.** Each pass compares `listen_en` with `nodescale.ble.listening()`, what
   the coprocessor runs as the core last saw it (the core asks every 2 seconds while a listen is
   wanted or runs, or a listen or a stop failed and no look has succeeded since). While they
   differ it sends the listen, or the stop: at once the first time, then every 2 seconds. When
   `listen_en` changes it sends once even while they agree, so the core holds what is wanted: a
   listen whose stop never landed still reads as listening, and the core would stop it, and a
-  refused listen reads as not listening, and the core would go on looking for it. A call that fails is not acted on, since the next pass reads what
-  happened; so a coprocessor that restarted, a request whose answer was lost, a listen the
-  coprocessor dropped when its scanner stopped and a link that was down for a while all end with
-  the listen running again, or stopped, as `listen_en` asks.
+  refused listen reads as not listening, and the core would go on looking for it. A call that
+  raises `OSError` may not have reached the core (its event queue was full), which may then hold
+  the old listen and never look again; so the same call is sent again every 2 seconds until one
+  returns, five in a row at most once the two agree, as a coprocessor that refuses every call
+  would otherwise be asked for good. A call's error is otherwise not acted on, since the
+  next pass reads what happened; so a coprocessor that restarted, a request whose answer was
+  lost, a listen the coprocessor dropped when its scanner stopped and a link that was down for a
+  while all end with the listen running again, or stopped, as `listen_en` asks.
 - **Alarms.** `BLESNS_ALM_LISTEN_FAULT` (0) is active while `listen_en` is on and listening has
   been off for 10 seconds (the coprocessor refuses the listen, as one too old to know the request
   does, or does not answer, or the link to it is down). It clears on the pass listening is on,
-  and clearing `listen_en` clears it; listening off is never a fault.
-  `BLESNS_ALM_OVERFLOW` (1) is active while more sensors are in range than the set reports. Both
-  outlive a restart of the application, which starts from them, so one whose condition has gone
-  clears.
+  and clearing `listen_en` clears it; listening off is never a fault. `BLESNS_ALM_OVERFLOW` (1)
+  is active while more sensors are in range than the set reports. Both outlive a restart of the
+  application, which starts from them, so one whose condition has gone clears.
 - **Why six.** The `envsensor` role carries `envsns`, `tagctl` and `blesns` in one poll reply,
   whose worst case must fit 1024 bytes; six sensors keep it under 90 % of that.
 
 | Key | Property | Type | Access | Default | Meaning |
 |---|---|---|---|---|---|
 | 1 | `listen_en` | bool | RW_NV | `True` | listen for BLE sensors |
-| 2 | `sens_timeout` | uint16 | RW_NV | 180 | seconds not heard before a sensor is dropped |
+| 2 | `sens_timeout` | uint16 | RW_NV | 180 | seconds not heard before a sensor is dropped, 10 to 250 |
 | 3 | `rssi_thresh` | int32 | RW_NV | -90 | the weakest signal in range, dBm |
 | 8 | `sens_count` | uint8 | RO | 0 | sensors reported; every array's length |
 | 12-15 | `alarm`, `alarms_active`, `alarms_rtn`, `alarms_ack` | | | | the alarm quartet, as `envsns`'s |
@@ -181,7 +186,7 @@ service data under the 16-bit UUID 0xFCD2, unencrypted. It runs as a third `asyn
 | 19 | `sens_batt` | uint8[6] | RO | | battery level, %; 255 when not sent |
 | 20 | `sens_volt` | float[6] | RO, deadband 0.1 | | battery voltage, V |
 | 21 | `sens_rssi` | float[6] | RO, deadband 1.0 | | the strongest report of the last window it was heard in, dBm |
-| 22 | `sens_age` | uint8[6] | RO | | seconds since heard, in ten-second steps, at most 250 |
+| 22 | `sens_age` | uint8[6] | RO | | seconds since heard, in ten-second steps, at most `sens_timeout` |
 
 The three settings persist at `0x4101` to `0x4103`.
 

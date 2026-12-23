@@ -1,0 +1,1 @@
+The reference application's `blesens.py` sends a BLE listen or stop again after a call that raised `OSError`, a few times, 2 seconds apart, even when `listening()` already reads as asked: such a call may not have reached the core, which could then keep the old listen.

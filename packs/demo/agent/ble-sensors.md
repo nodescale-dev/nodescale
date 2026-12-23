@@ -27,7 +27,7 @@ address), `sens_count` long.
 | `sens_batt` | Battery level, %; 255 when the sensor sends none |
 | `sens_volt` | Battery voltage, V; empty when the sensor sends none |
 | `sens_rssi` | Signal strength the node hears it at, dBm |
-| `sens_age` | Seconds since the node last heard it, in ten-second steps, at most 250 |
+| `sens_age` | Seconds since the node last heard it, in ten-second steps, at most `sens_timeout` |
 
 A sensor typically sends a reading once a minute. A sensor whose battery level falls toward
 zero needs a new cell; one whose signal is near `rssi_thresh` may come and go.
@@ -39,7 +39,7 @@ All are persistent: a write rides every poll until the node reports it back.
 | Property | Meaning | Range |
 |---|---|---|
 | `listen_en` | Listen for BLE sensors; Off stops listening and empties the arrays | Off or On |
-| `sens_timeout` | Seconds without hearing a sensor before it is dropped | 10 to 3600 |
+| `sens_timeout` | Seconds without hearing a sensor before it is dropped | 10 to 250 |
 | `rssi_thresh` | The weakest signal, dBm, at which a sensor counts as in range | -120 to 0 |
 
 ## Its alarms

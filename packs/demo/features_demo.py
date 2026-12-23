@@ -176,8 +176,10 @@ ENVSNS_FEATURE = FeatureSet(
 #
 # A reading the sensor does not send is NaN (temperature, humidity, voltage)
 # or BLESNS_BATT_NONE (battery). sens_age is the seconds since the sensor was
-# last heard, in BLESNS_AGE_STEP_S steps and capped at 250, so it moves once
-# every few seconds rather than on every poll.
+# last heard, in BLESNS_AGE_STEP_S steps, so it moves once every few seconds
+# rather than on every poll. A uint8 holds it because sens_timeout, which no
+# reported sensor's age passes, is at most 250 s: a stale reading's age is
+# the real one rounded down to a step, never a cap.
 #
 # Its three settings persist at (65 << 8) | key (0x4101-0x4103), as envsns's
 # do (the extended NV layout above).
@@ -213,7 +215,7 @@ BLESNS_FEATURE = FeatureSet(
                       description="Listen for BLE sensors",
                       init_value=True),
         PropDescriptor("sens_timeout", 2, PropType.UINT16, PropAccess.RW_NV,
-                      description="Seconds not heard before a sensor is dropped",
+                      description="Seconds not heard before a sensor is dropped (at most 250)",
                       init_value=180),
         PropDescriptor("rssi_thresh", 3, PropType.INT32, PropAccess.RW_NV,
                       description="Min RSSI to consider a sensor in range (dBm)",
@@ -277,7 +279,7 @@ BLESNS_FEATURE = FeatureSet(
                       init_value=float('nan')),
         PropDescriptor("sens_age", 22, PropType.UINT8_ARRAY, PropAccess.READ,
                       description="Per-sensor seconds since it was last heard "
-                                  "(BLESNS_AGE_STEP_S steps, at most 250)",
+                                  "(BLESNS_AGE_STEP_S steps, at most sens_timeout)",
                       array_max_count="BLESNS_MAX_SENSORS",
                       count_field="sens_count",
                       init_value=0),
