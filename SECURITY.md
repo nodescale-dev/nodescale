@@ -7,62 +7,46 @@
 
 Report a vulnerability privately, through **Report a vulnerability** on this repository's
 Security tab. If you cannot use GitHub, email **security@nodescale.org**. Do not open a public
-issue, pull request or discussion about it. GitHub files a private report as a draft security
-advisory. We do not publish it: we announce the fix in the release notes.
+issue, pull request or discussion about it, and please talk to us before you make it public. If
+you plan to publish, tell us the date in your report. GitHub files a private report as a draft
+security advisory. We do not publish it: a fix is noted in the release notes.
 
 Say what is affected (the gateway, the node firmware, the console, the tools), the version or
-commit, how to reproduce it, and what an attacker gains. We reply in the private report, or by
-email to a report sent that way, and open a private draft for it ourselves.
+commit, how to reproduce it, and what an attacker gains.
 
 ## What to expect
 
-NodeScale is maintained by a small team. We:
+The NodeScale open source maintainers will review reports as time allows, the most serious first,
+and may not reply to every one. When we do reply, it is in the private report, or by email to a
+report sent that way.
 
-- acknowledge your report within 3 business days;
-- tell you within 10 business days whether we accept it, and how severe we judge it;
-- update you at least every 14 days until it is fixed;
-- release a fix within 90 days of your report, sooner for a critical issue, and within 7 days of
-  learning that a vulnerability is exploited in the wild. If we need longer, we say why and agree a
-  date with you;
-- credit you in the release notes, unless you ask us not to.
+We make no commitment on response or fix times. Agreed response times come with a support
+agreement from Firia (info@firia.com).
 
 ## How we fix and disclose
 
-Every vulnerability follows the same steps, whether it was reported to us or found by a
-maintainer:
+When we fix a vulnerability, whether it was reported to us or found by a maintainer:
 
-1. A private draft on this repository records it.
-2. We develop and test the fix privately, and ship it in a new release.
-3. A line in that release's notes says what security issue it fixes.
+1. We work on the fix privately where we can.
+2. The fix goes into the latest release.
+3. A line in that release's notes says what security issue it fixes, and credits whoever reported
+   it unless they asked not to be named.
 
-We may tell operators we know run NodeScale a few days before we release a fix for a high or
-critical issue, so they can plan the update.
+We may choose to tell some operators about a fix before its release. We do not promise anyone
+advance notice.
 
 ## Supported versions
 
-| Version | Security fixes |
-|---|---|
-| The latest release | Yes |
-| Older releases | No: update to the latest release |
-
-Security fixes are released in the latest release, free of charge, and the latest release runs on
-the hardware the earlier ones did. Fixes backported to older releases are a paid service from
-Firia.
+Security fixes go into the latest release only: to get them, update to it. Fixes backported to
+older releases are a paid service from Firia.
 
 ## Hearing about fixes
 
-Security fixes are announced in the release notes, which are also a feed:
+Security fixes are noted in the release notes, which are also a feed:
 <https://github.com/nodescale-dev/nodescale/releases.atom>
 
 To hear of a new release from GitHub itself, watch this repository with **Custom**, then
 **Releases**.
-
-## Good-faith research
-
-We will not pursue legal action against research done in good faith under this policy: testing
-gateways and nodes you own or have permission to test, reporting privately, and giving us the
-time above to fix. Do not access data or devices that are not yours, and do not degrade a network
-or service other people use.
 
 ## What the node firmware protects against
 
