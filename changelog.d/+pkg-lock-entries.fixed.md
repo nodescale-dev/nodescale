@@ -1,1 +1,0 @@
-A firmware build that installs the SDK puts `pkg.lock` back only when whole entries were reordered; one whose values moved between entries keeps the change. A restore that fails leaves no temporary file behind.
