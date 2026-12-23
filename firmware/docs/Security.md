@@ -64,10 +64,10 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   test-key profile's bootloader takes its key from an erasable flash page, so anyone with a debug
   cable can replace it; only the production profile, on parts whose secure hardware holds the key
   in one-time memory, closes that, and only with debug locked.
-  On a WP2 that page is also the last page of the settings store (NVM3), on both chips, so the node
-  itself can lose the key: a first start with an empty store erases the page, and later writes can
-  go over the key. The bootloader then refuses every signed image and does not start the core, and
-  the node needs a cable. The test-key profile is for a board with a debug probe at hand. Where the
+  On a WP2, on both chips, and on the FG25 dev kit, that page is also the last page of the settings
+  store (NVM3), so the node itself can lose the key: a first start with an empty store erases the
+  page, and later writes can go over the key. The bootloader then refuses every signed image and
+  does not start the core, and the node needs a debug probe. The test-key profile is for a board with a debug probe at hand. Where the
   Secure Engine holds a key, the bootloader uses that one, and this does not apply.
 - **Proof:** `firmware/python/tests/test_gbl_oracle.py::test_rejects_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_a_core_signed_by_another_key`,
@@ -176,7 +176,8 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   both need a cable. Nor a faulty coprocessor image (3). Nor every power loss while the
   bootloader installs a core. The bootloader writes the core's start address last, so after most
   such losses, in a dev build as in a secure one, it finds no core to start and installs the image
-  again from the slot. A dev core carries no signature, so nothing else would catch a damaged one:
+  again from the slot. A secure build's check also refuses a damaged core, and the bootloader
+  installs it again. A dev core carries no signature, so nothing else would catch a damaged one:
   keep the power on during an install. This is from the bootloader's source; no board test covers
   it. Do not turn to the test-key profile for this on a WP2: its key can be lost (2).
 - **Proof:** `firmware/core/tests/test_fw_trial.c::run`,
