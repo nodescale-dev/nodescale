@@ -68,7 +68,9 @@ if sys.argv[1] == "restore":
     sys.exit(1 if os.path.exists(f"{t}/restorefail") else 0)
 sys.exit(int(open(f"{t}/rc").read()))
 STUB
-chmod +x "$TMP/bin/docker" "$TMP/bin/nodescale-radio"
+# The command only looks for these: the tool above stands in for what drives them.
+printf '#!/bin/sh\n' | tee "$TMP/bin/gpioset" > "$TMP/bin/gpioget"
+chmod +x "$TMP/bin/docker" "$TMP/bin/nodescale-radio" "$TMP/bin/gpioset" "$TMP/bin/gpioget"
 export RADIO_TEST="$TMP" NODESCALE_DIR="$G" NODESCALE_RADIO="$TMP/bin/nodescale-radio"
 PATH="$TMP/bin:$PATH"
 
@@ -230,5 +232,29 @@ run 'wisun-br' 0 flash subghz /x.gbl
 expect "a container that cannot be read is refused, and said so" \
     '[ $RC = 1 ] && [ -z "$LOG" ] && grep -q "could not read the wisun-br container" "$TMP/err"'
 rm -f "$TMP/inspectfail"
+
+# A PATH with everything this host has but gpioset and gpioget, which it may have.
+mkdir "$TMP/nogpio"
+ln -sf /usr/bin/* /bin/* "$TMP/bin/docker" "$TMP/nogpio/" 2> /dev/null
+rm -f "$TMP/nogpio/gpioset" "$TMP/nogpio/gpioget"
+SAVED_PATH="$PATH"
+for missing in "gpioset gpioget" gpioset gpioget; do
+    PATH="$TMP/nogpio"
+    for c in gpioset gpioget; do [[ " $missing " == *" $c "* ]] || ln -sf "$TMP/bin/$c" "$TMP/nogpio/$c"; done
+    run $'wisun-br\nopenthread' 0 flash subghz /x.gbl
+    expect "no $missing: refused with the install line, nothing stopped or flashed" \
+        '[ $RC = 1 ] && [ -z "$LOG" ] && grep -q "not found: $missing\..*sudo apt install gpiod" "$TMP/err" && [ ! -e "$G/radio-stopped" ] && [ -z "$(ls "$G/radio-busy")" ]'
+    rm -f "$TMP/nogpio/gpioset" "$TMP/nogpio/gpioget"
+done
+run '' 0 restore
+expect "and a restore with nothing to restore needs neither" '[ $RC = 0 ] && grep -q "nothing to restore" "$TMP/err"'
+printf 'radio subghz\nservice wisun-br\n' > "$G/radio-stopped"
+run '' 0 restore
+expect "a restore that is needed is refused the same way, and kept for later" \
+    '[ $RC = 1 ] && [ -z "$LOG" ] && grep -q "sudo apt install gpiod" "$TMP/err" && [ -e "$G/radio-stopped" ]'
+PATH="$SAVED_PATH"
+run '' 0 restore
+expect "and runs once they are installed" \
+    '[ $RC = 0 ] && [ "$LOG" = $'"'"'radio restore subghz\ndocker start wisun-br'"'"' ] && [ ! -e "$G/radio-stopped" ]'
 
 if [ "$fails" = 0 ]; then echo "test_radio_command: all passed"; else echo "test_radio_command: $fails failed"; exit 1; fi

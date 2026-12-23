@@ -1702,6 +1702,18 @@ radio_services() {
 
 radio_tool() { echo "${NODESCALE_RADIO:-$(dirname "$0")/nodescale-radio}"; }
 
+# radio_gpio_ok: the gpioset and gpioget nodescale-radio drives the lines with, which install.sh
+# does not install. Without them a restore cannot finish either, and its services stay stopped.
+radio_gpio_ok() {
+    local c missing=()
+    for c in "${NODESCALE_RADIO_GPIOSET:-gpioset}" "${NODESCALE_RADIO_GPIOGET:-gpioget}"; do
+        command -v "$c" > /dev/null || missing+=("$c")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+    say "not found: ${missing[*]}. Nothing done: install the gpiod package first (sudo apt install gpiod)"
+    return 1
+}
+
 # radio_mounts_ok <radio>: each of the radio's services that has a container sees radio-busy/.
 # One created before the mount was added would not wait, so the command refuses.
 radio_mounts_ok() {
@@ -1802,6 +1814,7 @@ cmd_radio() {
     exec 9> "$DIR/radio.lock" || { say "could not open $DIR/radio.lock"; exit 1; }
     flock -n 9 || { say "another radio command is running"; exit 1; }
     rm -f "$DIR/radio.pid"   # left by a supervisor that was killed: no tool of ours has that pid now
+    if [ "$which" != none ] || [ -f "$state" ]; then radio_gpio_ok || exit 1; fi
     if [ -f "$state" ]; then
         say "a radio command was cut short before it could restore: restoring first"
         run_supervised || { say "the restore failed; see above, then run $PROG radio restore"; exit 1; }
