@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// OpenThread for the host tests: what ports/thread/node/net_thread_ot.c uses of
-// its API, with the SDK's stack mutex and assert. The names and fields are
-// OpenThread's (include/openthread/), the values the test's own; the test
-// defines the functions. The Makefile writes a header of each name
-// net_thread_ot.c includes that includes this one.
+// OpenThread for the host tests: what the Thread services use of its API, with
+// the SDK's stack mutex and assert. The names and fields are OpenThread's
+// (include/openthread/), the values the test's own; the test defines the
+// functions. The Makefile writes a header of each name those files include that
+// includes this one.
 #pragma once
 
 #include <assert.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -149,3 +150,8 @@ uint16_t otMessageGetLength(const otMessage *m);
 uint16_t otMessageRead(const otMessage *m, uint16_t offset, void *buf, uint16_t len);
 otError otMessageAppend(otMessage *m, const void *buf, uint16_t len);
 void otMessageFree(otMessage *m);
+
+typedef int (*otCliOutputCallback)(void *ctx, const char *format, va_list args);
+void otCliInit(otInstance *i, otCliOutputCallback cb, void *ctx);
+void otCliInputLine(char *line);
+bool otDiagIsEnabled(otInstance *i);
