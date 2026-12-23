@@ -73,6 +73,7 @@
 #           radio command at a time. radio-busy/<radio>, written before the services are listed
 #           and removed once that radio is restored, makes any start of its services (console,
 #           gateway-server, zigbee-coordinator, a reboot) wait in their entrypoints.
+#           Without gpioset and gpioget (the gpiod package) it refuses before it stops anything.
 #           Exit 0 done, 1 failed, 2 usage. NODESCALE_RADIO names another nodescale-radio.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted

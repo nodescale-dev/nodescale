@@ -365,8 +365,8 @@ radio` flashes them from the gateway with no debug probe. It stops the services 
 radio's UART (wisun-br for `subghz`; openthread and zigbee2mqtt for `2p4ghz`) and runs
 `nodescale-radio` (installed beside it by `install.sh`; it needs python3 and libgpiod v2's
 `gpioset` and `gpioget`, the `gpiod` package on Debian 13 and Raspberry Pi OS). `install.sh`
-does not install that package. Without it the command changes nothing and says to run
-`sudo apt install gpiod`.
+does not install that package. Without it the command stops and flashes nothing, and says
+to run `sudo apt install gpiod`.
 
 ```bash
 nodescale-gateway radio probe 2p4ghz                      # the bootloader's version, then the RCP again

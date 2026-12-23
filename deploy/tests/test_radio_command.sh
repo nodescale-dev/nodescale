@@ -235,8 +235,11 @@ rm -f "$TMP/inspectfail"
 
 # A PATH with everything this host has but gpioset and gpioget, which it may have.
 mkdir "$TMP/nogpio"
-ln -sf /usr/bin/* /bin/* "$TMP/bin/docker" "$TMP/nogpio/" 2> /dev/null
+ln -sf /usr/bin/* /bin/* "$TMP/nogpio/" 2> /dev/null
+# The stand-in docker, never the host's; and what a host may keep elsewhere.
+ln -sf "$TMP/bin/docker" "$(command -v flock)" "$(command -v setsid)" "$(command -v python3)" "$TMP/nogpio/"
 rm -f "$TMP/nogpio/gpioset" "$TMP/nogpio/gpioget"
+expect "the PATH without them still has the stand-in docker" '[ "$(readlink "$TMP/nogpio/docker")" = "$TMP/bin/docker" ]'
 SAVED_PATH="$PATH"
 for missing in "gpioset gpioget" gpioset gpioget; do
     PATH="$TMP/nogpio"
