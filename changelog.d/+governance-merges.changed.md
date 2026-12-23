@@ -1,0 +1,1 @@
+`GOVERNANCE.md` sets out how a change merges: through a pull request, reviewed by a person or an AI agent other than its author, with every review thread resolved and the checks passing. The author may run the AI reviewer and post its review. It no longer promises a person's approval on every merge; the maintainers decide what merges and are accountable for it.
