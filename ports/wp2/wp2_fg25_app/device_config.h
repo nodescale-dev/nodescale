@@ -9,7 +9,7 @@
 // The core's version, reported in node.fwMainCur. A float stepping by 0.1
 // (firmware/CLAUDE.md); the WP2 core counts from 0.1 until its first
 // field release.
-#define FW_MAIN_VERSION  1.7f
+#define FW_MAIN_VERSION  1.8f
 
 // The factory feature mask: the always-on sets. `features set` stores a mask
 // naming application sets too (an application set is reported once it is
