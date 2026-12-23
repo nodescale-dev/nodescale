@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# At every boot, before Docker starts tftpd-hpa: TFTP requests from the mesh only
+# (nodescale-tftp-mesh-only says why). nftables.service loads a ruleset that flushes every table,
+# so this unit follows it: started after it and with it (WantedBy), restarted with it (PartOf)
+# and reloaded with it (ReloadPropagatedFrom), and each time the rule is loaded again.
+#
+# It fails closed. The script removes /run/nodescale-tftp/loaded before each load and writes it
+# only once the rule is loaded, and ExecStopPost removes it whenever the unit stops or fails.
+# tftpd-hpa's container mounts the folder and refuses to start without the marker (and reports
+# unhealthy if it goes while tftpd runs), so a rule that failed to load at boot means no TFTP;
+# `nodescale-gateway status` says so, and `systemctl restart nodescale-tftp-mesh-only` loads it.
+# The folder itself stays until the next boot, so a running tftpd-hpa never holds a removed copy
+# of it. Stopping the unit removes the marker but leaves the rule loaded: TFTP stays closed.
+[Unit]
+Description=TFTP (UDP 69) from the mesh only
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=nodescale-tftp
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/sbin/nodescale-tftp-mesh-only
+ExecReload=/usr/local/sbin/nodescale-tftp-mesh-only
+ExecStopPost=/bin/rm -f /run/nodescale-tftp/loaded
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target nftables.service

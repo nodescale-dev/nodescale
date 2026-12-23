@@ -16,14 +16,19 @@
 #   nodescale-gateway logs [SERVICE]... [--follow] [--since TIME] [--tail N]
 #   nodescale-gateway setup-code [status]
 #   nodescale-gateway zigbee-coordinator
+#   nodescale-gateway radio probe   subghz|2p4ghz
+#   nodescale-gateway radio flash   subghz|2p4ghz <image.gbl>
+#   nodescale-gateway radio convert --relay R.gbl --bootloader B.gbl --rcp RCP.gbl --subghz S.gbl
+#   nodescale-gateway radio restore
 #
 # status    the gateway at a glance: each service the compose files run, with its container's
 #           state and health; whether the console answers /api/health through caddy; the
-#           gateway-server image's version; the trusted release keys' fingerprints; and the
-#           newest update job; and a warning when the Zigbee coordinator's udev rule names
-#           another port than ZIGBEE_SERIAL_PORT (see zigbee-coordinator). Exit 0 when every
-#           service is running (and healthy, where it has a healthcheck) and the console answers,
-#           else 1.
+#           gateway-server image's version; the trusted release keys' fingerprints; the newest
+#           update job; a warning when the Zigbee coordinator's udev rule names another port
+#           than ZIGBEE_SERIAL_PORT (see zigbee-coordinator); and, where the compose files run
+#           tftpd-hpa, whether the host rule that keeps TFTP to the mesh is loaded. Exit 0 when
+#           every service is running (and healthy, where it has a healthcheck), the console
+#           answers and the TFTP rule is loaded where it is needed, else 1.
 # logs      the services' logs, every service's or the ones named (docker compose logs);
 #           --follow, --since and --tail pass through, and --tail is 200 unless given.
 # setup-code
@@ -49,6 +54,26 @@
 #           stopped on purpose from one that could not start. The rule names the port .env gave as
 #           install.sh ran; after ZIGBEE_SERIAL_PORT changes, run install.sh --radio zigbee again,
 #           which this and status warn of until it is.
+# radio    flashes the WP2 HAT's radios from the gateway, with no probe: nodescale-radio (installed
+#           beside this command) does the work. probe says whether a radio's bootloader answers;
+#           flash writes a GBL image through it; convert puts an RCP bootloader and RCP on an MG24
+#           that runs the standalone node image (nodescale-radio --help). This stops first the
+#           services that hold the radio's UART (wisun-br for subghz; openthread and zigbee2mqtt
+#           for 2p4ghz; all of them for convert), naming the radios it drives and the services
+#           in radio-stopped beside .env, synced, before it stops any. Then one restore step puts
+#           the HAT and the gateway back: those radios' lines inputs, each of them reset to run
+#           its image, and the services named started again. A supervisor in a session of its
+#           own runs the command and then the restore, so a dropped SSH session ends neither;
+#           Ctrl-C sends the tool alone a TERM, which stops probe and flash (convert finishes,
+#           since stopped part-way it could leave the MG24 needing a probe), and nothing signals
+#           the restore. A KILL or a power cut can leave radio-stopped behind (status reports
+#           it), and the next radio command, or `radio restore` on its own, restores first. A radio whose
+#           flash was cut short is in its bootloader with part of an image: flash it again.
+#           A radio whose restore fails keeps its services stopped, for the next restore. One
+#           radio command at a time. radio-busy/<radio>, written before the services are listed
+#           and removed once that radio is restored, makes any start of its services (console,
+#           gateway-server, zigbee-coordinator, a reboot) wait in their entrypoints.
+#           Exit 0 done, 1 failed, 2 usage. NODESCALE_RADIO names another nodescale-radio.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
 # service involved. A release is a manifest: a version and, for each image, a digest. It is
@@ -1511,6 +1536,16 @@ cmd_gateway_status() {
     [ "$code" = 200 ] || bad=1
     echo "console:  /api/health through caddy: $([ "$code" = 200 ] && echo 200 || echo "no answer (${code:-000})")"
     echo "version:  ${version:-unknown}"
+    if [ -e "$DIR/radio.lock" ] && ! flock -n "$DIR/radio.lock" true 2> /dev/null; then
+        echo "radio:    a radio command is running; its services start again when it ends"
+        bad=1
+    elif [ -f "$DIR/radio-stopped" ]; then
+        echo "radio:    a radio command was cut short and left services stopped: run $PROG radio restore"
+        bad=1
+    elif [ -n "$(ls -A "$DIR/radio-busy" 2> /dev/null)" ]; then
+        echo "radio:    a radio command was cut short; its radio's services wait to start: run $PROG radio restore"
+        bad=1
+    fi
     echo "release keys: $(release_keys_line)"
     job=""
     for job in "$STATE_ROOT"/[0-9]*/; do :; done # the last in name order: a job's name starts with its time
@@ -1520,6 +1555,25 @@ cmd_gateway_status() {
         echo "last update: none"
     fi
     zigbee_rule_check || true
+    # Without the host rule (host/nodescale-tftp-mesh-only), a tftpd-hpa already running answers
+    # on every interface, and one starting refuses to.
+    if jq -e '.services["tftpd-hpa"]' <<< "$cfg" > /dev/null; then
+        local tftp
+        if tftp="$(nft list table inet tftp_mesh_only 2>&1)" && grep -q 'udp dport 69' <<< "$tftp"; then
+            # TFTP_RULE_MARKER: the marker's path, as tftpd-hpa's own variable; tests set it.
+            if [ -e "${TFTP_RULE_MARKER:-/run/nodescale-tftp/loaded}" ]; then
+                echo "tftp:     from the mesh only"
+            else
+                echo "tftp:     the rule is loaded but its marker is missing, so a new tftpd-hpa will not start (systemctl restart nodescale-tftp-mesh-only)"
+                bad=1
+            fi
+        elif grep -qi 'not permitted' <<< "$tftp"; then
+            echo "tftp:     unknown: reading the firewall needs root"
+        else
+            echo "tftp:     NOT mesh-only: the rule is not loaded, so a running tftpd-hpa answers on every interface and a new one will not start (systemctl restart nodescale-tftp-mesh-only)"
+            bad=1
+        fi
+    fi
     exit "$bad"
 }
 
@@ -1637,8 +1691,172 @@ cmd_setup_code() {
     compose exec -T gateway-server gw-setup-code "${1:-new}"
 }
 
+# The services that hold a HAT radio's UART.
+radio_services() {
+    case "$1" in
+        subghz) echo wisun-br ;;
+        2p4ghz) echo openthread zigbee2mqtt ;;
+        both) echo wisun-br openthread zigbee2mqtt ;;
+    esac
+}
+
+radio_tool() { echo "${NODESCALE_RADIO:-$(dirname "$0")/nodescale-radio}"; }
+
+# radio_mounts_ok <radio>: each of the radio's services that has a container sees radio-busy/.
+# One created before the mount was added would not wait, so the command refuses.
+radio_mounts_ok() {
+    local svc id ids mounts rc=0
+    # An empty answer must mean no container, not a compose that failed: ask once, unhidden.
+    compose ps -a -q > /dev/null || { say "docker compose could not list this gateway's containers: nothing done"; return 1; }
+    for svc in $(radio_services "$1"); do
+        ids="$(compose ps -a -q "$svc" 2> /dev/null)" || continue   # not a service on this gateway
+        for id in $ids; do
+            if ! mounts="$(docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$id")"; then
+                say "could not read the $svc container ($id): nothing done; try again"; rc=1; continue
+            fi
+            grep -qx /run/nodescale-radio-busy <<< "$mounts" && continue
+            say "the $svc container predates radio-busy/ and would not wait for this command:"
+            say "recreate it first (cd $DIR && docker compose up -d --force-recreate $svc, or install.sh again)"
+            rc=1
+        done
+    done
+    return $rc
+}
+
+# The one restore step, after every radio command however it ended, and before the next one
+# when a previous one ran none. Safe at any time and more than once. radio-stopped names the
+# radios the command drives and the services it stops, written (and synced) before any is
+# stopped; the restore resets those radios only, then starts those services again.
+radio_restore() {
+    local state="$DIR/radio-stopped" kind name rc=0 failed=""
+    [ -f "$state" ] || return 0
+    while read -r kind name; do
+        [ "$kind" = radio ] || continue
+        if "$(radio_tool)" restore "$name" < /dev/null; then
+            # Its services may start now: one started meanwhile was waiting on this file.
+            if [ "$name" = both ]; then rm -f "$DIR/radio-busy/subghz" "$DIR/radio-busy/2p4ghz"; else rm -f "$DIR/radio-busy/$name"; fi
+        else
+            rc=1; failed="$failed $(radio_services "$name")"
+        fi
+    done < "$state"
+    while read -r kind name; do
+        [ "$kind" = service ] || continue
+        # A radio whose restore failed keeps its services stopped, so the next restore can reset it.
+        if grep -qw "$name" <<< "$failed"; then say "$name left stopped: its radio was not restored"; continue; fi
+        say "starting $name again"
+        compose start "$name" < /dev/null > /dev/null 2>&1 || { say "could not start $name again"; rc=1; }
+    done < "$state"
+    [ "$rc" = 0 ] && rm -f "$state"
+    return $rc
+}
+
+# The supervisor, in a session of its own so that no hangup or terminal signal reaches it:
+# runs the command (none: the restore alone), then the restore. While the tool runs its pid
+# is in radio.pid, for the TERM cmd_radio sends it on Ctrl-C: it ends probe and flash, and
+# convert ignores it. Nothing signals the restore.
+radio_supervise() {
+    local rc=0 tpid
+    trap '' INT HUP TERM PIPE
+    if [ $# -gt 0 ]; then
+        "$(radio_tool)" "$@" < /dev/null &
+        tpid=$!
+        echo "$tpid" > "$DIR/radio.pid"
+        wait "$tpid"
+        rc=$?
+        rm -f "$DIR/radio.pid"
+    fi
+    radio_restore || rc=1
+    return $rc
+}
+
+# Runs the supervisor and waits for it. A hangup or Ctrl-C ends at most this wait.
+run_supervised() {
+    local pid rc
+    NODESCALE_RADIO_SUPERVISOR=1 setsid "$0" radio _supervise "$@" &
+    pid=$!
+    while :; do
+        wait "$pid"
+        rc=$?
+        kill -0 "$pid" 2> /dev/null || break
+    done
+    return $rc
+}
+
+cmd_radio() {
+    local which tool running svc stop=() rc interrupted=0 state="$DIR/radio-stopped"
+    case "${1:-}" in
+        _supervise)
+            [ "${NODESCALE_RADIO_SUPERVISOR:-}" = 1 ] || usage   # only as cmd_radio runs it
+            shift; radio_supervise "$@"; return $? ;;
+        restore) which=none ;;
+        probe | flash) [ $# -ge 2 ] || usage; which="$2" ;;
+        convert) which=both ;;
+        *) usage ;;
+    esac
+    [ "$which" = none ] || [ -n "$(radio_services "$which")" ] || usage
+    tool="$(radio_tool)"
+    [ -x "$tool" ] || { say "no $tool (install.sh puts it beside $PROG)"; exit 2; }
+    # A terminal gone with no tty (ssh with no pty) is a closed pipe: a say must not end this.
+    trap '' PIPE
+    # One radio command at a time: the supervisor keeps this lock until its restore is done.
+    exec 9> "$DIR/radio.lock" || { say "could not open $DIR/radio.lock"; exit 1; }
+    flock -n 9 || { say "another radio command is running"; exit 1; }
+    rm -f "$DIR/radio.pid"   # left by a supervisor that was killed: no tool of ours has that pid now
+    if [ -f "$state" ]; then
+        say "a radio command was cut short before it could restore: restoring first"
+        run_supervised || { say "the restore failed; see above, then run $PROG radio restore"; exit 1; }
+    else
+        # Busy files with no radio-stopped: a command killed before it wrote it, which stopped
+        # nothing. Nothing drives a radio while this holds the lock.
+        rm -f "$DIR"/radio-busy/*
+        [ "$which" != none ] || say "nothing to restore: the last radio command restored when it ended"
+    fi
+    [ "$which" != none ] || return 0
+    radio_mounts_ok "$which" || exit 1
+    # The busy files first: from here a radio service started by anyone (the console,
+    # gateway-server, udev) waits in its entrypoint until the restore removes its radio's file.
+    # Then the services running now are the ones to stop.
+    local busy=("$which")
+    [ "$which" != both ] || busy=(subghz 2p4ghz)
+    if ! { mkdir -p "$DIR/radio-busy" && (cd "$DIR/radio-busy" && touch "${busy[@]}"); }; then
+        say "could not write $DIR/radio-busy"; exit 1
+    fi
+    if ! running="$(compose ps --services --status running)"; then
+        say "docker compose could not list the running services: nothing done"; rm -f "$DIR"/radio-busy/*; exit 1
+    fi
+    for svc in $(radio_services "$which"); do
+        grep -qx "$svc" <<< "$running" && stop+=("$svc")
+    done
+    {
+        if [ "$which" = both ]; then printf 'radio both\n'; else printf 'radio %s\n' "$which"; fi
+        [ ${#stop[@]} = 0 ] || printf 'service %s\n' "${stop[@]}"
+    } > "$state" || { say "could not write $state"; rm -f "$state" "$DIR"/radio-busy/*; exit 1; }
+    sync "$state" "$DIR" "$DIR/radio-busy" || { say "could not sync $state"; rm -f "$state" "$DIR"/radio-busy/*; exit 1; }
+    trap 'interrupted=1' INT HUP TERM
+    for svc in "${stop[@]}"; do
+        [ "$interrupted" = 0 ] || break
+        say "stopping $svc, which holds the radio"
+        compose stop "$svc" > /dev/null 2>&1 || { say "could not stop $svc"; interrupted=1; }
+    done
+    if [ "$interrupted" = 1 ]; then
+        run_supervised
+        exit 1
+    fi
+    # Ctrl-C: a TERM to the tool alone, while it runs.
+    trap '[ -s "$DIR/radio.pid" ] && kill -TERM "$(cat "$DIR/radio.pid")" 2> /dev/null' INT TERM
+    trap '' HUP   # a hangup: this wait goes on, or ends with the session; the supervisor goes on
+    run_supervised "$@"
+    rc=$?
+    trap - INT HUP TERM
+    return $rc
+}
+
 main() {
     case "${1:-}" in
+        radio)
+            [ -f "$DIR/.env" ] || { say "no $DIR/.env (NODESCALE_DIR is $DIR)"; exit 2; }
+            shift; cmd_radio "$@"
+            exit $? ;;
         setup-code)
             [ -f "$DIR/.env" ] || { say "no $DIR/.env (NODESCALE_DIR is $DIR)"; exit 2; }
             shift; cmd_setup_code "$@"

@@ -63,8 +63,8 @@
 # fixed by hand. With fewer, it is refused before any change, naming the same two ways round it.
 #   --ntp SERVERS     the time servers systemd-timesyncd asks (default: the distribution's)
 #
-# The host steps, in order: the packages the gateway's tools need (and, on the first run, the
-# host's pending upgrades); Docker Engine with its compose plugin, from Docker's apt repository;
+# The host steps, in order: the packages the gateway's tools need, nftables among them (and,
+# on the first run, the host's pending upgrades); Docker Engine with its compose plugin, from Docker's apt repository;
 # Docker's default log driver set to journald; log2ram, so /var/log lives in RAM, with a unit
 # that retries it until it starts; journald in RAM only; rsyslog masked, so nothing writes the
 # log twice to flash; the hardware watchdog fed by systemd (RuntimeWatchdogSec=14), where the
@@ -72,8 +72,9 @@
 #
 # Then the gateway: compose.yml and .env in /opt/nodescale (an existing .env is the owner's and is
 # only ever edited, line by line, for the settings these options name), the data folders the
-# compose volumes bind, `nodescale-gateway` in /usr/local/bin with its update units, the trusted
-# release keys, the images, and `docker compose up -d`; it waits for /api/health through caddy and
+# compose volumes bind, `nodescale-gateway` in /usr/local/bin with its update units, the host
+# rule that lets TFTP requests in from the mesh only (host/nodescale-tftp-mesh-only, run at every
+# boot before Docker by nodescale-tftp-mesh-only.service), the trusted release keys, the images, and `docker compose up -d`; it waits for /api/health through caddy and
 # prints the console's addresses.
 #
 # Each step checks before it changes anything and says what it did, so a second run changes
@@ -318,7 +319,7 @@ fetch_apt_key() {
 step_packages() {
   say "packages"
   local need=() p
-  for p in ca-certificates curl gnupg jq openssl systemd-timesyncd; do installed "$p" || need+=("$p"); done
+  for p in ca-certificates curl gnupg jq nftables openssl systemd-timesyncd; do installed "$p" || need+=("$p"); done
   if [ ! -e "$R/var/lib/nodescale/host-upgraded" ]; then
     # The first run brings the host up to date, as a fresh image needs; a re-run leaves upgrades
     # to the owner.
@@ -329,7 +330,7 @@ step_packages() {
   elif [ ${#need[@]} -gt 0 ]; then
     apt-get update -q || fail "apt-get update"
   fi
-  if [ ${#need[@]} -gt 0 ]; then apt_install "${need[@]}"; changed "installed ${need[*]}"; else ok "ca-certificates curl gnupg jq openssl systemd-timesyncd"; fi
+  if [ ${#need[@]} -gt 0 ]; then apt_install "${need[@]}"; changed "installed ${need[*]}"; else ok "ca-certificates curl gnupg jq nftables openssl systemd-timesyncd"; fi
 }
 
 step_docker() {
@@ -507,6 +508,8 @@ step_files() {
 step_command() {
   say "nodescale-gateway and its update units"
   put_file "$GW" 755 < "$HERE/host/nodescale-gateway" || ok "$GW"
+  # nodescale-gateway radio runs it to flash the HAT's radios.
+  put_file "${GW%/*}/nodescale-radio" 755 < "$HERE/host/nodescale-radio" || ok "${GW%/*}/nodescale-radio"
   local u reload=0
   for u in nodescale-update.service nodescale-update.timer nodescale-update-recover.service; do
     put_file "/etc/systemd/system/$u" 644 < "$HERE/host/systemd/$u" && reload=1
@@ -523,6 +526,36 @@ step_command() {
   if unit_enabled nodescale-update.timer; then ok "nodescale-update.timer enabled"; else
     systemctl enable --now nodescale-update.timer || fail "enable nodescale-update.timer"; changed "nodescale-update.timer enabled"
   fi
+}
+
+# tftpd-hpa listens on every address; this rule lets TFTP requests in from the mesh interfaces
+# only (host/nodescale-tftp-mesh-only says why). Every gateway gets it, so a radio added later is
+# guarded from its first start; on one without the radio it changes nothing. It is loaded before
+# the stack starts, and a load that fails stops the install; tftpd-hpa refuses to start without
+# it in any case.
+step_tftp() {
+  say "TFTP from the mesh only"
+  local unit=nodescale-tftp-mesh-only.service script=/usr/local/sbin/nodescale-tftp-mesh-only load=0
+  if put_file "$script" 755 < "$HERE/host/nodescale-tftp-mesh-only"; then load=1; else ok "$script"; fi
+  if put_file "/etc/systemd/system/$unit" 644 < "$HERE/host/systemd/$unit"; then
+    systemctl daemon-reload; load=1
+  else ok "/etc/systemd/system/$unit"; fi
+  if unit_enabled "$unit"; then ok "$unit enabled"; else
+    systemctl enable "$unit" || fail "enable $unit"; changed "$unit enabled"; load=1
+  fi
+  # A rule that is gone (flushed by hand, or a load that failed at boot), or whose marker is
+  # missing or records another rule, is loaded again, so a re-run repairs it.
+  if [ "$load" = 0 ]; then
+    if ! nft list table inet tftp_mesh_only > /dev/null 2>&1 ||
+      ! "$R$script" --print 2> /dev/null | cmp -s - "$R/run/nodescale-tftp/loaded"; then
+      load=1
+    fi
+  fi
+  if [ "$load" = 1 ]; then
+    systemctl restart "$unit" ||
+      fail "load the TFTP rule ($unit; journalctl -u $unit): tftpd-hpa refuses to start until it loads"
+    changed "TFTP answers on the mesh only"
+  else ok "the TFTP rule is loaded"; fi
 }
 
 THREAD_FILE=compose.yml:openthread/compose.thread.yml
@@ -955,6 +988,7 @@ main() {
   step_files
   step_radio
   step_command
+  step_tftp
   step_release_key
   step_images
   step_start

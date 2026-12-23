@@ -156,3 +156,24 @@ def test_a_learned_set_with_no_ack_role_is_not_written(monkeypatch):
     finally:
         LEARNED_ALARMS.reset()
     assert writes == []
+
+
+def test_a_pack_derived_alarm_writes_no_ack_to_the_node(monkeypatch):
+    """An alarm a pack names in gateway_derived_alarms is the gateway's own: no bit on the node to ack."""
+    from src.core.alarms.catalog import AlarmCatalogEntry, register_alarm_catalogs, reset_alarm_catalogs
+    from src.core.alarms.gateway_derived import register_gateway_derived_alarms, reset_gateway_derived_alarms
+
+    writes = _capture_writes(monkeypatch)
+    # A board whose firmware reports slots 0 to 7, as its alarm catalog says.
+    register_alarm_catalogs([AlarmCatalogEntry(feature_set="probeset", count=8)])
+    register_gateway_derived_alarms([("probeset", 40)])
+    try:
+        _send_firmware_ack(MagicMock(), MagicMock(), "node-1", "probeset", 40)
+        assert writes == []
+
+        # The set's other alarms are the firmware's and still take their ack.
+        _send_firmware_ack(MagicMock(), MagicMock(), "node-1", "probeset", 3)
+        assert writes == [("probeset", "alarms_ack", 1 << 3)]
+    finally:
+        reset_gateway_derived_alarms()
+        reset_alarm_catalogs()

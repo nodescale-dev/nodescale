@@ -19,10 +19,15 @@
 
 void ota_mgr_init(void);
 
-/** A firmware goal is under way, or waits: an application bundle, which
- *  shares the slot and the download, waits behind it (bundle_mgr.h). A goal
- *  in its error holdoff does not hold one back. AppMain. */
+/** A firmware goal is under way, or waits, or the USB update session holds the
+ *  slot: an application bundle, which shares the slot and the download, waits
+ *  behind it (bundle_mgr.h). A goal in its error holdoff does not hold one
+ *  back. AppMain. */
 bool ota_mgr_busy(void);
+
+/** ota_mgr_busy() but for the USB session's own hold: what that session asks
+ *  before it writes a data file into the slot it holds (data_fetch.h). AppMain. */
+bool ota_mgr_updating(void);
 
 /** Apply the staged coprocessor image @p version now, with no goal: the USB update
  *  session's (usb_dfu.c). Three attempts from the slot, as for a goal; a goal

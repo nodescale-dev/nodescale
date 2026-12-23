@@ -21,6 +21,7 @@ every node and two builds of the same version number are told apart.
 ``target`` 3 is an application bundle (.fpk). Its version is a string, so its
 four version bytes carry the CRC-32 of ``"<app>@<version>"`` instead, which the
 node matches against its enrollment (``app.set = "-<app>@<version>"``).
+``target`` 5 is the same bundle in transit (.fpz), with the same tag.
 """
 
 from __future__ import annotations
@@ -49,7 +50,12 @@ KIND_XOR = 1
 # image target's byte is its ``multicast_target`` in the product's table
 # (src/core/firmware/rules/image_targets.py).
 TARGET_APP = APP_MULTICAST_TARGET
-
+# The same bundle in transit (.fpz, core.firmware.rules.bundle_transit): enrolled
+# by the same tag, expanded by the node into the bundle. A core before it drops
+# it unseen, so a campaign sends it only when every node's core takes it
+# (eligibility.takes_transit).
+TARGET_APP_TRANSIT = 5
+BUNDLE_TARGETS = (TARGET_APP, TARGET_APP_TRANSIT)
 
 def target_bytes() -> dict[str, int]:
     """The header's target byte for each processor a campaign can carry: each image
@@ -107,7 +113,7 @@ class Image:
     app_id: str | None = None
 
     def __post_init__(self) -> None:
-        if (self.target == TARGET_APP) != (self.app_id is not None):
+        if (self.target in BUNDLE_TARGETS) != (self.app_id is not None):
             raise ValueError("a bundle, and only a bundle, carries an app_id")
         if not self.data:
             raise ValueError("empty image")

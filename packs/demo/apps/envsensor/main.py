@@ -5,13 +5,15 @@
 # EnvSensor.md). Reads the SHT40 on the MIKROE-4496 click in the
 # mikroBUS socket and reports it in the envsns set, with its threshold alarms;
 # and reports BLE tags in the tagctl set and advertises its own beacon
-# (tags.py). It runs unchanged on any network: the network is the core's.
+# (tags.py), and the BTHome sensors it hears in the blesns set (blesens.py).
+# It runs unchanged on any network: the network is the core's.
 import asyncio
 import board
 import machine
 from nodescale import cli, dm, net, sys
 from nodescale_features import envsns
 from sht4x import SHT4x
+import blesens
 import envalarms
 import tags
 
@@ -98,6 +100,7 @@ def env(line):
 
 async def main():
     asyncio.create_task(tags.run())
+    asyncio.create_task(blesens.run())
     await run()
 
 
@@ -105,5 +108,6 @@ dm.on_written(envsns, written)
 net.on_change(network)
 cli.register("env", env, "envsensor: last reading and alarms")
 cli.register("tags", tags.show, "envsensor: BLE tags in range")
+cli.register("blesens", blesens.show, "envsensor: BLE sensors heard")
 sys.ready()
 asyncio.run(main())

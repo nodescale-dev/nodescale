@@ -166,6 +166,26 @@ void app_start(void);
  */
 void app_set_loop_poll(void (*poll)(void), uint32_t period_ms);
 
+/** What AppMain is doing, as app_loop_mark() hears it. */
+typedef enum {
+  APP_LOOP_WAIT = 0,   ///< waiting for an event (app_bare.c: asleep until an interrupt)
+  APP_LOOP_EVENT = 1,  ///< running an event's handler
+  APP_LOOP_POLL = 2,   ///< running the image's loop poll (app_set_loop_poll)
+  APP_LOOP_SDK = 3,    ///< the loop's own work: app_bare.c's sl_main_process_action()
+} app_loop_stage_t;
+
+/**
+ * @brief The loop moves to @p stage
+ * @param stage What AppMain does next
+ * @param what  The handler, for APP_LOOP_EVENT; NULL otherwise
+ * @note Weak, and nothing by default: an image that keeps a record of what its
+ *       loop was doing when its watchdog fired implements it, for example in
+ *       RAM the reset keeps, so the boot after says where the loop was stuck.
+ *       It runs in AppMain several times a pass, so it must be a few stores,
+ *       never a log or a wait. app_rtos.c's wait is not marked.
+ */
+void app_loop_mark(app_loop_stage_t stage, AppEventHandler_t what);
+
 #ifdef __cplusplus
 }
 #endif

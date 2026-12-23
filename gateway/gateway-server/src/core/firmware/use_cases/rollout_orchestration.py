@@ -3,6 +3,7 @@
 
 """Orchestration logic for rollout processing."""
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import timedelta
@@ -16,6 +17,7 @@ from src.core.firmware.firmware_state import (
     ProcessorState,
     ProcessorStatus,
     RolloutState,
+    RolloutStatus,
     StageState,
 )
 from src.core.firmware.rules import version_matches
@@ -414,6 +416,7 @@ async def process_stage(
     auto_retry_enabled: bool = True,
     auto_retry_delay_sec: int = 0,
     commit_rejoin_timeout_sec: int = COMMIT_REJOIN_TIMEOUT_SEC,
+    firmware_provider: Any = None,
 ) -> None:
     """Process devices in a specific stage.
 
@@ -506,6 +509,7 @@ async def process_stage(
             mesh_service,
             event_log=event_log,
             node_registry=node_registry,
+            firmware_provider=firmware_provider,
         )
 
     # Stage-level arm barrier: once every armable self-applied target has armed (or the
@@ -946,6 +950,7 @@ async def trigger_next_processor(
     mesh_service: Any,
     event_log: Any = None,
     node_registry: Any = None,
+    firmware_provider: Any = None,
 ) -> None:
     """Trigger the next processor in sequence for a device.
 
@@ -1066,6 +1071,7 @@ async def trigger_next_processor(
             mesh_service,
             event_log=event_log,
             node=reading.node,
+            firmware_provider=firmware_provider,
         )
         break  # Only trigger one processor at a time per device
 
@@ -1129,6 +1135,7 @@ async def trigger_processor_batch(
     mesh_service: Any,
     event_log: Any = None,
     node: Any = None,
+    firmware_provider: Any = None,
 ) -> None:
     """Trigger firmware update for a processor via the canonical write function.
 
@@ -1187,7 +1194,17 @@ async def trigger_processor_batch(
         return
 
     if is_app(proc_state.processor):
-        await _trigger_app(rollout, device, proc_state, snapshot, store, mesh_service, event_log=event_log, node=node)
+        await _trigger_app(
+            rollout,
+            device,
+            proc_state,
+            snapshot,
+            store,
+            mesh_service,
+            event_log=event_log,
+            node=node,
+            firmware_provider=firmware_provider,
+        )
         return
 
     try:
@@ -1198,6 +1215,10 @@ async def trigger_processor_batch(
         return
 
     target_version_float = float(proc_state.target_version)
+
+    await _prepare_core_delta(firmware_provider, proc_state, device.node_id)
+    if not _still_to_trigger(rollout, proc_state):
+        return
 
     # CANONICAL WRITE — same path as identify_device, NV push, manual edits.
     # set_device_properties handles validation, mesh write, expedited poll,
@@ -1296,6 +1317,58 @@ def _record_trigger_failure(
         )
 
 
+def _still_to_trigger(rollout: RolloutState, proc_state: ProcessorState) -> bool:
+    """The trigger may still write: its rollout runs and its processor waits.
+
+    A delta is prepared in a worker thread, and a cancel or a pause can land
+    while it runs; the goal is written only if neither did.
+    """
+    return rollout.status is RolloutStatus.ACTIVE and proc_state.status is ProcessorStatus.PENDING
+
+
+async def _prepare_app_delta(
+    firmware_provider: Any, target: str, app_data: dict[str, Any] | None, node_id: str
+) -> None:
+    """Write the delta to ``target`` from the bundle the node runs, before its goal names it.
+
+    The node fetches ``<app>-<version>.<hash>.fpd`` first (bundle_delta.py) and
+    falls back by itself, so a delta that cannot be made (no copy of that base,
+    or not worth sending) costs nothing but its file's absence.
+    """
+    prepare = getattr(firmware_provider, "prepare_delta", None)
+    base = (app_data or {}).get("hash")
+    if prepare is None or not isinstance(base, str) or not base:
+        return
+    try:
+        name = await asyncio.to_thread(prepare, target, base)
+    except Exception as exc:  # noqa: BLE001 - a delta is optional; the goal must still be written
+        log.warning("Bundle delta to %s for %s not written: %s", target, node_id, exc)
+        return
+    if name:
+        log.info("Bundle delta for %s: %s", node_id, name)
+
+
+async def _prepare_core_delta(firmware_provider: Any, proc_state: ProcessorState, node_id: str) -> None:
+    """Write a self-applied target's core delta from the core the node runs, before the goal names it.
+
+    The node fetches ``<target>-v<goal>.v<current>.gbd`` first (core_delta.py)
+    and fetches the GBL when there is none, so a delta that cannot be made (no
+    copy of that core, or not worth sending) costs nothing but its file's
+    absence.
+    """
+    prepare = getattr(firmware_provider, "prepare_core_delta", None)
+    target, current = proc_state.target_version, proc_state.current_version or proc_state.from_version
+    if not IMAGE_TARGETS.applies_self(proc_state.processor) or prepare is None or not current:
+        return
+    try:
+        name = await asyncio.to_thread(prepare, proc_state.processor, target, current)
+    except Exception as exc:  # noqa: BLE001 - a delta is optional; the goal must still be written
+        log.warning("Core delta to %s for %s not written: %s", target, node_id, exc)
+        return
+    if name:
+        log.info("Core delta for %s: %s", node_id, name)
+
+
 async def _trigger_app(
     rollout: RolloutState,
     device: DeviceRolloutState,
@@ -1305,6 +1378,7 @@ async def _trigger_app(
     mesh_service: Any,
     event_log: Any = None,
     node: Any = None,
+    firmware_provider: Any = None,
 ) -> None:
     """Set a node's application goal (``app.set``), clearing a failed one first.
 
@@ -1356,6 +1430,9 @@ async def _trigger_app(
             )
         return
 
+    await _prepare_app_delta(firmware_provider, proc_state.target_version, app_data, device.node_id)
+    if not _still_to_trigger(rollout, proc_state):
+        return
     result = set_device_properties(
         store=store,
         mesh_service=mesh_service,

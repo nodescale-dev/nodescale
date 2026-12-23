@@ -39,7 +39,7 @@ def test_the_table_lists_every_set_and_property():
     assert "set demo 64 envsns position 10" in lines
     assert "set core 12 thrdnet position 11" in lines
     sets = [line.split()[3] for line in lines if line.startswith("set ")]
-    assert sets == ["node", "pwr", "tagctl", "thrdnet", "app", "envsns"]
+    assert sets == ["node", "pwr", "tagctl", "thrdnet", "app", "envsns", "blesns"]
     registry = features_desc.get_registry()
     for fs in registry.feature_sets:
         if fs.name in sets:

@@ -34,6 +34,7 @@ void app_loop_pass(const AppEvent_t *e, uint32_t queue_count)
   //---- Event dispatch ----
   if (e != NULL) {
     g_evt_overflow_logged = false;  // Reset so next burst gets one log
+    app_loop_mark(APP_LOOP_EVENT, e->func);
     e->func(e->arg);
   }
 
@@ -44,9 +45,16 @@ void app_loop_pass(const AppEvent_t *e, uint32_t queue_count)
   // The poll is timed apart from the handlers: it is where the image's
   // link I/O runs, synchronous UART writes included.
   if (g_loop_poll != NULL) {
+    app_loop_mark(APP_LOOP_POLL, NULL);
     g_loop_poll();
     track_poll_stats(end_ticks, sl_sleeptimer_get_tick_count64());
   }
+}
+
+__attribute__((weak)) void app_loop_mark(app_loop_stage_t stage, AppEventHandler_t what)
+{
+  (void)stage;
+  (void)what;
 }
 
 void app_loop_dropped(uint32_t count)

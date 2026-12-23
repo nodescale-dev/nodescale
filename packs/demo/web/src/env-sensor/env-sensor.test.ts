@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { Timestamp } from '@iot/ui/shared/lib/timestamp'
 
 import type { EnvironmentTrendsResponse } from '@iot/web-platform/shared/api/generated/types.gen'
-import { envSensorState, threadUplink } from './env-fixtures'
+import { bleSensor, envSensorState, threadUplink } from './env-fixtures'
 import {
+  toBleSensorRows,
   toEnvSensorDetailViewModel,
   toEnvSensorTrendViewModel,
 } from './env-sensor.vm'
@@ -204,6 +205,54 @@ describe('toEnvSensorDetailViewModel — Thread uplink', () => {
     expect(
       toEnvSensorDetailViewModel(envSensorState({ uplink: null })).uplink
     ).toBeNull()
+  })
+})
+
+describe('toEnvSensorDetailViewModel — BLE sensors', () => {
+  it('formats each sensor the node hears', () => {
+    const [tag, climate] = toEnvSensorDetailViewModel(envSensorState())
+      .bleSensors
+    expect(tag).toEqual({
+      address: 'c2:4e:5a:00:01:11',
+      temperature: '23.1\u00a0°C',
+      humidity: '—',
+      battery: '90\u00a0% · 2.95\u00a0V',
+      batteryTone: 'neutral',
+      signal: '-62\u00a0dBm',
+      heard: '20 s ago',
+    })
+    expect(climate).toMatchObject({
+      humidity: '48\u00a0%RH',
+      battery: '15\u00a0%',
+      batteryTone: 'warning',
+      heard: '2 min ago',
+    })
+  })
+
+  it('shows a temperature in the site unit, and dashes what a sensor did not send', () => {
+    const [row] = toBleSensorRows(
+      [
+        bleSensor({
+          temperature: 20,
+          batteryPct: null,
+          batteryVolts: null,
+          ageS: 0,
+        }),
+      ],
+      'F'
+    )
+    expect(row).toMatchObject({
+      temperature: '68.0\u00a0°F',
+      battery: '—',
+      batteryTone: 'neutral',
+      heard: 'Just now',
+    })
+  })
+
+  it('is empty for a node that reports none', () => {
+    expect(
+      toEnvSensorDetailViewModel(envSensorState({ bleSensors: [] })).bleSensors
+    ).toEqual([])
   })
 })
 

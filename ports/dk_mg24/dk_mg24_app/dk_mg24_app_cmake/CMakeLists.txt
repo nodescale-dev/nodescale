@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# dk_mg24_app: a WP2 Thread envsensor node on the Silicon Labs xG24 dev kit BRD2606A,
-# for evaluating NodeScale without a Firia board.
+# dk_mg24_app: a Thread envsensor node on the Silicon Labs xG24 dev kit BRD2606A,
+# for evaluating NodeScale without a Firia board. The kit has one chip: the
+# node core and OpenThread run on it together, with no coprocessor link.
 #
 #   ./build.sh dk_mg24_app          (from firmware/)
 #
@@ -24,10 +25,10 @@ sdk_pin(openthread/config/sl_openthread_rtos_config.h
 
 # main.c and app_init.c are listed in the .slcp, so the SLC-generated
 # dk_mg24_app.cmake compiles them into the slc target. The rest is the kit's
-# own glue, the node core's code and wp2_mg24_app's, compiled from where it
-# lives: this image is wp2_mg24_app and the node side of wp2_fg25_app on one
-# chip. This directory comes first on the include path, so its device_config.h
-# stands for both images'. All of them come BEFORE the SDK's: OpenThread puts
+# own glue, the node core's code and two of wp2_mg24_app's files (the antenna
+# switch and OpenThread's AES on the radio's engine), compiled from where it
+# lives. This directory comes first on the include path, so its
+# device_config.h stands for the WP2's. All of them come BEFORE the SDK's: OpenThread puts
 # its include/openthread directory on the path, whose cli.h would otherwise
 # stand for the node core's (no SDK source includes a bare "cli.h").
 get_filename_component(_fw ${CMAKE_CURRENT_LIST_DIR}/../../../../firmware ABSOLUTE)
@@ -45,45 +46,29 @@ target_compile_definitions(slc PUBLIC
     FW_SLOT_RAW_SIZE=0x80000UL
 )
 
-# OpenThread's message pool, child table, transmit power and `ot macfilter`,
-# as on wp2_mg24_app (its CMakeLists.txt says why; the kit's MG24B210 is a
-# 10 dBm part too).
+# OpenThread's message pool, child table, transmit power and MAC filter.
+# A router with 64 message buffers and 10 children: the WP2's coprocessor
+# keeps 256 and 32, which with the node core beside them do not fit the
+# kit's 256 KB of RAM. 64 holds a firmware multicast at the gateway's default
+# pace with room to spare. The kit's MG24B210 is a 10 dBm part, as the WP2's is.
 target_compile_definitions(slc PUBLIC
-    OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS=256
-    OPENTHREAD_CONFIG_MLE_MAX_CHILDREN=32
+    OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS=64
+    OPENTHREAD_CONFIG_MLE_MAX_CHILDREN=10
     OPENTHREAD_CONFIG_DEFAULT_TRANSMIT_POWER=10
     OPENTHREAD_CONFIG_MAC_FILTER_ENABLE=1
 )
 
-# OpenThread's CLI is fed by the coprocessor link's ot_cli (svc_net.c defines
-# sl_ot_cli_init and the sleep driver's efr32UartIsDataReady), never a UART,
-# as on wp2_mg24_app: the SDK's UART front end and its iostream platform UART
-# stay out of the build. A regenerate lists them again; this keeps them out.
-set_source_files_properties(
-    ${SISDK_DIR}/openthread_stack/util/third_party/openthread/examples/apps/cli/cli_uart.cpp
-    ${SISDK_DIR}/openthread/platform-abstraction/efr32/iostream_uart.c
-    PROPERTIES HEADER_FILE_ONLY TRUE
-)
-
 add_executable(dk_mg24_app
-    # The kit's own: the coprocessor link in memory, its meshes (Thread alone), the
-    # application
-    ../link_loopback.c
+    # The kit's own: its meshes (Thread alone), the application
     ../net_meshes.c
     ../no_trial.c
-    ../no_port.c
     ../env_app.c
-    # wp2_mg24_app's coprocessor: the antenna switch, the link server and
-    # its OpenThread and BLE services
+    # From wp2_mg24_app: the antenna switch, and OpenThread's AES on RADIOAES
     ${_mg}/antenna.c
-    ${_mg}/link_server.c
     ${_mg}/ot_aes_radio.c
-    ${_mg}/svc_ble.c
-    ${_mg}/svc_net.c
-    # The node core's MG24 side; its multicast receiver stages a WP2's images
-    # in a raw region of the kit's flash to measure a campaign
-    # (FW_SLOT_RAW_BASE above), applies none, and coproc_dfu is never started
-    ${_node}/coproc_core.c
+    # The firmware targets; the multicast receiver stages a WP2's images in a
+    # raw region of the kit's flash to measure a campaign (FW_SLOT_RAW_BASE
+    # above) and applies none
     ${_fg}/fw_targets.c
     ${_fw}/runtime/uart_console.c
 )
@@ -97,10 +82,11 @@ target_compile_definitions(slc PUBLIC
 # The node core: node and pwr, with thrdnet unless NODESCALE_OPTIONAL_SETS
 # says otherwise, and envsns compiled in for the simulated envsensor
 # (env_app.c), which registers nothing at run time; Thread alone; no
-# MicroPython VM. Its include paths go ahead of the SDK's.
+# MicroPython VM; one chip (ONECHIP: Thread on OpenThread directly, no
+# coprocessor link). Its include paths go ahead of the SDK's.
 # firmware/cmake/nodescale_core.cmake.
 include(${_fw}/cmake/nodescale_core.cmake)
-nodescale_core(dk_mg24_app SETS node,pwr,envsns OPTIONAL_SETS thrdnet NETS thread INCLUDE_BEFORE)
+nodescale_core(dk_mg24_app SETS node,pwr,envsns OPTIONAL_SETS thrdnet NETS thread ONECHIP INCLUDE_BEFORE)
 # Ahead of the core's (BEFORE prepends): this directory's device_config.h
 # first.
 target_include_directories(slc BEFORE PUBLIC

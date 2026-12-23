@@ -177,6 +177,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2011 Jacques Fortier"
 SPDX-License-Identifier = "MIT"
 
+# The LZMA SDK's decoder (19.00), vendored for the firmware host tests only: the node build
+# links the port's own copy.
+[[annotations]]
+path = "firmware/core/tests/host/lzma/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Igor Pavlov"
+SPDX-License-Identifier = "LicenseRef-LZMA-SDK-PublicDomain"
+
 # Sphinx's HTML assets in the generated API docs.
 [[annotations]]
 path = [

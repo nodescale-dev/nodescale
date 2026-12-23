@@ -5,6 +5,7 @@
 
 #include "ota_mgr.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -65,30 +66,45 @@ static void resolve_targets(void)
   }
 }
 
+// The waits here are minutes: 32 bits of milliseconds hold them, and at a wrap
+// (49 days) one long past may be waited out once more. Never 0, which is no time
+// (s_last_end_ms).
+static uint32_t now_ms(void)
+{
+  return (uint32_t)get_system_time_ms() | 1u;
+}
+
 // A terminal error latched against one goal (fw*set): the same goal waits out
-// ERROR_HOLDOFF_MS; another goal releases it at once.
+// ERROR_HOLDOFF_MS; another goal releases it at once. Each error waits from its
+// own start: a tick that finds no error, and a download begun, end the last one's.
 typedef struct {
   float goal;
-  uint64_t at_ms;
+  uint32_t at_ms;
 } holdoff_t;
 
-static holdoff_t s_self_holdoff;
-static holdoff_t s_fed_holdoff;
-static uint64_t s_last_end_ms;      // the last fed DFU attempt's or download's end
+static uint32_t s_last_end_ms;      // the last fed DFU attempt's or download's end
+
+static bool ended_within(uint32_t ms)
+{
+  return s_last_end_ms != 0 && now_ms() - s_last_end_ms < ms;
+}
+
 static uint32_t s_fed_attempts;     // DFU attempts toward s_fed_goal
 static float s_fed_goal;
 
 // The unicast download (fw_fetch.h): what it is fetching, and the attempts
-// toward each chip's goal.
+// toward each chip's goal, with its error's wait.
 typedef struct {
   float goal;
   uint32_t attempts;
+  holdoff_t error;
 } fetch_goal_t;
 
 static fetch_goal_t s_self_fetch;
 static fetch_goal_t s_fed_fetch;
 static fw_image_target_t s_fetch_target;
 static float s_fetch_version;
+static bool s_fetch_delta;                 // the fetch running is the self target's core delta
 static bool s_fetch_mine;     // the running download is this manager's, not a bundle's
 static bool s_no_gateway_logged;
 
@@ -145,6 +161,7 @@ static void drop_stale_goal(boot_record_t *rec, float cur, float *goal)
   rec->version = cur;
 }
 
+// Asked each tick, so a state that is no longer an error ends its wait.
 static bool holdoff_active(holdoff_t *h, fw_ota_state_t sta, float goal)
 {
   if (sta != FW_OTA_ERROR) {
@@ -153,17 +170,17 @@ static bool holdoff_active(holdoff_t *h, fw_ota_state_t sta, float goal)
   }
   if (h->goal == 0.0f || !fw_version_eq(h->goal, goal)) {
     h->goal = goal;
-    h->at_ms = get_system_time_ms();
+    h->at_ms = now_ms();
     return true;
   }
-  return get_system_time_ms() - h->at_ms < ERROR_HOLDOFF_MS;
+  return now_ms() - h->at_ms < ERROR_HOLDOFF_MS;
 }
 
 static void fed_dfu_done(coproc_dfu_result_t result)
 {
   node_properties_t *w = features_get_node();
   fw_target_props_t fed = fw_target_props(s_fed, w);
-  s_last_end_ms = get_system_time_ms();
+  s_last_end_ms = now_ms();
   if (result == COPROC_DFU_OK) {
     // Not presumed: the link's hello reports the new version (coproc_core.c).
     *fed.pct = 100;
@@ -187,7 +204,7 @@ static void local_dfu_done(coproc_dfu_result_t result)
 {
   node_properties_t *w = features_get_node();
   fw_target_props_t fed = fw_target_props(s_fed, w);
-  s_last_end_ms = get_system_time_ms();
+  s_last_end_ms = now_ms();
   if (result == COPROC_DFU_OK) {
     // As for a goal: the link's hello reports the new version, and the goal
     // that version does not meet is dropped (drop_stale_goal()).
@@ -257,7 +274,20 @@ static void fetch_done(fw_fetch_result_t result)
   fw_target_props_t p = fw_target_props(fw_target_find(s_fetch_target), w);
   fetch_goal_t *g = fetch_goal_of(s_fetch_target);
   s_fetch_mine = false;
-  s_last_end_ms = get_system_time_ms();
+  s_last_end_ms = now_ms();
+  // A slot busy or taken, or one that reads back wrong, says nothing of the
+  // delta: it is tried again while its attempts last, unless its check has
+  // refused it (one that stalled after the base). A slot that does not write or
+  // erase has reported ERROR: the whole image lies on other pages.
+  bool again = (result == FW_FETCH_SLOT || result == FW_FETCH_CRC) && *p.sta != FW_OTA_ERROR &&
+               g->attempts < FETCH_ATTEMPTS && fw_slot_delta_wanted(s_fetch_version);
+  if (s_fetch_delta && result != FW_FETCH_OK && result != FW_FETCH_NET && !again) {
+    // Not on the gateway, refused at its first block, not rebuilt, or out of
+    // attempts: the goal is fetched whole, with the GBL's own attempts.
+    fw_slot_delta_refuse(s_fetch_version);
+    g->attempts = 0;
+    return;
+  }
   if (result == FW_FETCH_OK) {
     // Checked and staged: the slot has reported ARMED (the core's own image
     // held for its commit, the coprocessor's for the DFU the next tick starts).
@@ -268,12 +298,13 @@ static void fetch_done(fw_fetch_result_t result)
     return;  // the slot has reported ERROR/VERIFY; the error holdoff applies
   }
   // Not on the gateway, or no size: trying again will not help. A transfer,
-  // a slot taken or refused, or one that reads back wrong gets its attempts.
+  // a slot busy or taken, an image it refused, or one that reads back wrong
+  // gets its attempts.
   bool terminal = result == FW_FETCH_NOT_FOUND || result == FW_FETCH_NO_SIZE;
   if (!terminal && g->attempts < FETCH_ATTEMPTS) {
     return;  // the state stays DOWNLOADING and the unchanged goal tries again
   }
-  fw_ota_err_t err = result == FW_FETCH_SLOT ? FW_OTA_ERR_SLOT_BUSY : FW_OTA_ERR_TFTP;
+  fw_ota_err_t err = result == FW_FETCH_SLOT || result == FW_FETCH_REFUSED ? FW_OTA_ERR_SLOT_BUSY : FW_OTA_ERR_TFTP;
   *p.pct = 0;
   *p.sta = FW_OTA_ERROR;
   *p.err = err;
@@ -297,20 +328,32 @@ static void fetch(node_properties_t *w, fw_image_target_t target, float version,
     return;
   }
   s_no_gateway_logged = false;
+  char name[TFTP_GET_FILENAME_MAX];
+  fw_fetch_filename(name, sizeof name, target, version);
+  // The core's own update comes as a delta from the running core while one
+  // may: <prefix>-v<goal>.v<cur>.gbd (core_delta.h).
+  float cur = *fw_target_props(fw_target_find(target), w).cur;
+  size_t stem = strlen(name);
+  bool delta = target == s_self->target && cur > 0.0f && fw_slot_delta_wanted(version) && stem > 4u &&
+               strcmp(name + stem - 4u, ".gbl") == 0;
+  if (delta) {
+    int tenths = (int)lroundf(cur * 10.0f);
+    (void)snprintf(name + stem - 4u, sizeof name - (stem - 4u), ".v%d_%d.gbd", tenths / 10, tenths % 10);
+  }
   s_fetch_target = target;
   s_fetch_version = version;
-  if (!fw_fetch_start(target, version, &gateway, fetch_done)) {
+  s_fetch_delta = delta;
+  if (!fw_fetch_start_file(delta ? FW_IMAGE_CORE_D : target, name, version, &gateway, fetch_done)) {
     return;
   }
   s_fetch_mine = true;
   g->attempts++;
-  char name[TFTP_GET_FILENAME_MAX];
-  fw_fetch_filename(name, sizeof name, target, version);
   app_log_info("OTA: downloading %s (attempt %lu)\n", name, (unsigned long)g->attempts);
   fw_target_props_t p = fw_target_props(fw_target_find(target), w);
   *p.pct = 0;
   *p.sta = FW_OTA_DOWNLOADING;
   *p.err = FW_OTA_ERR_NONE;
+  g->error.goal = 0.0f;   // one that fails before the next tick waits from its own start
 }
 
 // A download whose goal was withdrawn or changed is ended.
@@ -325,13 +368,13 @@ static void fetch_watch(node_properties_t *w)
 }
 
 // The coprocessor's goal: positive, reported, and not met.
-static void fed_apply(node_properties_t *w)
+static void fed_apply(node_properties_t *w, bool error_waits)
 {
   fw_target_props_t fed = fw_target_props(s_fed, w);
-  if (*fed.sta == FW_OTA_COMMITTING && get_system_time_ms() - s_last_end_ms < FED_COMMIT_GRACE_MS) {
+  if (*fed.sta == FW_OTA_COMMITTING && ended_within(FED_COMMIT_GRACE_MS)) {
     return;
   }
-  if (holdoff_active(&s_fed_holdoff, *fed.sta, *fed.goal)) {
+  if (error_waits) {
     return;
   }
   if (!fw_version_eq(s_fed_goal, *fed.goal) || *fed.sta == FW_OTA_ERROR || *fed.sta == FW_OTA_COMMITTING) {
@@ -354,6 +397,8 @@ static void fed_apply(node_properties_t *w)
   }
 }
 
+static uint8_t s_restore_in = RESTORE_DELAY_MS / TICK_MS;   /* ticks to the boot check */
+
 static void tick(void *arg)
 {
   (void)arg;
@@ -361,6 +406,16 @@ static void tick(void *arg)
   fw_target_props_t self = fw_target_props(s_self, w);
   fw_target_props_t fed = fw_target_props(s_fed, w);
 
+  // The staged record's boot check, off the init path. A tick the queue drops
+  // only delays it.
+  if (s_restore_in > 0 && --s_restore_in == 0) {
+    fw_slot_restore_staged();
+  }
+  // Its restore may finish a check, whose outcome moves the words and the
+  // slot: nothing below may rest on what was read of either before it.
+  fw_slot_poll();
+  bool self_waits = holdoff_active(&s_self_fetch.error, *self.sta, *self.goal);
+  bool fed_waits = holdoff_active(&s_fed_fetch.error, *fed.sta, *fed.goal);
   mfota_rx_tick();
   if (coproc_dfu_active()) {
     return;
@@ -371,12 +426,17 @@ static void tick(void *arg)
     }
     return;
   }
+  // A core rebuilt from its delta installs, or falls back, before any goal
+  // moves.
+  if (fw_slot_committing()) {
+    return;
+  }
   // The USB update session holds the slot: no goal may take it.
   if (fw_slot_held()) {
     return;
   }
   if (s_local_fed > 0.0f) {
-    if (get_system_time_ms() - s_last_end_ms >= HOLDOFF_MS) {
+    if (!ended_within(HOLDOFF_MS)) {
       local_apply(w);
     }
     return;
@@ -384,15 +444,20 @@ static void tick(void *arg)
 
   drop_stale_goal(&s_self_boot, *self.cur, self.goal);
   drop_stale_goal(&s_fed_boot, *fed.cur, fed.goal);
+  fw_slot_delta_goal_seen(*self.goal, *self.cur);
   fw_slot_retire_coproc_if_running(*fed.cur, *fed.goal);
 
-  if (s_last_end_ms != 0 && get_system_time_ms() - s_last_end_ms < HOLDOFF_MS) {
+  if (ended_within(HOLDOFF_MS)) {
     return;
   }
 
   // A goal that no longer names the armed image disarms it: nothing writes
-  // the slot while an image is armed.
-  fw_slot_disarm_for(*self.goal);
+  // the slot while an image is armed. The previous core a revert fetched is
+  // the trial's, held for its install whatever the goal names (often still
+  // the core that failed).
+  if (!fw_trial_port_keeps_armed(fw_slot_armed_version())) {
+    fw_slot_disarm_for(*self.goal);
+  }
 
   // The core's own commit first: it wins over anything else pending. Its
   // commit property is not NV, so it is 0 again in the image it boots.
@@ -403,7 +468,7 @@ static void tick(void *arg)
   // The coprocessor before the core's own image, whose commit reboots the
   // node. The coprocessor's cur is 0 until the link's first hello.
   if (*fed.goal > 0.0f && *fed.cur != 0.0f && !fw_version_eq(*fed.goal, *fed.cur)) {
-    fed_apply(w);
+    fed_apply(w, fed_waits);
     return;
   }
   // The coprocessor's goal met or withdrawn: COMMITTING or ERROR goes back to
@@ -421,7 +486,7 @@ static void tick(void *arg)
   // A positive goal for the core's own image the slot does not hold armed or checking.
   if (*self.goal > 0.0f && !fw_version_eq(*self.goal, *self.cur) && !fw_version_eq(*self.arm, *self.goal) &&
       !fw_slot_check_pending()) {
-    if (!holdoff_active(&s_self_holdoff, *self.sta, *self.goal)) {
+    if (!self_waits) {
       fetch(w, s_self->target, *self.goal, (fw_ota_state_t)*self.sta);
     }
     return;
@@ -437,14 +502,18 @@ static void tick(void *arg)
 
 bool ota_mgr_busy(void)
 {
+  return fw_slot_held() || ota_mgr_updating();
+}
+
+bool ota_mgr_updating(void)
+{
   resolve_targets();
   node_properties_t *w = features_get_node();
   fw_target_props_t self = fw_target_props(s_self, w);
   fw_target_props_t fed = fw_target_props(s_fed, w);
   mfota_asm_status_t img;
   mfota_asm_get_status(&img);
-  if (fw_fetch_active() || coproc_dfu_active() || fw_slot_check_pending() || img.in_progress || fw_slot_held() ||
-      s_local_fed > 0.0f) {
+  if (fw_fetch_active() || coproc_dfu_active() || fw_slot_check_pending() || img.in_progress || s_local_fed > 0.0f) {
     return true;
   }
   if (*self.sta == FW_OTA_ARMED || *self.sta == FW_OTA_COMMITTING || *fed.sta == FW_OTA_COMMITTING) {
@@ -455,18 +524,12 @@ bool ota_mgr_busy(void)
   return (self_wanted && *self.sta != FW_OTA_ERROR) || (fed_wanted && *fed.sta != FW_OTA_ERROR);
 }
 
-static void restore(void *arg)
-{
-  (void)arg;
-  fw_slot_restore_staged();
-}
-
 // ------------------------------------------------------------------ mfota
 
 static const char *target_name(uint8_t target)
 {
   const fw_target_t *t = fw_target_find((fw_image_target_t)target);
-  return t != NULL ? t->name : target == FW_IMAGE_APP ? "bundle" : "?";
+  return t != NULL ? t->name : target == FW_IMAGE_APP || target == FW_IMAGE_APP_Z ? "bundle" : "?";
 }
 
 static void cmd_mfota(int argc, char *argv[])
@@ -547,7 +610,6 @@ void ota_mgr_init(void)
   resolve_targets();
   fw_slot_claim_commit_reset();
   cli_register("mfota", cmd_mfota, "firmware OTA status");
-  post_event_handler_delayed(restore, NULL, RESTORE_DELAY_MS);
   if (register_periodic_event(tick, TICK_MS) == NULL) {
     core_log(APP_LOG_LEVEL_ERROR, "ERROR: the OTA tick did not start\n");
   }

@@ -155,8 +155,10 @@ people who sign in. Their rules live in `src/core/auth/people.py`, `one_time_cod
   fsync, and a code or a password also costs Argon2 work; `PeopleService` and `AgentKeyService`
   run the whole locked change with `asyncio.to_thread`, so the event loop serves every other
   request meanwhile. The wrong-code count and the session store are read and written on the event
-  loop, never in the thread. `tests/unit/api/routers/test_users_file_off_the_loop.py` holds the
-  lock or slows Argon2 and checks that the loop keeps running.
+  loop, never in the thread. `tests/unit/api/routers/test_users_file_off_the_loop.py` has another
+  writer hold the real lock until the loop lets it go, once the request waits for it, and holds
+  each Argon2 call in its thread until the loop has run; neither finishes unless the loop kept
+  running.
 - **Five wrong codes a minute from one address**, and even the right code is refused (429,
   `Retry-After: 60`). The limit is the welcome route's own; it never touches the setup claim's.
 - **Every owner write names the `version` it saw** (a query parameter). A record changed since

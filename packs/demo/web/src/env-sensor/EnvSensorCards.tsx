@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactElement } from 'react'
-import { Alert, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Alert, Group, SimpleGrid, Stack, Table, Text } from '@mantine/core'
 import {
   IconAlertTriangle,
   IconBell,
+  IconBluetooth,
   IconChartLine,
   IconNetwork,
   IconTemperature,
@@ -19,6 +20,7 @@ import {
   ToneBadge,
 } from '@iot/web-platform/console'
 import type {
+  BleSensorRowVm,
   EnvSensorDetailViewModel,
   EnvSensorTrendViewModel,
   ReadingVm,
@@ -150,6 +152,80 @@ export function ThreadUplinkCard({
       actions={<ToneBadge tone={uplink.role.tone} label={uplink.role.label} />}
     >
       <LabeledRows rows={uplink.rows} />
+    </DetailSection>
+  )
+}
+
+const BLE_COLUMNS = [
+  'Address',
+  'Temperature',
+  'Humidity',
+  'Battery',
+  'Signal',
+  'Heard',
+] as const
+
+/**
+ * The BLE sensors the node hears nearby (BTHome), with each one's latest
+ * readings, battery and signal. The node reports the strongest six in range.
+ */
+export function BleSensorsCard({
+  sensors,
+}: {
+  readonly sensors: readonly BleSensorRowVm[]
+}): ReactElement {
+  return (
+    <DetailSection
+      title="BLE Sensors"
+      subtitle={
+        sensors.length === 1 ? '1 in range' : `${sensors.length} in range`
+      }
+      icon={IconBluetooth}
+    >
+      {sensors.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          The node hears no BLE sensors.
+        </Text>
+      ) : (
+        <Table.ScrollContainer minWidth={560}>
+          <Table striped verticalSpacing={4} fz="sm">
+            <Table.Thead>
+              <Table.Tr>
+                {BLE_COLUMNS.map(c => (
+                  <Table.Th key={c} ta={c === 'Address' ? 'left' : 'right'}>
+                    {c}
+                  </Table.Th>
+                ))}
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {sensors.map(row => (
+                <Table.Tr key={row.address}>
+                  <Table.Td ff="monospace">{row.address}</Table.Td>
+                  {[
+                    row.temperature,
+                    row.humidity,
+                    row.battery,
+                    row.signal,
+                    row.heard,
+                  ].map((value, i) => (
+                    <Table.Td
+                      key={BLE_COLUMNS[i + 1]}
+                      ta="right"
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
+                      {...(i === 2 && TONE_COLOR[row.batteryTone]
+                        ? { c: TONE_COLOR[row.batteryTone] }
+                        : {})}
+                    >
+                      {value}
+                    </Table.Td>
+                  ))}
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
     </DetailSection>
   )
 }

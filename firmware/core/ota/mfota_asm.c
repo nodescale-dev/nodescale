@@ -108,6 +108,13 @@ static int32_t s_app_pct;
 static fw_ota_state_t s_app_sta;
 static fw_ota_err_t s_app_err;
 
+// A bundle, whole (.fpk) or in transit (.fpz): both are enrolled by app.set's
+// tag and report through the bundle's own words.
+static bool is_bundle(fw_image_target_t target)
+{
+  return target == FW_IMAGE_APP || target == FW_IMAGE_APP_Z;
+}
+
 static ota_words_t words_of(node_properties_t *node, fw_image_target_t target)
 {
   const fw_target_t *t = fw_target_find(target);
@@ -160,7 +167,7 @@ static bool begin_image(const mfota_hdr_t *h, node_properties_t *node)
     return false;
   }
   fw_image_target_t target = (fw_image_target_t)h->target;
-  if (target == FW_IMAGE_APP) {
+  if (is_bundle(target)) {
     s_app_err = FW_OTA_ERR_NONE;
   }
   if (!fw_slot_begin(target, h->image_size)) {
@@ -231,8 +238,15 @@ static void on_check_done(fw_slot_check_result_t result)
       break;
     case FW_SLOT_CHECK_VERIFY_FAILED:
       s_stats.verify_fail++;   // the slot owner reported ERROR/VERIFY
-      if (node && s_target == FW_IMAGE_APP) {
+      if (node && is_bundle(s_target)) {
         report_error(node, s_target, FW_OTA_ERR_VERIFY);   // the slot owner has no words for a bundle
+      }
+      break;
+    case FW_SLOT_CHECK_NOT_RUN:
+      // As for a check that did not start: SLOT_BUSY, and the next pass begins again.
+      s_stats.slot_busy++;
+      if (node) {
+        report_error(node, s_target, FW_OTA_ERR_SLOT_BUSY);
       }
       break;
   }
@@ -247,8 +261,14 @@ static void on_check_done(fw_slot_check_result_t result)
 static void complete_image(void)
 {
   if (!fw_slot_check_start(s_target, s_version, s_image_size, s_image_id, on_check_done)) {
-    // Unreachable while begins are refused during a check; the next pass begins again.
+    // A check pending, the slot leased, or the first slice unschedulable:
+    // SLOT_BUSY, and the next pass begins again. (An empty image never gets
+    // here: its datagrams are rejected.)
+    node_properties_t *node = features_get_node();
     s_stats.slot_busy++;
+    if (node) {
+      report_error(node, s_target, FW_OTA_ERR_SLOT_BUSY);
+    }
     forget_image();
   }
 }
@@ -329,7 +349,7 @@ void mfota_asm_datagram(const uint8_t *buf, size_t len, const float *enrolled, u
   bool parsed = parse_hdr(buf, len, &h);
   bool is_enrolled = false;
   const fw_target_t *t = parsed ? fw_target_find((fw_image_target_t)h.target) : NULL;
-  if (parsed && h.target == FW_IMAGE_APP) {
+  if (parsed && is_bundle((fw_image_target_t)h.target)) {
     is_enrolled = app_tag != 0 && h.version_bits == app_tag;
     h.version = 0.0f;
   } else if (t != NULL) {

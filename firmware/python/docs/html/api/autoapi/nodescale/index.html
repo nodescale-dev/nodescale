@@ -310,14 +310,14 @@ chip’s firmware image). Not a general API</p></td>
 <p><strong>Errors.</strong> A bad argument raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> (out of range, unknown
 property, refused by a rule) or <code class="docutils literal notranslate"><span class="pre">TypeError</span></code> (wrong type). Hardware that
 does not answer raises <code class="docutils literal notranslate"><span class="pre">OSError</span></code>, with <code class="docutils literal notranslate"><span class="pre">ETIMEDOUT</span></code> or <code class="docutils literal notranslate"><span class="pre">EIO</span></code>.</p>
-<p><strong>Callbacks</strong> (<code class="docutils literal notranslate"><span class="pre">dm.on_written</span></code>, <code class="docutils literal notranslate"><span class="pre">ble.on_beacon</span></code>, <code class="docutils literal notranslate"><span class="pre">net.on_change</span></code>, <code class="docutils literal notranslate"><span class="pre">port.on_event</span></code>,
-<code class="docutils literal notranslate"><span class="pre">machine.Pin.irq</span></code>, CLI handlers) run in the VM task between the
+<p><strong>Callbacks</strong> (<code class="docutils literal notranslate"><span class="pre">dm.on_written</span></code>, <code class="docutils literal notranslate"><span class="pre">ble.on_beacon</span></code>, <code class="docutils literal notranslate"><span class="pre">ble.on_service_data</span></code>, <code class="docutils literal notranslate"><span class="pre">net.on_change</span></code>,
+<code class="docutils literal notranslate"><span class="pre">port.on_event</span></code>, <code class="docutils literal notranslate"><span class="pre">machine.Pin.irq</span></code>, CLI handlers) run in the VM task between the
 application’s own code, scheduled when the VM next waits; never in an
 interrupt. An exception in one is
 reported, and the application keeps running.</p>
 <p><strong>A soft restart releases everything</strong> the application set up: callbacks,
-CLI commands, BLE scan and advertisement, <code class="docutils literal notranslate"><span class="pre">machine</span></code> objects and their pins,
-a <code class="docutils literal notranslate"><span class="pre">dm.batch()</span></code> hold and keepalives. Registered <em>feature sets</em> and
+CLI commands, BLE scan, listen and advertisement, <code class="docutils literal notranslate"><span class="pre">machine</span></code> objects and their
+pins, a <code class="docutils literal notranslate"><span class="pre">dm.batch()</span></code> hold and keepalives. Registered <em>feature sets</em> and
 their values are kept, and so are <code class="docutils literal notranslate"><span class="pre">nodescale.safe</span></code> outputs’ declarations: the
 core holds those outputs safe through the restart.</p>
 <section id="submodules">
@@ -354,7 +354,7 @@ core holds those outputs safe through the restart.</p>
 <dt class="sig sig-object py" id="nodescale.API_VERSION">
 <span class="sig-prename descclassname"><span class="pre">nodescale.</span></span><span class="sig-name descname"><span class="pre">API_VERSION</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></span><a class="headerlink" href="#nodescale.API_VERSION" title="Link to this definition">¶</a></dt>
 <dd><p>What an application may count on: an integer that grows when the API grows.</p>
-<p>This core’s is <strong>20</strong> (<code class="docutils literal notranslate"><span class="pre">NODESCALE_API_VERSION</span></code> in <code class="docutils literal notranslate"><span class="pre">mp/modnodescale.h</span></code>).</p>
+<p>This core’s is <strong>21</strong> (<code class="docutils literal notranslate"><span class="pre">NODESCALE_API_VERSION</span></code> in <code class="docutils literal notranslate"><span class="pre">mp/modnodescale.h</span></code>).</p>
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead>
@@ -451,6 +451,11 @@ that used it declares 10 to 18 and runs only on those cores</p></td>
 </tr>
 <tr class="row-odd"><td><p>20</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">firia</span></code>, the module’s former name, is removed</p></td>
+</tr>
+<tr class="row-even"><td><p>21</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nodescale.ble.listen()</span></code> and <code class="docutils literal notranslate"><span class="pre">on_service_data()</span></code>: service
+data by 16-bit service UUID, for the application to decode;
+<code class="docutils literal notranslate"><span class="pre">nodescale.ble.stats()</span></code>’s <code class="docutils literal notranslate"><span class="pre">svc_</span></code> keys</p></td>
 </tr>
 </tbody>
 </table>

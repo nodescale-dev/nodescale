@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // nodescale.nv's write budget (firmware/node/nv_budget.h): 8 KB at power-on, 900 B
-// an hour after; a pack writing flat out is held to it, a large application
+// an hour after; an application writing flat out is held to it, a large one
 // at its busiest never meets it, and a reset neither refills nor empties it.
 
 #include <assert.h>

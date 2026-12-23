@@ -296,6 +296,118 @@ class TestSignedForm:
         assert not (tmp_path / "envsensor-0.3.0.sfpk").exists()
 
 
+class TestUploadedAgain:
+    """A bundle uploaded again over another build drops the files the gateway made from the old one."""
+
+    @pytest.mark.asyncio
+    async def test_the_old_builds_transit_file_goes(self, tmp_path):
+        from src.testing.bundles import make_bundle
+
+        await TestSignedForm._upload(tmp_path, make_bundle("envsensor", "0.3.0"), None)
+        (tmp_path / "envsensor-0.3.0.fpz").write_bytes(b"made from the old build")
+        newer = make_bundle("envsensor", "0.3.0", files={"main.py": b"import nodescale\nnodescale.sys.ready()\n# 2\n"})
+        await TestSignedForm._upload(tmp_path, newer, None, overwrite=True)
+        assert (tmp_path / "envsensor-0.3.0.fpk").read_bytes() == newer
+        assert not (tmp_path / "envsensor-0.3.0.fpz").exists()
+
+    @pytest.mark.asyncio
+    async def test_the_deltas_to_the_old_build_go(self, tmp_path):
+        from src.testing.bundles import make_bundle
+
+        await TestSignedForm._upload(tmp_path, make_bundle("envsensor", "0.3.0"), None)
+        (tmp_path / "envsensor-0.3.0.0123456789abcdef.fpd").write_bytes(b"to the old build")
+        (tmp_path / "envsensor-0.4.0.0123456789abcdef.fpd").write_bytes(b"another version's")
+        (tmp_path / "envsensor-0.3.0.1.0123456789abcdef.fpd").write_bytes(b"a version that begins with it")
+        newer = make_bundle("envsensor", "0.3.0", files={"main.py": b"import nodescale\nnodescale.sys.ready()\n# 2\n"})
+        await TestSignedForm._upload(tmp_path, newer, None, overwrite=True)
+        assert not (tmp_path / "envsensor-0.3.0.0123456789abcdef.fpd").exists()
+        assert (tmp_path / "envsensor-0.4.0.0123456789abcdef.fpd").exists()
+        assert (tmp_path / "envsensor-0.3.0.1.0123456789abcdef.fpd").exists()
+
+    @pytest.mark.asyncio
+    async def test_the_old_builds_signed_form_is_gone_while_the_new_one_is_signed(self, tmp_path):
+        from src.core import signing
+        from src.core.firmware.rules.bundle_rules import parse_bundle
+        from src.testing.bundles import make_bundle
+
+        key = signing.generate_private_key()
+        await TestSignedForm._upload(tmp_path, make_bundle("envsensor", "0.3.0"), key)
+        signed = tmp_path / "envsensor-0.3.0.sfpk"
+        assert signed.is_file()
+        seen_while_signing: list[bool] = []
+
+        def sign(digest: bytes) -> bytes:
+            seen_while_signing.append(signed.exists())
+            return signing.sign_digest(key, digest)
+
+        newer = make_bundle("envsensor", "0.3.0", files={"main.py": b"import nodescale\nnodescale.sys.ready()\n# 2\n"})
+        await upload_firmware(
+            file=_FakeUploadFile(filename="envsensor-0.3.0.fpk", chunks=[newer, b""]),
+            overwrite=True,
+            content_length_header=None,
+            tftp_root_str=str(tmp_path),
+            max_size_mb=10,
+            min_disk_margin_mb=0,
+            max_stored_per_processor=10,
+            sign_digest=sign,
+        )
+        # The new build is on disk while it is signed: no signed form of the old one is left to serve.
+        assert seen_while_signing and not any(seen_while_signing)
+        assert parse_bundle(signed.read_bytes()).files == parse_bundle(newer).files
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["envsensor-0.3.0.fpk", "envsensor-0.3.0.sfpk"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_replace_keeps_the_old_build_and_its_signed_form(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from src.testing.bundles import make_bundle
+
+        key = TestSignedForm._key()
+        old = make_bundle("envsensor", "0.3.0")
+        await TestSignedForm._upload(tmp_path, old, key)
+        old_signed = (tmp_path / "envsensor-0.3.0.sfpk").read_bytes()
+        replace = Path.replace
+
+        def failing(self, target):
+            if self.name == ".envsensor-0.3.0.fpk.tmp":
+                raise OSError(5, "Input/output error")
+            return replace(self, target)
+
+        monkeypatch.setattr(Path, "replace", failing)
+        newer = make_bundle("envsensor", "0.3.0", files={"main.py": b"import nodescale\nnodescale.sys.ready()\n# 2\n"})
+        with pytest.raises(FirmwareStorageError, match="Input/output error"):
+            await TestSignedForm._upload(tmp_path, newer, key, overwrite=True)
+        assert (tmp_path / "envsensor-0.3.0.fpk").read_bytes() == old
+        assert (tmp_path / "envsensor-0.3.0.sfpk").read_bytes() == old_signed
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["envsensor-0.3.0.fpk", "envsensor-0.3.0.sfpk"]
+
+    @pytest.mark.asyncio
+    async def test_a_signed_form_that_cannot_be_moved_stops_the_upload(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from src.testing.bundles import make_bundle
+
+        key = TestSignedForm._key()
+        old = make_bundle("envsensor", "0.3.0")
+        await TestSignedForm._upload(tmp_path, old, key)
+        old_signed = (tmp_path / "envsensor-0.3.0.sfpk").read_bytes()
+        replace = Path.replace
+
+        def failing(self, target):
+            if self.name == "envsensor-0.3.0.sfpk":
+                raise PermissionError(13, "Permission denied")
+            return replace(self, target)
+
+        monkeypatch.setattr(Path, "replace", failing)
+        newer = make_bundle("envsensor", "0.3.0", files={"main.py": b"import nodescale\nnodescale.sys.ready()\n# 2\n"})
+        with pytest.raises(FirmwareStorageError, match="permission denied"):
+            await TestSignedForm._upload(tmp_path, newer, key, overwrite=True)
+        # The old build is not replaced, so it and its signed form still match.
+        assert (tmp_path / "envsensor-0.3.0.fpk").read_bytes() == old
+        assert (tmp_path / "envsensor-0.3.0.sfpk").read_bytes() == old_signed
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["envsensor-0.3.0.fpk", "envsensor-0.3.0.sfpk"]
+
+
 def _board_image(size: int = 64) -> bytes:
     """An image of the probe kind: BRD1, then anything."""
     return b"BRD1" + bytes(size - 4)
@@ -363,28 +475,27 @@ class TestUploadKeepsTheLoopFree:
         from src.core import signing
         from src.core.firmware.use_cases.commands import upload_firmware as command
         from src.testing.bundles import make_bundle
-        from tests._loop_latency import STALL_LIMIT_S, Slowed, watch_loop
+        from tests._off_loop import Held
 
-        fsync = Slowed(os.fsync)
+        fsync = Held(os.fsync)
         monkeypatch.setattr(command.os, "fsync", fsync)
-        check = Slowed(lambda _blob: None)
-        sign = Slowed(partial(signing.sign_digest, signing.generate_private_key()))
+        check = Held(lambda _blob: None)
+        sign = Held(partial(signing.sign_digest, signing.generate_private_key()))
         blob = make_bundle("envsensor", "0.3.0")
-        async with watch_loop() as watch:
-            result = await upload_firmware(
-                file=_FakeUploadFile(filename="envsensor-0.3.0.fpk", chunks=[blob, b""]),
-                overwrite=False,
-                content_length_header=None,
-                tftp_root_str=str(tmp_path),
-                max_size_mb=10,
-                min_disk_margin_mb=0,
-                max_stored_per_processor=10,
-                check_feature_sets=check,
-                sign_digest=sign,
-            )
+        result = await upload_firmware(
+            file=_FakeUploadFile(filename="envsensor-0.3.0.fpk", chunks=[blob, b""]),
+            overwrite=False,
+            content_length_header=None,
+            tftp_root_str=str(tmp_path),
+            max_size_mb=10,
+            min_disk_margin_mb=0,
+            max_stored_per_processor=10,
+            check_feature_sets=check,
+            sign_digest=sign,
+        )
         assert result.filename == "envsensor-0.3.0.fpk"
         assert (tmp_path / "envsensor-0.3.0.sfpk").is_file()
         assert fsync.on_loop == [False]
         assert check.on_loop == [False]
         assert sign.on_loop == [False]
-        assert watch.max_stall < STALL_LIMIT_S
+        assert fsync.loop_ran == check.loop_ran == sign.loop_ran == [True]

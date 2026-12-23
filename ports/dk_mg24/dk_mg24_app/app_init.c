@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Starts the AppMain task, which runs the NodeScale runtime's event loop
-// (firmware/runtime/app.c), and says what it does first. Both of a WP2's
-// chips run here: wp2_mg24_app's coprocessor (OpenThread, BLE and the link
-// server) and the node core wp2_fg25_app runs (the coprocessor link's client, the data model,
-// the network, BLE and the CLI), joined by the coprocessor link in memory
-// (link_loopback.c), with the simulated envsensor (env_app.c) where the VM
-// would be. The console and the log are on the kit's VCOM.
+// (firmware/runtime/app.c), and says what it does first. The node core (the
+// data model, the network and the CLI) runs on the kit's one chip beside
+// OpenThread, which it calls directly (ports/thread/node/net_thread_ot.c),
+// with the simulated envsensor (env_app.c) where the VM would be. The kit
+// has no coprocessor and no BLE. The console and the log are on the kit's
+// VCOM.
 
 #include <stdio.h>
 
@@ -16,22 +16,17 @@
 #include "antenna.h"
 #include "app.h"
 #include "app_log.h"
-#include "ble_core.h"
 #include "cli.h"
 #include "console.h"
 #include "dm_core.h"
 #include "features.h"
-#include "coproc_link_client.h"
 #include "led_mgr.h"
-#include "link_server.h"
-#include "coproc_core.h"
 #include "net_core.h"
 #include "ota_mgr.h"
 #include "reset.h"
 #include "sl_simple_led_instances.h"
-#include "svc_net.h"
+#include "thread_radio_ot.h"
 #include "uart_console.h"
-#include "uart_hal.h"
 #include "vm.h"
 
 // LED0 (PD04) and LED1 (PC08), owned by led_mgr.
@@ -49,10 +44,9 @@ const sl_led_t *const led_mgr_leds[LED_MGR_COUNT] = {
 // PA07/PA08, 115200 baud, through the kit's J-Link.
 #define CONSOLE_UART_NAME   "vcom"
 
-// The node side's end of the in-memory coprocessor link, named as on the WP2's FG25.
-#define LINK_CLIENT_NAME    "XG_UART"
+// The console's input is read from the loop every LOOP_POLL_MS.
+#define LOOP_POLL_MS  5
 
-// AppMain carries both chips' work.
 #define APP_STACK_SIZE_BYTES  (8192UL)
 
 void app_init(void)
@@ -70,8 +64,6 @@ static void wdog_feed(void *arg)
 
 static void loop_poll(void)
 {
-  link_server_poll();
-  coproc_link_client_poll();
   cli_poll();
 }
 
@@ -84,28 +76,20 @@ void app_start(void)
   sl_iostream_set_system_default(console_out_stream());
   app_log_iostream_set(console_log_stream());
 
-  app_log_info("--- MG24 dev kit (BRD2606A): a WP2 Thread envsensor node ---\n");
+  app_log_info("--- MG24 dev kit (BRD2606A): a Thread envsensor node, one chip ---\n");
   led_mgr_init();
 
   reset_log_cause();
 
-  // The coprocessor, as wp2_mg24_app starts it.
-  svc_net_init();
-  link_server_init();
-
-  // The node side, as wp2_fg25_app starts it: the link first, since the
-  // network and BLE replay into its sessions.
-  coproc_link_client_init(uart_hal_init(LINK_CLIENT_NAME, COPROC_LINK_BAUD));
-  coproc_core_init();
   // envsns is compiled in and its application always runs, so it is reported
   // whatever the stored mask says, as a core set is.
   dm_core_init(net_core_sets() | FEATURE_ENVSNS_ENABLED);
   net_core_init();
-  ble_core_init();
+  thread_radio_ot_init();
   ota_mgr_init();
   cli_init();
   vm_start();
-  app_set_loop_poll(loop_poll, LINK_SERVER_POLL_MS);
+  app_set_loop_poll(loop_poll, LOOP_POLL_MS);
 
   // Armed last: the loop is about to start draining the queue, which is the
   // precondition for the feed ever running.

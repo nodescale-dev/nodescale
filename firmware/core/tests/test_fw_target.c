@@ -54,6 +54,8 @@ uint64_t core_uptime_ms(void) { return 1000; }
 // The slot owner: records the target each call names.
 static struct {
   bool refuse;                 // fw_slot_begin() refuses
+  bool refuse_write;           // fw_slot_write_at() refuses
+  bool refused_image;          // fw_slot_refused_image()
   int begins;
   fw_image_target_t begin_target;
   uint32_t begin_size;
@@ -79,7 +81,8 @@ bool fw_slot_begin(fw_image_target_t target, uint32_t image_size)
   return true;
 }
 uint32_t fw_slot_generation(void) { return slot.gen; }
-bool fw_slot_write_at(uint32_t offset, const uint8_t *buf, size_t len) { (void)offset; (void)buf; (void)len; return true; }
+bool fw_slot_write_at(uint32_t offset, const uint8_t *buf, size_t len) { (void)offset; (void)buf; (void)len; return !slot.refuse_write; }
+bool fw_slot_refused_image(void) { return slot.refused_image; }
 bool fw_slot_read_at(uint32_t offset, uint8_t *buf, size_t len) { (void)offset; memset(buf, 0, len); return true; }
 bool fw_slot_check_pending(void) { return false; }
 bool fw_slot_check_start(fw_image_target_t target, float version, uint32_t size, uint32_t expect_crc,
@@ -309,6 +312,46 @@ static void test_fetch(void)
   CHECK(fw_fetch_app_pct() == 50 && W->fwMainPct == -7 && W->fwCoprocPct == -7);
   s_tftp_active = false;
   s_tftp_sink->on_done(TFTP_GET_NOT_FOUND, NULL);
+
+  // So is one in transit's, though no table names its target.
+  memset(&slot, 0, sizeof slot);
+  CHECK(fw_fetch_start_file(FW_IMAGE_APP_Z, "envsensor-1.0.fpz", 0.0f, &gw, fetch_done));
+  CHECK_STR(s_tftp_name, "envsensor-1.0.fpz");
+  CHECK(s_tftp_sink->on_start(1000, NULL) && slot.begin_target == FW_IMAGE_APP_Z);
+  CHECK(s_tftp_sink->on_block(0, block, sizeof block, false, NULL));
+  CHECK(fw_fetch_app_pct() == 50 && W->fwMainPct == -7 && W->fwCoprocPct == -7);
+  s_tftp_active = false;
+  s_tftp_sink->on_done(TFTP_GET_NOT_FOUND, NULL);
+
+  // The slot refusing the image itself, at its begin or its first block, is
+  // REFUSED; a slot that is busy, or a write that fails, is SLOT.
+  static const struct {
+    bool at_begin;
+    bool image;
+    fw_fetch_result_t want;
+  } refusals[] = {
+    { true, true, FW_FETCH_REFUSED },
+    { true, false, FW_FETCH_SLOT },
+    { false, true, FW_FETCH_REFUSED },
+    { false, false, FW_FETCH_SLOT },
+  };
+  for (size_t i = 0; i < sizeof refusals / sizeof refusals[0]; i++) {
+    memset(&slot, 0, sizeof slot);
+    s_fetch_dones = 0;
+    CHECK(fw_fetch_start_file(FW_IMAGE_APP_Z, "envsensor-1.0.fpz", 0.0f, &gw, fetch_done));
+    slot.refuse = refusals[i].at_begin;
+    slot.refuse_write = !refusals[i].at_begin;
+    slot.refused_image = refusals[i].image;
+    if (refusals[i].at_begin) {
+      CHECK(!s_tftp_sink->on_start(1000, NULL));
+    } else {
+      CHECK(s_tftp_sink->on_start(1000, NULL));
+      CHECK(!s_tftp_sink->on_block(0, block, sizeof block, false, NULL));
+    }
+    s_tftp_active = false;
+    s_tftp_sink->on_done(TFTP_GET_REFUSED, NULL);
+    CHECK(s_fetch_dones == 1 && s_fetch_result == refusals[i].want);
+  }
 }
 
 // --------------------------------------------------------------- multicast

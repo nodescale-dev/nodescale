@@ -42,7 +42,34 @@ void fw_slot_claim_commit_reset(void);
  *  mismatched commit is refused. @return true if the commit began. */
 bool fw_slot_commit_if_armed(float version);
 
-/** The FG25 image held armed for fwMainCmt, or 0. */
+/** A core delta's commit is rebuilding and checking the GBL: the goals wait. */
+bool fw_slot_committing(void);
+
+/** The commit under way is done but for its reboot, which follows within a
+ *  second or two. fw_slot_committing() ending without it: the commit failed. */
+bool fw_slot_rebooting(void);
+
+/** Whether the core goal @p version is to be fetched whole: its core delta
+ *  failed, or the last try of one ended in a reset (a fault, the watchdog, a
+ *  power cut), which the record in NV says across the reboot. */
+bool fw_slot_delta_refused(float version);
+
+/** Whether the core goal @p version may come as a core delta: not refused,
+ *  and a bootloader that installs an unsigned GBL (the node writes no
+ *  signature). */
+bool fw_slot_delta_wanted(float version);
+
+/** Refuse the core delta for @p version: a fetch of it failed. */
+void fw_slot_delta_refuse(float version);
+
+/** Forget a refusal for any version but @p goal: the goal changed or was met. */
+void fw_slot_delta_forget_except(float goal);
+
+/** The self target's goal as each tick reads it: a goal met (@p goal equals
+ *  @p cur) or another goal forgets the refusal; no goal (0) keeps it. */
+void fw_slot_delta_goal_seen(float goal, float cur);
+
+/** The core's own image held armed for its commit property, or 0. */
 float fw_slot_armed_version(void);
 
 /** If the FG25 goal @p goal (negative: a multicast enrollment for |goal|) no
@@ -77,8 +104,19 @@ bool fw_slot_held(void);
 bool fw_slot_begin_held(fw_image_target_t target, uint32_t image_size);
 
 /** Forget the staged record (the MG24 bootloader rejected the image, or the
- *  slot could not be read): the next campaign stages it again. */
+ *  slot could not be read): the next campaign stages it again. Safe at boot,
+ *  before fw_slot_restore_staged(). */
 void fw_slot_forget_staged(void);
+
+/** fw_slot_forget_staged() for a core that took its trial back from a commit
+ *  of @p version that never installed: at boot, before fw_slot_restore_staged(),
+ *  or on the trial's tick if that failed. It deletes the staged record only
+ *  while it is still that commit's: a core image of @p version, and nothing
+ *  staged since the boot. True once there is nothing of that commit's to drop:
+ *  deleted, never there, or a record that is not its (another image, version
+ *  or length, or anything staged since the boot, which is kept); false while
+ *  it may still be there, a read or the delete having failed (asked again). */
+bool fw_slot_drop_staged(float version);
 
 /** Delete the staged MG24 record once the MG24 runs its version, unless still
  *  enrolled (a negative goal), so a node enrolled for the version it runs does

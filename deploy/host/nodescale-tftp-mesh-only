@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# nodescale-tftp-mesh-only: TFTP requests (UDP 69) come in only from the mesh.
+#
+#   nodescale-tftp-mesh-only            load the rule, then write the marker
+#   nodescale-tftp-mesh-only --print    print the ruleset it would load, and change nothing
+#
+# tftpd-hpa runs with host networking and listens on every address, and nodes fetch firmware
+# images from it by file name. Without this rule anyone who reaches the gateway (its LAN, a VPN,
+# a routed IPv6 address) can read the same files. The rule drops UDP 69 unless it comes in on
+# the loopback or a mesh interface:
+#
+#   tun0    Wi-SUN: tun_device in wsbrd/config/wsbrd.conf, which wisun-br's entrypoint and
+#           gateway-server also expect
+#   wpan0   Thread: openthread's OT_INTERFACE default, which gateway-server's control socket
+#           (openthread-wpan0.sock) also expects
+#
+# Both names are fixed: the other components assume them too, so changing one means changing
+# MESH_IFACES here as well. tests/test_tftp_mesh_only.sh fails when those sources disagree.
+#
+# Interfaces are matched by name, so the rule holds before the mesh interface exists and across a
+# border router restart or a new mesh prefix. Only the request port is filtered: tftpd answers
+# each request from a port of its own, and a transfer starts only from a request that got
+# through. The table is its own (inet tftp_mesh_only), so an accept in another table (Docker's,
+# a VPN's) never lets a request past it. Declaring the table before deleting it makes the load
+# one transaction that replaces it, on a host that has it or not.
+#
+# The marker ($TFTP_RULE_MARKER, default /run/nodescale-tftp/loaded) holds the ruleset last
+# loaded: it is removed first and written only after nft succeeds. tftpd-hpa's container mounts
+# its folder and refuses to start without it, so a rule that failed to load means no TFTP, never
+# TFTP on every interface. install.sh compares it with --print to tell a stale rule.
+#
+# nodescale-tftp-mesh-only.service runs it at every boot before Docker, and whenever
+# nftables.service starts, restarts or reloads. Exit 0 loaded, 1 not (said why), 2 usage.
+set -uo pipefail
+
+MESH_IFACES=(lo tun0 wpan0)
+MARKER="${TFTP_RULE_MARKER:-/run/nodescale-tftp/loaded}"
+
+die() { echo "nodescale-tftp-mesh-only: $*" >&2; exit 1; }
+
+ruleset() {
+    local names="" name
+    for name in "${MESH_IFACES[@]}"; do names="${names:+$names, }\"$name\""; done
+    cat << EOF
+table inet tftp_mesh_only
+delete table inet tftp_mesh_only
+table inet tftp_mesh_only {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        udp dport 69 iifname != { $names } drop
+    }
+}
+EOF
+}
+
+case "${1:-}" in
+    --print) ruleset; exit 0 ;;
+    "") ;;
+    *) echo "usage: nodescale-tftp-mesh-only [--print]" >&2; exit 2 ;;
+esac
+
+rm -f "$MARKER"
+ruleset | nft -f - || die "nft could not load the rule; TFTP stays closed (tftpd-hpa refuses to start)"
+if ! { mkdir -p "$(dirname "$MARKER")" && ruleset > "$MARKER"; }; then die "could not write $MARKER"; fi
+echo "nodescale-tftp-mesh-only: TFTP from ${MESH_IFACES[*]} only"

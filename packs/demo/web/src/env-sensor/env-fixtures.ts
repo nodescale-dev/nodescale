@@ -8,6 +8,7 @@
  */
 import { genericDevice } from '@iot/web-platform/console/test-utils'
 import type {
+  BleSensorViewModel,
   EnvSensorViewModel,
   EnvSensorNodeViewModel,
   ThreadUplinkViewModel,
@@ -26,6 +27,21 @@ export function threadUplink(
     pathCost: 2,
     rssiDbm: -67,
     linkMarginDb: 33,
+    ...overrides,
+  }
+}
+
+export function bleSensor(
+  overrides: Partial<BleSensorViewModel> = {}
+): BleSensorViewModel {
+  return {
+    address: 'c2:4e:5a:00:01:11',
+    temperature: 23.14,
+    humidity: null,
+    batteryPct: 90,
+    batteryVolts: 2.95,
+    rssiDbm: -62,
+    ageS: 20,
     ...overrides,
   }
 }
@@ -75,6 +91,18 @@ export function envSensorState(
       },
     ],
     uplink: threadUplink(),
+    bleSensors: [
+      bleSensor(),
+      bleSensor({
+        address: 'c2:4e:5a:00:01:22',
+        temperature: 21.4,
+        humidity: 48,
+        batteryPct: 15,
+        batteryVolts: null,
+        rssiDbm: -71,
+        ageS: 120,
+      }),
+    ],
     ...overrides,
   }
 }

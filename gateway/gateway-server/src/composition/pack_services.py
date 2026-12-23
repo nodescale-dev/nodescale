@@ -59,6 +59,11 @@ class ComposedPackServices:
         return [make for served in self._services for make in served.ingestion_handlers]
 
     @property
+    def poll_handlers(self) -> list[Callable[..., Any]]:
+        """Every pack's poll handler factories, in pack order and in list order within a pack."""
+        return [make for served in self._services for make in served.poll_handlers]
+
+    @property
     def pre_view_model_handlers(self) -> list[Callable[..., Any]]:
         """Every pack's handler factories that run before the view-model cache, in pack order."""
         return [make for served in self._services for make in served.pre_view_model_handlers]

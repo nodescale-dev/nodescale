@@ -38,6 +38,7 @@
 #include "sl_wisun_event_mgr.h"
 #include "cmsis_os2.h"
 #include "nvm3_default.h"
+#include "nv_text.h"
 #include "app_log.h"
 #include "log_ring.h"
 
@@ -537,16 +538,8 @@ static void wisun_connect(void)
   sl_status_t ret;
 
   // Load network name from NVM3, fall back to the device's default
-  strncpy(s_network_name, s_cfg.default_network_name, SL_WISUN_NETWORK_NAME_SIZE);
-  s_network_name[SL_WISUN_NETWORK_NAME_SIZE] = '\0';
-  uint32_t obj_type;
-  size_t obj_len;
-  Ecode_t ec = nvm3_getObjectInfo(nvm3_defaultHandle, s_cfg.nv_key_network_name, &obj_type, &obj_len);
-  if (ec == ECODE_NVM3_OK && obj_len > 0 && obj_len <= SL_WISUN_NETWORK_NAME_SIZE + 1) {
-    ec = nvm3_readData(nvm3_defaultHandle, s_cfg.nv_key_network_name, s_network_name, obj_len);
-    if (ec != ECODE_NVM3_OK) {
-      strncpy(s_network_name, s_cfg.default_network_name, SL_WISUN_NETWORK_NAME_SIZE);
-    }
+  if (!nv_read_text(s_cfg.nv_key_network_name, s_network_name, sizeof s_network_name)) {
+    strncpy(s_network_name, s_cfg.default_network_name, SL_WISUN_NETWORK_NAME_SIZE);
     s_network_name[SL_WISUN_NETWORK_NAME_SIZE] = '\0';
   }
 

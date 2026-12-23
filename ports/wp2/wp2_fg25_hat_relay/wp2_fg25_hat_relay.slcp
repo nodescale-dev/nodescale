@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# Silicon Labs Project Configuration Tools: slcp, v0, Component selection file.
+#
+# The WP2 HAT's FG25 as a relay: every byte from the Raspberry Pi's UART
+# (EUSART0, TX PA08 / RX PA09 / CTS PA10 / RTS PA11) goes out on the FG-MG link
+# to the MG24 (EUSART1, TX PA06 / RX PA07), and every byte back the other way,
+# both at 921600, the MG24 node bootloader's rate. The Pi then speaks to that
+# bootloader directly, which is how a gateway replaces it with the RCP's
+# (deploy/host/nodescale-radio). Linked at 0x08006000, behind the 24 kB XMODEM
+# bootloader wp2_fg25_boot_rcp, as the Wi-SUN RCP is.
+project_name: wp2_fg25_hat_relay
+label: wp2_fg25_hat_relay
+description: >
+  Relay between the Raspberry Pi's UART and the MG24 on the WP2 HAT's
+  EFR32FG25, for flashing the MG24 from the gateway.
+category: Example
+package: platform
+quality: experimental
+sdk: {id: simplicity_sdk, version: 2026.6.1}
+component:
+- {id: EFR32FG25A221F1920IM56}
+# The application properties a GBL is made from.
+- {id: bootloader_app_properties}
+- {id: clock_manager}
+- {id: device_init}
+- {id: sl_main}
+- {id: emlib_eusart}
+- {id: emlib_gpio}
+configuration:
+# The crystal, for 921600 within the MG24 bootloader's tolerance.
+- {name: SL_CLOCK_MANAGER_DEFAULT_HF_CLOCK_SOURCE, value: 'SL_CLOCK_MANAGER_DEFAULT_HF_CLOCK_SOURCE_HFXO'}
+- {name: SL_CLOCK_MANAGER_HFXO_EN, value: SL_CLOCK_MANAGER_HFXO_EN_ENABLE}
+template_contribution:
+- {name: memory_flash_start, priority: 0, value: 134242304}
+- {name: memory_flash_size, priority: 0, value: 1941504}

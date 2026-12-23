@@ -19,6 +19,7 @@
 #include "net_mon_policy.h"
 #include "node_proto.h"
 #include "nv_keys.h"
+#include "nv_text.h"
 #include "nvm3_default.h"
 #include "reset.h"
 #include "tx_power.h"
@@ -311,9 +312,12 @@ static void print_ipv6(const char *label, bool have, const uint8_t a[16])
 // and the flasher reads bare `wisun name`'s.
 static void cmd_wisun(int argc, char *argv[])
 {
-  char name[NET_WISUN_NAME_MAX + 1] = WISUN_DEFAULT_NAME;
-  (void)nvm3_readData(nvm3_defaultHandle, NV_KEY_WISUN_NAME, name, sizeof name - 1);
-  name[NET_WISUN_NAME_MAX] = '\0';
+  // The name the next join uses: the stored one, else the default, as
+  // net_wisun.c loads it.
+  char name[NET_WISUN_NAME_MAX + 1];
+  if (!nv_read_text(NV_KEY_WISUN_NAME, name, sizeof name)) {
+    strcpy(name, WISUN_DEFAULT_NAME);
+  }
   if (argc >= 2 && strcasecmp(argv[1], "name") == 0) {
     if (argc < 3) {
       printf("\r\n" CONSOLE_NETWORK_NAME "%s", name);

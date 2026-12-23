@@ -23,6 +23,7 @@ static struct {
   uint32_t gen;        /* the slot's generation at our begin */
   uint32_t crc;
   bool slot_lost;      /* the slot refused us, or another writer took it */
+  bool refused;        /* ... refused this image itself (fw_slot_refused_image()) */
   bool no_size;
   fw_fetch_done_fn done;
 } s;
@@ -36,14 +37,16 @@ static int32_t s_data_pct;  /* a data file's, which data_fetch reports */
 static int32_t *pct_of(fw_image_target_t target)
 {
   node_properties_t *w = features_get_node();
-  if (target == FW_IMAGE_APP) {
+  if (target == FW_IMAGE_APP || target == FW_IMAGE_APP_Z) {
     return &s_app_pct;
   }
   if (target == FW_IMAGE_DATA) {
     return &s_data_pct;
   }
+  // A core delta's progress is the core's own image's.
+  const fw_target_t *t = target == FW_IMAGE_CORE_D ? fw_target_applied(FW_APPLY_SELF) : fw_target_find(target);
   // A fetch starts only for a target the table has (fw_fetch_start_file()).
-  return fw_target_props(fw_target_find(target), w).pct;
+  return fw_target_props(t, w).pct;
 }
 
 static const char *tftp_status_name(void)
@@ -76,6 +79,7 @@ static bool on_start(uint32_t size, void *ctx)
   }
   if (!fw_slot_begin(s.target, size)) {
     s.slot_lost = true;
+    s.refused = fw_slot_refused_image();
     return false;
   }
   s.size = size;
@@ -104,6 +108,7 @@ static bool on_block(uint32_t offset, const uint8_t *data, size_t len, bool last
   }
   if (!fw_slot_write_at(offset, data, n)) {
     s.slot_lost = true;  // the slot has reported ERROR/WRITE or ERASE
+    s.refused = fw_slot_refused_image();
     return false;
   }
   int32_t pct = (int32_t)(((uint64_t)(offset + len) * 100u) / s.size);
@@ -128,6 +133,9 @@ static void on_check_done(fw_slot_check_result_t result)
     case FW_SLOT_CHECK_VERIFY_FAILED:
       finish(FW_FETCH_VERIFY);
       break;
+    case FW_SLOT_CHECK_NOT_RUN:
+      finish(FW_FETCH_SLOT);   // as for a check that did not start
+      break;
   }
 }
 
@@ -147,7 +155,7 @@ static void on_done(tftp_get_result_t result, void *ctx)
   } else if (result == TFTP_GET_REFUSED && s.no_size) {
     finish(FW_FETCH_NO_SIZE);
   } else if (result == TFTP_GET_REFUSED && s.slot_lost) {
-    finish(FW_FETCH_SLOT);
+    finish(s.refused ? FW_FETCH_REFUSED : FW_FETCH_SLOT);
   } else {
     finish(FW_FETCH_NET);
   }
@@ -179,7 +187,8 @@ bool fw_fetch_start(fw_image_target_t target, float version, const net_addr_t *g
 {
   char name[TFTP_GET_FILENAME_MAX];
   fw_fetch_filename(name, sizeof name, target, version);
-  return fw_fetch_start_file(target, name, version, gateway, done);
+  // Only a table's target has a file name of its own.
+  return name[0] != '\0' && fw_fetch_start_file(target, name, version, gateway, done);
 }
 
 bool fw_fetch_start_file(fw_image_target_t target, const char *name, float version, const net_addr_t *gateway,
@@ -188,7 +197,9 @@ bool fw_fetch_start_file(fw_image_target_t target, const char *name, float versi
   if (s.active || tftp_get_active()) {
     return false;
   }
-  if (target != FW_IMAGE_APP && target != FW_IMAGE_DATA && fw_target_find(target) == NULL) {
+  bool bundle = target == FW_IMAGE_APP || target == FW_IMAGE_APP_Z;
+  bool core_delta = target == FW_IMAGE_CORE_D && fw_target_applied(FW_APPLY_SELF) != NULL;
+  if (!bundle && !core_delta && target != FW_IMAGE_DATA && fw_target_find(target) == NULL) {
     return false;
   }
   memset(&s, 0, sizeof s);
@@ -228,6 +239,7 @@ const char *fw_fetch_result_name(fw_fetch_result_t result)
     case FW_FETCH_SLOT:      return "slot";
     case FW_FETCH_CRC:       return "CRC";
     case FW_FETCH_VERIFY:    return "verify";
+    case FW_FETCH_REFUSED:   return "refused by the slot";
   }
   return "?";
 }

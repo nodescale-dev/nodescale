@@ -96,7 +96,7 @@ static void start_on_appmain(void *arg)
   }
   // The lowest writer: a firmware or bundle goal under way or waiting, or
   // anything staged or armed in the slot, comes first.
-  if (ota_mgr_busy()) {
+  if (ota_mgr_updating()) {
     fail(ask, "busy: a firmware update is under way or waiting");
     return;
   }
@@ -106,6 +106,12 @@ static void start_on_appmain(void *arg)
   }
   if (fw_slot_any_staged()) {
     fail(ask, "busy: the slot holds a staged image");
+    return;
+  }
+  // A USB session writes the slot (usb_dfu.c): a download begun now would
+  // land after it, over what it wrote.
+  if (fw_slot_held()) {
+    fail(ask, "busy: a USB update session holds the slot");
     return;
   }
   net_addr_t gateway;
@@ -149,6 +155,47 @@ bool data_fetch_start(const char *name)
     post_event_handler_delayed(start_on_appmain, NULL, 10);
   }
   return true;
+}
+
+bool data_fetch_fetching(void)
+{
+  int32_t l = df_lock();
+  bool fetching = s.state == DATA_FETCH_FETCHING;
+  df_unlock(l);
+  return fetching;
+}
+
+const char *data_fetch_usb_refusal(void)
+{
+  if (data_fetch_fetching()) {
+    return "a data file is being fetched";
+  }
+  // The session holds the slot itself: only an update beside that hold refuses.
+  if (ota_mgr_updating()) {
+    return "a firmware update is under way or waiting";
+  }
+  if (bundle_mgr_goal_pending()) {
+    return "a bundle is being installed or waiting";
+  }
+  if (fw_slot_any_staged()) {
+    return "the slot holds a staged image";
+  }
+  return NULL;
+}
+
+void data_fetch_adopt(const char *name, uint32_t size, uint32_t crc)
+{
+  int32_t l = df_lock();
+  memset(&s, 0, sizeof s);
+  (void)snprintf(s.name, sizeof s.name, "%s", name);
+  s.state = DATA_FETCH_READY;
+  s.pct = 100;
+  s.size = size;
+  s.crc = crc;
+  s_ready_gen = fw_slot_generation();
+  s_asked++;   // an outcome of an earlier request never lands on this file
+  df_unlock(l);
+  app_log_info("Data: %s in the slot over USB, %lu B\n", name, (unsigned long)size);
 }
 
 void data_fetch_status(data_fetch_status_t *out)

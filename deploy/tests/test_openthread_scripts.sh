@@ -144,6 +144,15 @@ else
     PATH="$TMP/failctl:$PATH" OT_INTERFACE=wpan0 bash -c \
         "source '$TMP/ctl.sh'; ctl_or_die txpower 20" > "$TMP/ctl2.out" 2>&1 || true
     if grep -q "ot-ctl txpower 20 failed" "$TMP/ctl2.out"; then pass "other failures log in full"; else fail "other failure: $(cat "$TMP/ctl2.out")"; fi
+    # Another command's late "Done" ahead of this one's error is not success.
+    mkdir -p "$TMP/lateDone"
+    printf '#!/bin/bash\necho Done\necho "Error 13: InvalidState"\n' > "$TMP/lateDone/ot-ctl"
+    chmod +x "$TMP/lateDone/ot-ctl"
+    if PATH="$TMP/lateDone:$PATH" OT_INTERFACE=wpan0 bash -c "source '$TMP/ctl.sh'; ctl dataset channel 25" > /dev/null 2>&1; then
+        fail "a late Done followed by an error read as success"
+    else
+        pass "a late Done followed by an error is a failure"
+    fi
 fi
 
 # --- the whole entrypoint, against a fake daemon: form or restore ---
@@ -163,7 +172,16 @@ shift 2  # -I wpan0
 echo "\$*" >> "$dir/ctl"
 case "\$*" in
     "dataset active")
-        if [ -f "$dir/stored" ]; then cat "$dir/stored"; echo Done; else echo "Error 23: NotFound"; fi ;;
+        # A file 'noreadback' makes every read of it fail.
+        if [ -f "$dir/stored" ] && [ ! -f "$dir/noreadback" ]; then cat "$dir/stored"; echo Done; else echo "Error 23: NotFound"; fi ;;
+    "dataset init new")
+        echo 18 > "$dir/buffer.channel"; echo Done ;;  # its "random" channel
+    "dataset channel "*)
+        # A file 'stuck' makes the channel not take.
+        [ -f "$dir/stuck" ] || echo "\${!#}" > "$dir/buffer.channel"; echo Done ;;
+    "dataset commit active")  # stored, as the real daemon stores it
+        printf 'Active Timestamp: 1\nChannel: %s\n' "\$(cat "$dir/buffer.channel")" > "$dir/stored"
+        touch "$dir/storage/0_new.data"; echo Done ;;
     "scan energy "*)
         ch="\${!#}"
         if [ -f "$dir/energy.\$ch" ]; then
@@ -192,7 +210,8 @@ EOF
     # The radio's serial device: present, unless a test removes it.
     : > "$dir/rcp"
     printf '#!/bin/bash\n' > "$dir/mkdir"
-    printf '#!/bin/bash\necho "chmod $*" >> "%s/chmod.log"\n' "$dir" > "$dir/chmod"
+    # chmod logs to its own file and, in order, among the ot-ctl commands.
+    printf '#!/bin/bash\necho "chmod $*" >> "%s/chmod.log"\necho "chmod $*" >> "%s/ctl"\n' "$dir" "$dir" > "$dir/chmod"
     chmod +x "$dir/ot-ctl" "$dir/ot-daemon" "$dir/ip" "$dir/mkdir" "$dir/chmod"
     mkdir -p "$dir/storage"
 }
@@ -238,6 +257,51 @@ else
     fail "form scans: $(grep '^scan energy' "$TMP/form/ctl" | tr '\n' ';')"
 fi
 if grep -q "energy scan: 15:-35dBm 20:-73dBm 25:-80dBm" "$TMP/form/out"; then pass "form: logs the readings"; else fail "form: readings not logged: $(cat "$TMP/form/out")"; fi
+if grep -q "Thread started on channel 25;" "$TMP/form/out"; then
+    pass "form: the started line names the channel the daemon holds"
+else
+    fail "form: started line: $(grep 'Thread started' "$TMP/form/out")"
+fi
+# ot-daemon serves one session at a time; gateway-server's polls must not cut
+# the forming commands short, so its socket opens only once Thread is up.
+if [ "$(grep -n '^chmod 0666' "$TMP/form/ctl" | cut -d: -f1)" -gt "$(grep -nx 'thread start' "$TMP/form/ctl" | cut -d: -f1)" ] 2> /dev/null; then
+    pass "form: the control socket opens to gateway-server only after thread start"
+else
+    fail "form: socket opened before the network was up: $(tr '\n' ';' < "$TMP/form/ctl")"
+fi
+
+# A `dataset channel` that does not take leaves the network on the random
+# channel of `dataset init new` (18) while the log says 25: refused.
+fake_ot "$TMP/stuck"
+printf '%s\n' -35 > "$TMP/stuck/energy.15"
+printf '%s\n' -80 > "$TMP/stuck/energy.25"
+touch "$TMP/stuck/stuck"
+if run_entrypoint "$TMP/stuck" OT_NETWORK_NAME=n; then
+    fail "stuck channel: started on a channel nobody chose: $(cat "$TMP/stuck/out")"
+else
+    if grep -qx "thread start" "$TMP/stuck/ctl"; then fail "stuck channel: thread started"; else pass "stuck channel: refused, thread not started"; fi
+    if grep -q "asked to form on channel 25, but the active dataset says channel '18'" "$TMP/stuck/out"; then
+        pass "stuck channel: logs both channels"
+    else
+        fail "stuck channel: log: $(cat "$TMP/stuck/out")"
+    fi
+    if [ -z "$(ls -A "$TMP/stuck/storage")" ]; then pass "stuck channel: storage cleared, the restart forms again"; else fail "stuck channel: storage left: $(ls -A "$TMP/stuck/storage")"; fi
+fi
+# A read-back that fails is refused like a wrong channel, never left stored.
+fake_ot "$TMP/noread"
+printf '%s\n' -35 > "$TMP/noread/energy.15"
+printf '%s\n' -80 > "$TMP/noread/energy.25"
+touch "$TMP/noread/noreadback"
+if run_entrypoint "$TMP/noread" OT_NETWORK_NAME=n; then
+    fail "failed read-back: started: $(cat "$TMP/noread/out")"
+else
+    if grep -q "asked to form on channel 25, but the active dataset says channel ''" "$TMP/noread/out"; then
+        pass "failed read-back: refused and logged"
+    else
+        fail "failed read-back: log: $(cat "$TMP/noread/out")"
+    fi
+    if [ -z "$(ls -A "$TMP/noread/storage")" ]; then pass "failed read-back: storage cleared"; else fail "failed read-back: storage left: $(ls -A "$TMP/noread/storage")"; fi
+fi
 # gateway-server is unprivileged and must be able to connect.
 if grep -qx "chmod 0666 /run/openthread/openthread-wpan0.sock" "$TMP/form/chmod.log" 2>/dev/null; then
     pass "form: the control socket is opened to gateway-server"
@@ -401,7 +465,8 @@ stored_network() {
     # storage is what a real daemon would see as no network, so drop it with
     # the storage. (-i with an attached suffix is the spelling GNU and BSD sed
     # both take.)
-    sed -i.orig "s|if \[ -f \"$dir/stored\" \]|if [ -f \"$dir/storage/0_abc.data\" ] \&\& [ -f \"$dir/stored\" ]|" "$dir/ot-ctl"
+    # A network the fake forms afresh is stored as 0_new.data.
+    sed -i.orig "s|if \[ -f \"$dir/stored\" \]|if ls \"$dir/storage\"/0_*.data > /dev/null 2>\&1 \&\& [ -f \"$dir/stored\" ]|" "$dir/ot-ctl"
     rm "$dir/ot-ctl.orig"
 }
 

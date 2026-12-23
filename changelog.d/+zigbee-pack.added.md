@@ -1,1 +1,0 @@
-A Zigbee pack: the gateway's 2.4 GHz radio can run Zigbee, chosen in the mesh settings like Thread, and `/api/v1/zigbee` lists the paired devices and the network and pairs, renames, removes, interviews and reconfigures devices through Zigbee2MQTT. The reference application composes it; it does nothing until the radio runs Zigbee.

@@ -158,6 +158,36 @@ async def test_fresh_armed_report_re_arms_once_then_holds(
 
 
 @pytest.mark.asyncio
+async def test_a_core_delta_commit_that_falls_back_downloads_and_commits_again(
+    coordinator: Any,
+    mock_node_service: Any,
+    frozen_clock: TestClock,
+) -> None:
+    """A core rebuilt from its delta that fails its checks installs nothing: the
+    node reports DOWNLOADING, fetches the GBL, and arms it. The rollout follows
+    it back to DOWNLOADING without failing it, and arms it again for another
+    commit.
+    """
+    rollout, device, proc, registry = await _rollout_with_committing_main(coordinator, mock_node_service)
+    node = registry.get("wp1")
+
+    frozen_clock.advance(30)
+    node.merge_feature_data(NODE_SET, {"fwMainSta": int(FwOtaState.DOWNLOADING), "fwMainPct": 5, "fwMainArm": 0.0})
+    node.connectivity.last_seen = epoch()
+    await sync_device_state(rollout, device, mock_node_service, registry)
+    assert proc.main_phase == MainPhase.DOWNLOADING
+    assert proc.status == ProcessorStatus.IN_PROGRESS
+    assert proc.is_rebooting is False
+
+    frozen_clock.advance(600)
+    node.merge_feature_data(NODE_SET, dict(ARMED_ON_OLD_VERSION))
+    node.connectivity.last_seen = epoch()
+    await sync_device_state(rollout, device, mock_node_service, registry)
+    assert proc.main_phase == MainPhase.ARMED
+    assert proc.status == ProcessorStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
 async def test_idle_while_holding_target_image_is_armed(
     coordinator: Any,
     mock_node_service: Any,

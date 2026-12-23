@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 
 from src.core.mfota.entities import NodeFacts
-from src.core.mfota.rules.eligibility import SIGNED_BUNDLES, assess
+from src.core.mfota.rules.eligibility import SIGNED_BUNDLES, TRANSIT_ROLE, assess, takes_transit
 from src.packs.demo.registration import WP2_FIRST_RECEIVER
 
 pytestmark = pytest.mark.unit
@@ -185,3 +185,19 @@ def test_the_signed_bundle_release_gates_only_a_bundle() -> None:
     node = _node(device_type="env_sensor", main_cur=1.2)
     c = assess(node, processor="main", version="1.4", in_rollout=False, receiver_roles=_DEMO_ROLES, signed=True)
     assert (c.eligible, c.reason) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("node", "takes"),
+    [
+        (_node(main_cur=7.4), True),
+        (_node(main_cur=7.5), True),
+        (_node(main_cur=7.3), False),  # drops a target-5 campaign unseen
+        (_node(main_cur=None), False),  # its core not reported yet
+        (_node(device_type=None, main_cur=7.4), False),
+        (_node(device_type="gauge", main_cur=7.4), False),  # its type names no transit release
+    ],
+)
+def test_a_bundle_in_transit_goes_to_a_core_that_expands_it(node: NodeFacts, takes: bool) -> None:
+    roles = {"probe": {**_RECEIVER, TRANSIT_ROLE: "7.4"}, "gauge": _RECEIVER}
+    assert takes_transit(node, roles) is takes

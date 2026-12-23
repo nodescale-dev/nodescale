@@ -28,5 +28,15 @@ typedef struct {
   ApplicationData_t app;
 } ApplicationProperties_t;
 
+#define BOOTLOADER_CAPABILITY_ENFORCE_UPGRADE_SIGNATURE  (1 << 0)
+#define BOOTLOADER_CAPABILITY_ENFORCE_UPGRADE_ENCRYPTION (1 << 1)
+
+typedef struct {
+  uint32_t type;
+  uint32_t version;
+  uint32_t capabilities;
+} BootloaderInformation_t;
+
+void bootloader_getInfo(BootloaderInformation_t *info);
 int32_t bootloader_init(void);
 void bootloader_rebootAndInstall(void);

@@ -4058,6 +4058,99 @@
         "title": "BitHint",
         "type": "object"
       },
+      "BleSensorViewModel": {
+        "description": "One BLE sensor the node hears (one element of its ``blesns`` arrays).\n\nEvery reading is ``None`` when the sensor does not send it.",
+        "properties": {
+          "address": {
+            "description": "The sensor's BLE address, six colon-separated hex bytes, first byte first.",
+            "title": "Address",
+            "type": "string"
+          },
+          "ageS": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds since the node last heard it, in ten-second steps.",
+            "title": "Ages"
+          },
+          "batteryPct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Battery level (%).",
+            "title": "Batterypct"
+          },
+          "batteryVolts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Battery voltage (V).",
+            "title": "Batteryvolts"
+          },
+          "humidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Relative humidity (%).",
+            "title": "Humidity"
+          },
+          "rssiDbm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signal strength the node hears it at (dBm).",
+            "title": "Rssidbm"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Temperature (\u00b0C).",
+            "title": "Temperature"
+          }
+        },
+        "required": [
+          "address",
+          "ageS",
+          "batteryPct",
+          "batteryVolts",
+          "humidity",
+          "rssiDbm",
+          "temperature"
+        ],
+        "title": "BleSensorViewModel",
+        "type": "object"
+      },
       "Body_upload_firmware_api_v1_firmware_upload_post": {
         "properties": {
           "file": {
@@ -7393,6 +7486,14 @@
             "description": "Return-to-normal band for every threshold.",
             "title": "Alarmhyst"
           },
+          "bleSensors": {
+            "description": "The BLE sensors the node reports in blesns, in the node's order.",
+            "items": {
+              "$ref": "#/components/schemas/BleSensorViewModel"
+            },
+            "title": "Blesensors",
+            "type": "array"
+          },
           "conditions": {
             "items": {
               "$ref": "#/components/schemas/EnvSensorCondition"
@@ -7487,6 +7588,7 @@
         "required": [
           "airTemp",
           "alarmHyst",
+          "bleSensors",
           "conditions",
           "humHigh",
           "humLow",
@@ -18729,6 +18831,7 @@
           "sync.twin_wins",
           "system.alarm_rule",
           "system.asset_tag_rule",
+          "system.automation",
           "system.bulk_commissioning",
           "system.bulk_job_orchestrator",
           "system.firmware_rollout",

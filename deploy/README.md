@@ -215,7 +215,8 @@ minutes on its own architecture and about an hour under emulation.
 wisun-br and tftpd-hpa beside the rest, and copy `deploy/wsbrd/` to `wsbrd/` beside
 compose.yml. Give the network its name in `wsbrd/config/wsbrd.conf` (`network_name`) and its
 certificates in `wsbrd/config/` (above). The radio co-processor is on `/dev/ttyACM0`
-(`uart_device`).
+(`uart_device`). tftpd-hpa starts only once the host rule that keeps TFTP to the mesh is loaded
+("TFTP from the mesh only", below; `install.sh` loads it).
 
 **Thread.** Add `openthread/compose.thread.yml`, with `BORDER_ROUTER=openthread` and the
 network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/openthread/` to
@@ -224,6 +225,15 @@ network's `OT_NETWORK_NAME` and `OT_NETWORK_KEY` in `.env`, and copy `deploy/ope
 ```bash
 docker compose -f compose.yml -f openthread/compose.thread.yml up -d
 ```
+
+The channel is chosen once, when the network is formed; a stored network keeps its channel.
+`OT_CHANNEL` wins: set, the network forms on exactly that channel, with no scan, whether or not
+it is in `OT_CHANNELS`. Unset, the entrypoint takes the quietest of `OT_CHANNELS` (default
+`15 20 25`) by an energy scan. Either way it reads the channel back from the daemon before Thread
+starts and refuses a network on any other (it clears the storage and exits, and the restart forms
+again), and its `Thread started on channel N` line is the channel the daemon holds. The control
+socket opens to gateway-server only once Thread has started: ot-daemon serves one session at a
+time, and gateway-server's polls would cut the forming commands short.
 
 **Zigbee.** Zigbee runs with no mesh of the gateway's: Zigbee2MQTT drives the coordinator, and
 the zigbee pack's API and console page read its devices over MQTT
@@ -276,6 +286,57 @@ idle` and wait, rather than restart in a loop. A gateway with more than one radi
 name each one's settings in a radio file (`radio/radio-config.sh` says how) and give the
 service its radio's name in `RADIO`.
 
+### TFTP from the mesh only
+
+tftpd-hpa shares the host's network and listens on UDP 69 on every address, and nodes fetch
+firmware images from it by file name. A host rule, loaded by `host/nodescale-tftp-mesh-only`, lets
+TFTP requests in only from the mesh and the loopback. A request from any other interface (the
+LAN, a VPN, a routed IPv6 address) is dropped, over IPv4 and IPv6. The mesh interfaces are the
+border routers':
+
+| Interface | Name | Where it is set |
+|---|---|---|
+| Wi-SUN | `tun0` | `tun_device` in `wsbrd/config/wsbrd.conf` |
+| Thread | `wpan0` | `OT_INTERFACE` in `openthread/entrypoint.sh` (its default; compose does not set it) |
+
+Both names are fixed: wisun-br's entrypoint and gateway-server expect them too, so a change to
+either means changing the script's `MESH_IFACES` as well (`tests/test_tftp_mesh_only.sh` fails
+when they disagree). `sudo nodescale-tftp-mesh-only --print` shows the rule it loads.
+
+The rule fails closed. The script writes a marker, `/run/nodescale-tftp/loaded`, only once nft
+has loaded the rule, and the unit removes it when it stops or fails. compose.yml mounts that folder into tftpd-hpa and sets
+`TFTP_RULE_MARKER`, and tftpd-hpa refuses to start without the marker, so a rule that failed to
+load at boot means no TFTP rather than TFTP on every interface. Docker's restart policy tries
+again, so tftpd-hpa starts within a minute of the rule loading. A tftpd-hpa already running when
+the marker goes turns unhealthy. The refusal needs both this compose.yml and a tftpd-hpa image
+built from this tree: an older image ignores `TFTP_RULE_MARKER`, so a `TFTPD_IMAGE` or
+`TFTPD_HPA_DIGEST` in `.env` pinning one runs unguarded if the rule fails.
+
+`install.sh` installs nftables and the script (`/usr/local/sbin/nodescale-tftp-mesh-only`), and
+runs it with `nodescale-tftp-mesh-only.service` before the stack starts, at every boot before
+Docker, and whenever `nftables.service` starts, restarts or reloads (its ruleset flushes every
+table). A re-run of `install.sh` loads it again if it is gone or its marker is missing.
+`nodescale-gateway status` says whether it is loaded, and exits 1 when it is not. Without
+the installer, do the same by hand before the radio profile starts tftpd-hpa:
+
+```bash
+sudo apt-get install -y nftables
+sudo install -m 755 deploy/host/nodescale-tftp-mesh-only /usr/local/sbin/
+sudo install -m 644 deploy/host/systemd/nodescale-tftp-mesh-only.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now nodescale-tftp-mesh-only.service
+sudo nft list table inet tftp_mesh_only       # shows the rule
+```
+
+The rule matches interfaces by name, so it holds before the mesh interface exists and across a
+border router restart or a new mesh prefix. It filters only the request port: tftpd answers each
+request from a port of its own, and a transfer starts only from a request that got through. Its
+table is its own, so an accept in another table (Docker's, a VPN's) never lets a request past it.
+
+The rule trusts both mesh names on every gateway, whether or not that border router runs. A VPN
+on the gateway must use another device name: OpenVPN's default `tun` device takes `tun0` when it
+is free, which on a gateway without Wi-SUN would let every VPN peer reach TFTP. Set `dev tun1`
+(or a name of your own) in its configuration.
+
 ## The host command
 
 `host/nodescale-gateway` (installed as `/usr/local/bin/nodescale-gateway`) reads the gateway's
@@ -288,10 +349,99 @@ nodescale-gateway logs gateway-server -f # one service's, following
 nodescale-gateway setup-code             # a new one-time code to claim the gateway, or recover its owner
 nodescale-gateway setup-code status      # whether it has an owner and a code waits to be used
 nodescale-gateway zigbee-coordinator     # start zigbee2mqtt on its coordinator (udev runs it when the coordinator appears)
+nodescale-gateway radio probe 2p4ghz     # whether a HAT radio's bootloader answers
+nodescale-gateway radio flash subghz <image.gbl>  # write an image to a HAT radio
 ```
 
 `status` exits 0 when every service is running (and healthy, where it has a healthcheck) and the
 console answers `/api/health` through caddy, and 1 otherwise, so a monitor can run it.
+
+### Flashing the HAT's radios
+
+A WP2 HAT on the gateway has two radios, each with its own UART to the Raspberry Pi, a reset
+line and a boot line, and each runs a radio co-processor (RCP) behind an XMODEM bootloader:
+`subghz`, the FG25 (Wi-SUN), and `2p4ghz`, the MG24 (Thread or Zigbee). `nodescale-gateway
+radio` flashes them from the gateway with no debug probe. It stops the services that hold the
+radio's UART (wisun-br for `subghz`; openthread and zigbee2mqtt for `2p4ghz`) and runs
+`nodescale-radio` (installed beside it by `install.sh`; it needs python3 and libgpiod v2's
+`gpioset` and `gpioget`, the `gpiod` package on Debian 13 and Raspberry Pi OS).
+
+```bash
+nodescale-gateway radio probe 2p4ghz                      # the bootloader's version, then the RCP again
+nodescale-gateway radio flash 2p4ghz wp2_mg24_rcp_ot.gbl  # switch the MG24 to a Thread RCP
+nodescale-gateway radio flash subghz wp2_fg25_rcp_wisun.gbl
+```
+
+The images are built with `firmware/build.sh <project>` and made into GBL files with Simplicity
+Commander:
+
+```bash
+commander gbl create wp2_mg24_rcp_ot.gbl --app wp2_mg24_rcp_ot.s37              # an RCP, or the relay
+commander gbl create wp2_mg24_boot_rcp-bootloader.gbl --bootloader wp2_mg24_boot_rcp-crc.s37
+```
+
+`flash` writes any GBL the radio's bootloader takes, so it switches a radio between RCPs (Thread
+and Zigbee on the MG24) and puts a newer build on either. A gateway with the secure profile
+needs images signed with its key, and its bootloaders refuse others. A refused or interrupted
+image leaves the radio in its bootloader with no image to run, since the bootloader writes the
+image as it receives it: flash a good one.
+
+An MG24 that runs the standalone node image (`wp2_mg24_app` over `wp2_mg24_boot_app`, as a WP2
+node is built) has no bootloader the Pi can reach: that one listens only on the link to the
+FG25. `convert` puts an RCP bootloader and an RCP on it from the gateway, through the FG25:
+
+```bash
+nodescale-gateway radio convert --relay wp2_fg25_hat_relay.gbl \
+    --bootloader wp2_mg24_boot_rcp-bootloader.gbl --rcp wp2_mg24_rcp_ot.gbl \
+    --subghz wp2_fg25_rcp_wisun.gbl
+```
+
+It flashes the FG25 with a relay between the Pi's UART and the MG24's, asks the MG24's
+application through it to enter its bootloader, sends that bootloader `wp2_mg24_boot_rcp` as an
+upgrade (made with `commander gbl create --bootloader`, of a higher version than the node
+bootloader's; `convert` checks the file first), flashes the RCP through the new bootloader,
+and flashes the FG25 back with `--subghz`, after a failure too. It takes a few minutes and stops the
+Wi-SUN network meanwhile. An MG24 that is blank, or whose application does not answer the FG25, cannot
+be reached from the Pi, since the HAT takes neither chip's SWD to the header: it needs
+`wp2_mg24_boot_rcp` flashed once with a debug probe on its Tag-Connect (J9), and `flash` after
+that.
+
+**Putting things back.** After every radio command, however it ended, one restore step puts the
+HAT and the gateway back: the reset and boot lines of the radios the command drove are inputs
+again (to the HAT's pull resistors; a `gpioset` left holding one is ended first), each of those
+radios is reset to run its image, and the services the command stopped are started again. The
+command names those radios and services in `radio-stopped` beside `.env`, synced to disk,
+before it stops any, and runs the work and the restore in a supervisor in a session of its own:
+a dropped SSH session ends neither (the output is lost; to keep it, run the command detached
+with its output in a file), unless logind is set to end a closed session's processes
+(`KillUserProcesses=yes`, off by default). Ctrl-C sends a TERM to the tool alone while it runs:
+`probe` and `flash` stop, `convert` runs on to its end, since one stopped part-way could leave
+an MG24 that needs a probe, and nothing interrupts the restore (a Ctrl-C in the moment before
+the tool starts is lost, and the work runs on). A KILL or a power cut can stop the restore from
+running and leave `radio-stopped` behind, which `nodescale-gateway status` reports: the next
+radio command restores first, or run `nodescale-gateway radio restore`. A radio whose restore
+fails keeps its services stopped, so the next restore can reset it. Only one radio command runs
+at a time. Nothing else can take a radio meanwhile: before it lists the services to stop, the
+command puts a busy file for each radio it drives in `radio-busy/` beside `.env`, which the
+three radio services see, and their entrypoints wait while their radio's file is there. A
+start from the console ("Start mesh radio"), gateway-server, `zigbee-coordinator` or a reboot
+gives a container that waits, holding no serial port and pulsing no reset, and goes on once
+the restore has reset its radio and removed the file. A radio whose restore fails keeps its
+file, as do its services their wait, until `nodescale-gateway radio restore` succeeds, and a
+command killed just after it wrote the files leaves them too; `nodescale-gateway status`
+reports either. A radio service container created before `radio-busy/` was added to the
+compose files would not wait, so the command refuses to run until it is recreated (`docker
+compose up -d --force-recreate <service>` in the gateway's folder, or install.sh again).
+
+The restore puts back the lines and the services, not an image. A flash cut short leaves the
+radio in its bootloader with part of an image, and flashing it again recovers it. A `convert`
+cut short is recovered by the step it stopped at: `flash subghz` if the FG25 was left on the
+relay, `flash 2p4ghz` if the MG24 has its new bootloader but no RCP, and `convert` again if the
+node bootloader still answers.
+
+A line that libgpiod's `gpioset` set and then released stays an output at its last level, and a
+boot line left high sends its radio to its bootloader at every reset (wsbrd: "RCP is not
+responding"). After driving one by hand, make it an input again with `gpioget <line>`.
 
 ## The site key, and what to back up
 
@@ -408,13 +558,15 @@ nodescale-gateway update keys --manifest https://example.org/gateway/release.jso
 A gateway that never receives a statement keeps trusting the keys it has; one with an owner key
 ignores statements altogether.
 
-Three systemd units in `host/systemd/` go in `/etc/systemd/system/`:
+Five systemd units in `host/systemd/` go in `/etc/systemd/system/`:
 
 | Unit | What it does |
 |---|---|
 | `nodescale-update-recover.service` | At boot, `update recover`: an update a shutdown or power cut interrupted is finished if its new image turns healthy, and rolled back if not |
 | `nodescale-update.timer` | Daily, `nodescale-update.service`: `update scheduled` |
 | `nodescale-update.service` | Checks the release `UPDATE_MANIFEST_URL` names, and applies it only when `UPDATE_AUTO_APPLY=true` |
+| `nodescale-tftp-mesh-only.service` | At boot, before Docker, runs `nodescale-tftp-mesh-only`: TFTP from the mesh only, and tftpd-hpa refuses to start until it has ("TFTP from the mesh only", above) |
+| `nodescale-zigbee-coordinator.service` | Run by `99-nodescale-zigbee.rules` each time the Zigbee coordinator appears, and at boot after Docker: `nodescale-gateway zigbee-coordinator` ("Zigbee", above) |
 
 Both settings are in `update.conf` beside compose.yml (`host/update.conf.example`), not in
 `.env`, because gateway-server reads all of `.env`. Out of the box the timer checks nothing;
@@ -433,7 +585,7 @@ only once you turn that on.
 | openthread | (Thread overlay) | The Thread border router |
 | zigbee2mqtt | (Zigbee overlay) | Zigbee2MQTT, on the Zigbee coordinator |
 | mosquitto | 127.0.0.1:1883 (Zigbee overlay) | The MQTT broker between Zigbee2MQTT and gateway-server |
-| tftpd-hpa | UDP 69 (radio) | Firmware images for nodes |
+| tftpd-hpa | UDP 69, from the mesh only (radio) | Firmware images for nodes |
 
 Every service is host-networked and logs to journald (`journalctl CONTAINER_NAME=caddy`).
 AGENTS.md has the rules for changing anything here.

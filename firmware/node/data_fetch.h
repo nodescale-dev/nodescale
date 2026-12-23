@@ -13,6 +13,10 @@
  * application fetches it again. The core checks only that the slot reads back
  * as what arrived (its CRC-32); what the file is, the application checks.
  *
+ * A file can also come over USB (the port's update session, the data target):
+ * written and checked in the slot by that session under the same rules, then
+ * taken as READY (data_fetch_adopt()), so the application reads it the same way.
+ *
  * nodescale._fetch (mp/modnodescale_fetch.c) is its Python side: start(), state(),
  * read(), release(). start() and release() may be called from any task; the
  * work runs on AppMain. read() runs in the caller's task, against the
@@ -49,6 +53,23 @@ typedef struct {
  *  refusals that depend on the node's state (busy, no gateway) come as FAILED,
  *  with why. Any task. */
 bool data_fetch_start(const char *name);
+
+/** Whether a fetch is asked for and not yet over (FETCHING), queued for
+ *  AppMain or running. Any task. */
+bool data_fetch_fetching(void);
+
+/** Why the USB update session, which holds the slot, may not write a data file
+ *  into it now, or NULL: a fetch asked for, a firmware goal under way or
+ *  waiting (ota_mgr_updating(), the session's own hold aside), a bundle goal,
+ *  or anything staged: a fetch's refusals but the hold, which a fetch also
+ *  refuses on. AppMain. */
+const char *data_fetch_usb_refusal(void);
+
+/** Take the file the USB update session just wrote and checked in the slot
+ *  (usb_dfu.c) as READY under @p name, as a finished fetch would be. AppMain.
+ *  The session refuses to begin while data_fetch_fetching(), and a start()
+ *  asked for during it finds the slot held and fails. */
+void data_fetch_adopt(const char *name, uint32_t size, uint32_t crc);
 
 void data_fetch_status(data_fetch_status_t *out);
 

@@ -24,9 +24,12 @@
 #                          (firmware/net/net_mesh.h).
 #   OT_NETWORK_KEY         Formed with. Default: the insecure dev key,
 #                          OT_DEV_NETWORK_KEY, with a warning; see below.
-#   OT_CHANNEL             Used only when forming. Unset = the quietest of
+#   OT_CHANNEL             Used only when forming, and it wins: set, the network
+#                          forms on exactly this channel, with no scan, whether
+#                          or not it is in OT_CHANNELS. Unset = the quietest of
 #                          OT_CHANNELS by an energy scan.
-#   OT_CHANNELS            The channels a gateway picks from. Default "15 20 25".
+#   OT_CHANNELS            The channels a gateway picks from when OT_CHANNEL is
+#                          unset. Default "15 20 25".
 #   OT_SCAN_MS             Energy scan time per candidate channel, ms. Default 1000.
 #   OT_PANID, OT_EXT_PANID Formed with; unset = random, as OpenThread's
 #                          `dataset init new` chooses.
@@ -85,6 +88,17 @@
 # node could reach.
 
 set -euo pipefail
+
+# While `nodescale-gateway radio` drives the HAT radio this service uses, it keeps a file named
+# for that radio in HAT_BUSY_DIR. Wait for it to go before touching the radio, so a start from
+# the console, gateway-server or udev during a flash takes no serial port and pulses no reset.
+HAT_BUSY_DIR="${HAT_BUSY_DIR:-/run/nodescale-radio-busy}"
+if [ -e "$HAT_BUSY_DIR/2p4ghz" ]; then
+    echo "openthread: a radio command is driving the HAT's 2p4ghz radio; waiting for it to end"
+    trap 'exit 0' TERM INT
+    while [ -e "$HAT_BUSY_DIR/2p4ghz" ]; do sleep 1 & wait $! || true; done
+    trap - TERM INT
+fi
 
 # RADIO, when set, names a radio file (RADIO_DIR/<RADIO>.conf) that says whether
 # this radio runs Thread, as which network, with which settings: an optional hook
@@ -161,15 +175,20 @@ case "$OT_RADIO_URL" in
 esac
 
 # ot-ctl prints "Done" or "Error N: ..." and exits 0 either way, so success is
-# read from the output, never from the exit status.
+# read from the output, never from the exit status: it ends in "Done" and holds
+# no "Error" line. A "Done" anywhere is not enough, since output can carry
+# another command's late answer (below, where the socket is opened).
 ctl() {
-    local out
+    local out last
     out="$(ot-ctl -I "$OT_INTERFACE" "$@" 2>&1)" || true
     printf '%s\n' "$out"
-    case "$out" in
-        *Done*) return 0 ;;
-        *) return 1 ;;
-    esac
+    last="$(printf '%s\n' "$out" | tr -d '\r' | sed '/^ *$/d' | tail -n 1)"
+    [ "$last" = Done ] && ! printf '%s\n' "$out" | grep -q '^Error '
+}
+
+# The channel of the active dataset, as the daemon holds it (empty if none).
+active_channel() {
+    ctl dataset active | tr -d '\r' | sed -n 's/^Channel: *\([0-9]\{1,\}\)$/\1/p' | head -n 1
 }
 
 ctl_or_die() {
@@ -244,12 +263,6 @@ if [ "$ready" != 1 ]; then
     exit 1
 fi
 
-# ot-daemon creates its control socket root's, 0755, and connecting to a Unix
-# socket needs write permission on it. gateway-server runs unprivileged and
-# reads the network through this socket, so it is opened to every user; the
-# directory it sits in is a volume only this container and gateway-server mount.
-chmod 0666 "/run/openthread/openthread-$OT_INTERFACE.sock"
-
 # The first four groups of a /64 prefix, expanded, so "fdde:ad00:beef:0::/64"
 # and "fdde:ad00:beef::/64" compare equal.
 prefix64() {
@@ -316,6 +329,8 @@ else
     ctl_or_die dataset init new
     ctl_or_die dataset networkname "$OT_NETWORK_NAME"
     ctl_or_die dataset meshlocalprefix "$wanted_prefix"
+    # OT_CHANNEL, when set, is the channel, scanned or not and in OT_CHANNELS
+    # or not; unset, the quietest of OT_CHANNELS.
     channel="${OT_CHANNEL:-$(pick_channel "$OT_CHANNELS")}"
     log "forming on channel $channel"
     ctl_or_die dataset channel "$channel"
@@ -323,6 +338,21 @@ else
     [ -n "${OT_EXT_PANID:-}" ] && ctl_or_die dataset extpanid "$OT_EXT_PANID"
     ctl_or_die dataset networkkey "$OT_NETWORK_KEY"
     ctl_or_die dataset commit active
+    # Read back what was committed. `dataset init new` picks a random channel,
+    # and a `dataset channel` that never took effect leaves the network on it.
+    # Refuse that before Thread starts, and clear what the commit stored, so
+    # the container's restart forms again rather than restore a network on a
+    # channel nobody chose.
+    # A read that fails leaves it empty, which is refused below like any
+    # other channel.
+    formed_channel="$(active_channel || true)"
+    if [ "$formed_channel" != "$channel" ]; then
+        log "ERROR: asked to form on channel $channel, but the active dataset says channel '${formed_channel}'; clearing it, not starting"
+        kill -TERM "$daemon_pid" 2>/dev/null || true
+        wait "$daemon_pid" 2>/dev/null || true
+        find "$OT_STORAGE" -mindepth 1 -delete
+        exit 1
+    fi
 fi
 
 # The antenna, in diagnostics mode, which needs the interface down. An RCP
@@ -391,7 +421,20 @@ pin_loop_pid=$!
 
 printf '%s\n' "$OT_NETWORK_NAME" > "$NAME_STAMP"
 printf '%s\n' "$formed" > "$FORMED_STAMP"
-log "Thread started; gateway address $OT_GATEWAY_ADDRESS on $OT_INTERFACE"
+
+# Only now is the control socket opened to gateway-server. ot-daemon creates it
+# root's, 0755, and connecting to a Unix socket needs write permission on it;
+# gateway-server runs unprivileged, so it is opened to every user (the
+# directory is a volume only this container and gateway-server mount). Not
+# before: the daemon serves one session at a time and a new connection closes
+# the old, so gateway-server's polls would cut this script's commands short:
+# an empty energy scan, and a `dataset channel` that never takes, leaving the
+# random channel of `dataset init new`.
+# The channel is read first: once the socket opens, gateway-server's polls
+# may cut the read short.
+started_channel="$(active_channel || true)"
+chmod 0666 "/run/openthread/openthread-$OT_INTERFACE.sock"
+log "Thread started on channel ${started_channel}; gateway address $OT_GATEWAY_ADDRESS on $OT_INTERFACE"
 
 # A signal interrupts `wait` as soon as the trap has forwarded it; wait again
 # so the container exits only once the daemon has saved its state and gone.

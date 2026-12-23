@@ -5,8 +5,9 @@
 
 Simulates the demo node role ``envsensor`` (features_desc.py): a single
 off-the-shelf mikroBUS temp/humidity click board (SHT3x-class) reporting the
-``envsns`` feature set, plus the always-on ``node``/``pwr`` base sets and the
-``tagctl`` BLE asset-tag capability the role bundles alongside it.
+``envsns`` feature set, plus the always-on ``node``/``pwr`` base sets, the
+``tagctl`` BLE asset-tag capability the role bundles alongside it, and the
+``blesns`` report of the BTHome sensors it hears (``ble_sensors.py``).
 
 It is a *core-clean* node by construction — it imports only ``base_node`` +
 the symlinked ``features_desc``/``feature_encoder`` codec path, so the core
@@ -41,6 +42,7 @@ from src.mesh.compiled_specs import compiled_set_hints
 from src.mesh.feature_data import create_feature_data
 from src.mesh.features_desc import NODE_SET
 from src.simulation.mock.core.base_node import MockNode
+from src.simulation.mock.nodes.ble_sensors import BleSensorListener
 from src.simulation.sim_random import sim_rng
 
 if TYPE_CHECKING:
@@ -101,8 +103,8 @@ def setting_accepts(name: str, value: Any) -> bool:
 class EnvSensorNode(MockNode):
     """Demo environmental-sensing node: temp/humidity + fixed-threshold alarms.
 
-    Emits ``node`` + ``pwr`` (base) + ``envsns`` + ``tagctl`` (the ``envsensor``
-    role). ``envsns`` readings drift gently around a configurable base; the four
+    Emits ``node`` + ``pwr`` (base) + ``envsns`` + ``tagctl`` + ``blesns`` (the
+    ``envsensor`` role). ``envsns`` readings drift gently around a configurable base; the four
     threshold alarms latch with hysteresis and the board-absent alarm follows
     ``sensor_ok``.
     """
@@ -125,6 +127,7 @@ class EnvSensorNode(MockNode):
         heater_en: bool = False,
         drift: bool = True,
         tag_scanning: bool = True,
+        ble_sensors: bool = True,
         offline: bool = False,
         initial_coproc_version: float = 0.0,
     ):
@@ -148,6 +151,8 @@ class EnvSensorNode(MockNode):
                 drive threshold crossings by setting the reading directly).
             tag_scanning: Enable the BLE asset-tag capability the envsensor role
                 bundles (default True → the node also reports tagctl).
+            ble_sensors: Hear three simulated BTHome sensors and report them
+                in blesns, as the envsensor application does (default True).
             offline: Start offline (registers but ignores polls).
             initial_coproc_version: Coprocessor baseline version to report (0.0 = "never
                 reported" sentinel; see MockNode).
@@ -182,6 +187,9 @@ class EnvSensorNode(MockNode):
 
         # Per-bit latched alarm state for hysteresis (bit -> currently tripped).
         self._alarm_latched: dict[int, bool] = {}
+
+        # The BLE sensors it hears (blesns).
+        self.ble_sensors: BleSensorListener | None = BleSensorListener(device_id) if ble_sensors else None
 
     @property
     def node_type(self) -> str:
@@ -300,16 +308,23 @@ class EnvSensorNode(MockNode):
         }
         if self._tag_scanner is not None:
             data["tagctl"] = self._tag_scanner.to_tagctl_dict()
+        if self.ble_sensors is not None:
+            data["blesns"] = self.ble_sensors.to_blesns_dict()
         return data
 
     async def _process_desired_properties(self, desired: dict[str, Any]) -> None:
         """Handle the envsns writes on top of the generic desired-property flow.
 
-        The base handles the node / pwr / tagctl branches. envsns's settings
+        The base handles the node / pwr / tagctl branches, and the BLE sensor
+        listener its blesns settings and acknowledgement. envsns's settings
         take a value inside their spec range (``setting_accepts``) and keep
         their old one otherwise; its ack register clears acknowledged RTN bits.
         """
         await super()._process_desired_properties(desired)
+
+        blesns_props = desired.get("blesns")
+        if isinstance(blesns_props, dict) and self.ble_sensors is not None:
+            self.ble_sensors.process_desired(blesns_props)
 
         envsns_props = desired.get("envsns")
         if not isinstance(envsns_props, dict):

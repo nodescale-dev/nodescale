@@ -14,7 +14,7 @@ build-backend = "hatchling.build"
 [project]
 name = "nodescale-sdk"
 # The framework's one version (VERSION); scripts/release/check_versions.py keeps them equal.
-version = "0.7.0"
+version = "0.7.1"
 license = "Apache-2.0"
 description = "Create, declare and build NodeScale node applications"
 readme = "README.md"

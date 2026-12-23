@@ -65,7 +65,7 @@ static volatile bool s_in_exec;      // Python is executing, not waiting in the 
 static volatile bool s_hung;         // the core's last interrupt was the heartbeat's
 static uint32_t s_written;           // sets the gateway wrote, not yet dispatched (atomic)
 static uint32_t s_validate;          // guards with a candidate to check, not yet dispatched (atomic)
-static uint32_t s_beacons;           // a BLE window waits for the VM (atomic, 0 or 1)
+static uint32_t s_ble;           // a BLE window waits for the VM (atomic, 0 or 1)
 static uint32_t s_port;              // a header board's event waits (atomic, 0 or 1)
 static uint32_t s_net;               // NET_CHANGED, NET_REJOINED: not yet dispatched (atomic)
 static uint32_t s_passed;            // a trial's window passed, its rename waits (atomic, 0 or 1)
@@ -184,9 +184,9 @@ void vm_post_validate(uint32_t mask)
   vm_wake();
 }
 
-void vm_post_beacons(void)
+void vm_post_ble(void)
 {
-  __atomic_store_n(&s_beacons, 1U, __ATOMIC_RELAXED);
+  __atomic_store_n(&s_ble, 1U, __ATOMIC_RELAXED);
   vm_wake();
 }
 
@@ -253,8 +253,8 @@ void vm_event_hook(void)
     __atomic_fetch_or(&s_validate, validate, __ATOMIC_RELAXED);   // the scheduler is full: next time
   }
 
-  if (__atomic_exchange_n(&s_beacons, 0U, __ATOMIC_RELAXED) != 0U && !modnodescale_ble_window()) {
-    __atomic_store_n(&s_beacons, 1U, __ATOMIC_RELAXED);   // the scheduler is full: next time
+  if (__atomic_exchange_n(&s_ble, 0U, __ATOMIC_RELAXED) != 0U && !modnodescale_ble_window()) {
+    __atomic_store_n(&s_ble, 1U, __ATOMIC_RELAXED);   // the scheduler is full: next time
   }
 
   if (__atomic_exchange_n(&s_port, 0U, __ATOMIC_RELAXED) != 0U && !modnodescale_port_events()) {

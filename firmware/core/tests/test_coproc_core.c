@@ -270,9 +270,10 @@ static void test_the_same_setting_again_keeps_the_fallback(void)
   fall_back(-20);
   contact(0);                     // the gateway's write is contact
   write_setting(-20);   // the value it fell back from
+  int sends = s_sends;
   tick();
   tick();
-  CHECK(s_sent_dbm == NODE_TX_POWER_COPROC_DEFAULT && thread_bit());
+  CHECK(s_sends == sends && s_sent_dbm == NODE_TX_POWER_COPROC_DEFAULT && thread_bit());
 }
 
 static void test_a_new_setting_ends_the_fallback(void)

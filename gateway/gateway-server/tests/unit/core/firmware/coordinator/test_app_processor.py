@@ -453,3 +453,131 @@ async def test_an_application_on_trial_frees_its_download_slot(coordinator: Any,
     _app(wp2, "wp1", set=TARGET, sta=int(AppState.TRIAL))
     await coordinator._process_rollouts()
     assert count_devices_downloading(rollout) == 0
+
+
+# --------------------------------------------------------------------------- delta
+
+
+class _Library(InMemoryFirmwareProvider):
+    """A library that records each delta asked of it, and what had been written to the node then."""
+
+    def __init__(self, mesh: Any, answer: str | None = "delta.fpd", error: Exception | None = None) -> None:
+        super().__init__()
+        self.add_version("app", TARGET)
+        self.mesh = mesh
+        self.answer = answer
+        self.error = error
+        self.asked: list[tuple[str, str, list[tuple[str, Any]]]] = []
+
+    def prepare_delta(self, target: str, base: str) -> str | None:
+        self.asked.append((target, base, _app_writes(self.mesh)))
+        if self.error is not None:
+            raise self.error
+        return self.answer
+
+
+@pytest.mark.asyncio
+async def test_the_delta_from_the_nodes_bundle_is_made_before_the_goal(
+    coordinator: Any, wp2: NodeRegistry, mock_mesh_service: Any
+) -> None:
+    library = _Library(mock_mesh_service)
+    coordinator._firmware_provider = library
+    _app(wp2, "wp1", hash="0123456789abcdef")
+    await _rollout(coordinator, {"app": TARGET})
+    await coordinator._process_rollouts()
+    # Asked for before the goal was written, so the node finds it at once.
+    assert library.asked == [(TARGET, "0123456789abcdef", [])]
+    assert _app_writes(mock_mesh_service) == [("wp1", TARGET)]
+
+
+class _CancellingLibrary(_Library):
+    """A library whose delta takes long enough for the operator to cancel the rollout."""
+
+    def __init__(self, mesh: Any, coordinator: Any) -> None:
+        super().__init__(mesh)
+        self.coordinator = coordinator
+
+    def prepare_delta(self, target: str, base: str) -> str | None:
+        for rollout_id in list(self.coordinator._active_rollouts):
+            assert self.coordinator.cancel_rollout_sync(rollout_id)
+        return super().prepare_delta(target, base)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_while_the_delta_is_made_writes_no_goal(
+    coordinator: Any, wp2: NodeRegistry, mock_mesh_service: Any
+) -> None:
+    library = _CancellingLibrary(mock_mesh_service, coordinator)
+    coordinator._firmware_provider = library
+    _app(wp2, "wp1", hash="0123456789abcdef")
+    rollout = await _rollout(coordinator, {"app": TARGET})
+    proc = rollout.devices["wp1"].processors["app"]
+    await coordinator._process_rollouts()
+    assert len(library.asked) == 1
+    assert _app_writes(mock_mesh_service) == []
+    assert proc.status is not ProcessorStatus.IN_PROGRESS
+
+
+class _CancellingCoreLibrary(InMemoryFirmwareProvider):
+    """A library whose core delta takes long enough for the operator to cancel the rollout."""
+
+    def __init__(self, coordinator: Any) -> None:
+        super().__init__()
+        self.add_version("main", "1.5")
+        self.coordinator = coordinator
+        self.asked: list[tuple[str, str, str]] = []
+
+    def prepare_core_delta(self, target: str, goal: str, current: str) -> str | None:
+        self.asked.append((target, goal, current))
+        for rollout_id in list(self.coordinator._active_rollouts):
+            assert self.coordinator.cancel_rollout_sync(rollout_id)
+        return "main-v1.5.v1.4.gbd"
+
+
+def _main_writes(mock_mesh_service: Any) -> list[tuple[str, Any]]:
+    """(device_id, value) of every fwMainSet write, in order."""
+    return [
+        (c[0][0], c[0][3])
+        for c in mock_mesh_service.set_desired_property.call_args_list
+        if c[0][1] == NODE_SET and c[0][2] == "fwMainSet"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_while_the_core_delta_is_made_writes_no_goal(
+    coordinator: Any, wp2: NodeRegistry, mock_mesh_service: Any
+) -> None:
+    library = _CancellingCoreLibrary(coordinator)
+    coordinator._firmware_provider = library
+    _node(wp2, "wp1").merge_feature_data(NODE_SET, {"fwMainCur": 1.4})
+    rollout = await _rollout(coordinator, {"main": "1.5"})
+    proc = rollout.devices["wp1"].processors["main"]
+    await coordinator._process_rollouts()
+    assert [a[:2] for a in library.asked] == [("main", "1.5")]
+    assert _main_writes(mock_mesh_service) == []
+    assert proc.status is not ProcessorStatus.IN_PROGRESS
+
+
+@pytest.mark.parametrize(
+    ("node_hash", "answer", "error"),
+    [("", "delta.fpd", None), ("0123456789abcdef", None, None), ("0123456789abcdef", None, OSError("disk full")),
+     ("0123456789abcdef", None, ValueError("unexpected"))],
+)
+@pytest.mark.asyncio
+async def test_no_delta_still_sets_the_goal(
+    coordinator: Any,
+    wp2: NodeRegistry,
+    mock_mesh_service: Any,
+    node_hash: str,
+    answer: str | None,
+    error: Exception | None,
+) -> None:
+    library = _Library(mock_mesh_service, answer=answer, error=error)
+    coordinator._firmware_provider = library
+    _app(wp2, "wp1", hash=node_hash)
+    await _rollout(coordinator, {"app": TARGET})
+    await coordinator._process_rollouts()
+    # No bundle running (no hash): nothing to make it from. None made, or one
+    # that failed: the node fetches the bundle in transit or whole by itself.
+    assert len(library.asked) == (1 if node_hash else 0)
+    assert _app_writes(mock_mesh_service) == [("wp1", TARGET)]

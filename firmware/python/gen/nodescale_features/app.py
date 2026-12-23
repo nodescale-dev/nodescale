@@ -26,7 +26,7 @@ DEV = const(13)                          # /apps/dev is present: files put there
 WRONG_NET = const(14)                    # The application's app.json names the networks it supports, and this node's is not among them; the node runs it anyway
 WR_REFUSED = const(15)                   # The last gateway write the application refused (nodescale.dm.validate): the set's key in bits 31 to 24, the code in 23 to 16 (1 to 239 the application's, 253 its check failed, 254 it did not answer, 255 no application), a sequence number in 15 to 0 that moves on with each refusal; 0 for none since boot
 HOLD_TRY = const(16)                     # Runs the safe hold has given a crash-looping application (err APP_ERR_CRASH_LOOP), one an hour; 0 once it runs 10 minutes, or after an install, `app restart` or a new `set`
-NV_BUDGET_REFUSED = const(17)            # nodescale.nv writes the write budget refused since power-on (900 B of flash an hour, up to 8 KB; AppGuide 4.3): a pack writing too often for the store's 20-year life; a reset keeps the count
+NV_BUDGET_REFUSED = const(17)            # nodescale.nv writes the write budget refused since power-on (900 B of flash an hour, up to 8 KB; AppGuide 4.3): an application writing too often for the store's 20-year life; a reset keeps the count
 
 # Constants
 APP_ID_CHARS = const(40)                 # cur and set buffer, the NUL included

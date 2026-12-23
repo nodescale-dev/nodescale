@@ -32,15 +32,15 @@ Name           What it is
 property, refused by a rule) or ``TypeError`` (wrong type). Hardware that
 does not answer raises ``OSError``, with ``ETIMEDOUT`` or ``EIO``.
 
-**Callbacks** (``dm.on_written``, ``ble.on_beacon``, ``net.on_change``, ``port.on_event``,
-``machine.Pin.irq``, CLI handlers) run in the VM task between the
+**Callbacks** (``dm.on_written``, ``ble.on_beacon``, ``ble.on_service_data``, ``net.on_change``,
+``port.on_event``, ``machine.Pin.irq``, CLI handlers) run in the VM task between the
 application's own code, scheduled when the VM next waits; never in an
 interrupt. An exception in one is
 reported, and the application keeps running.
 
 **A soft restart releases everything** the application set up: callbacks,
-CLI commands, BLE scan and advertisement, ``machine`` objects and their pins,
-a ``dm.batch()`` hold and keepalives. Registered *feature sets* and
+CLI commands, BLE scan, listen and advertisement, ``machine`` objects and their
+pins, a ``dm.batch()`` hold and keepalives. Registered *feature sets* and
 their values are kept, and so are ``nodescale.safe`` outputs' declarations: the
 core holds those outputs safe through the restart.
 """
@@ -48,7 +48,7 @@ core holds those outputs safe through the restart.
 API_VERSION: int
 """What an application may count on: an integer that grows when the API grows.
 
-This core's is **20** (``NODESCALE_API_VERSION`` in ``mp/modnodescale.h``).
+This core's is **21** (``NODESCALE_API_VERSION`` in ``mp/modnodescale.h``).
 
 =============== ==============================================================
 ``API_VERSION`` Added
@@ -102,6 +102,9 @@ This core's is **20** (``NODESCALE_API_VERSION`` in ``mp/modnodescale.h``).
 19              ``nodescale.capture``, added in 10, is removed: an application
                 that used it declares 10 to 18 and runs only on those cores
 20              ``firia``, the module's former name, is removed
+21              ``nodescale.ble.listen()`` and ``on_service_data()``: service
+                data by 16-bit service UUID, for the application to decode;
+                ``nodescale.ble.stats()``'s ``svc_`` keys
 =============== ==============================================================
 
 An application declares the lowest version it needs as ``api`` in its

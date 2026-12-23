@@ -1,1 +1,0 @@
-Zigbee: a rename to a name that is not a single MQTT topic level (holding `/`, `+`, `#` or a control character, or `bridge`) is refused with 422, and to a name another device has with 409, before Zigbee2MQTT is asked; the gateway no longer keeps messages of devices Zigbee2MQTT no longer lists.

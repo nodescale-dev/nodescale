@@ -30,20 +30,21 @@ static mp_obj_t fetch_start(mp_obj_t name_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(fetch_start_obj, fetch_start);
 
-// state(): (state, pct, size, crc, why), state one of IDLE, FETCHING,
-// READY, FAILED.
+// state(): (state, pct, size, crc, why, name), state one of IDLE, FETCHING,
+// READY, FAILED; name the file's, fetched or written over USB.
 static mp_obj_t fetch_state(void)
 {
   data_fetch_status_t st;
   data_fetch_status(&st);
-  mp_obj_t items[5] = {
+  mp_obj_t items[6] = {
     MP_OBJ_NEW_SMALL_INT(st.state),
     MP_OBJ_NEW_SMALL_INT(st.pct),
     mp_obj_new_int_from_uint(st.size),
     mp_obj_new_int_from_uint(st.crc),
     mp_obj_new_str(st.why, strlen(st.why)),
+    mp_obj_new_str(st.name, strlen(st.name)),
   };
-  return mp_obj_new_tuple(5, items);
+  return mp_obj_new_tuple(6, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(fetch_state_obj, fetch_state);
 

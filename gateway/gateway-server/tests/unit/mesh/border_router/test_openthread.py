@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
-import time
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -23,6 +22,7 @@ from src.mesh.border_router.openthread import (
     OpenThreadRCPManager,
 )
 from src.mesh.border_router.ot_ctl import OtCtlClient
+from tests._off_loop import Held
 
 from .ot_fake import (
     DATASET_TLVS,
@@ -232,23 +232,35 @@ async def test_close_stops_a_sweep_in_flight() -> None:
     await adapter.topology_client.close()
 
 
-async def test_closing_the_session_waits_for_a_command_in_flight_off_the_event_loop() -> None:
+async def test_closing_the_session_waits_for_a_command_in_flight_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A cancelled sweep's meshdiag holds the session in its thread; the close must not hold the loop meanwhile."""
     gate = threading.Event()
-    adapter = adapter_for(FakeOtMesh(8, meshdiag_gate=gate))
+    mesh = FakeOtMesh(8, meshdiag_gate=gate)
+    adapter = adapter_for(mesh)
+    close = Held(adapter._ctl.close)
+    monkeypatch.setattr(adapter._ctl, "close", close)
     sweep = asyncio.create_task(adapter.get_topology("active"))
-    await asyncio.sleep(0.05)  # the sweep's meshdiag now holds the session
-    closing = asyncio.create_task(adapter.topology_client.close())
+    closing: asyncio.Task[None] | None = None
     try:
-        await asyncio.sleep(0.05)
-        before = time.monotonic()
-        await asyncio.sleep(0)
-        assert time.monotonic() - before < 0.02
+        while sweeps(mesh) == 0:  # then the sweep's meshdiag holds the session until the gate opens
+            if sweep.done():
+                pytest.fail("the sweep ended before it sent its meshdiag")
+            await asyncio.sleep(0.001)
+        closing = asyncio.create_task(adapter.topology_client.close())
+        while not close.on_loop:  # until the close has been called, to wait for the session
+            if closing.done():
+                pytest.fail("the topology client's close finished without closing the session")
+            await asyncio.sleep(0.001)
         assert not closing.done(), "the close held the event loop until the command in flight finished"
     finally:
         gate.set()
-    await closing
+    if closing is not None:
+        await closing
     await sweep
+    assert close.on_loop == [False]
+    assert close.loop_ran == [True]
 
 
 # -- the radio ---------------------------------------------------------------

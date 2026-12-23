@@ -23,6 +23,7 @@ from src.composition.contract import PackRegistration
 from src.composition.pack_registries import OPEN_VOCABULARIES, REGISTRIES, reset_to
 from src.core.alarms.catalog import DEFAULT_ALARM_CATALOG
 from src.core.alarms.critical_types import critical_alarm_types
+from src.core.alarms.gateway_derived import gateway_derived_alarms
 from src.core.alarms.threshold_source import alarm_threshold_builder
 from src.core.alarms.use_cases.schemas.alarm_detail_model import alarm_detail_model
 from src.core.asset_tags.constants import AssetTagType
@@ -72,6 +73,7 @@ PROBES: dict[str, Callable[[], Any]] = {
     "alarm threshold source builder": alarm_threshold_builder,
     "alarm detail model": alarm_detail_model,
     "critical alarm types": critical_alarm_types,
+    "gateway-derived alarms": gateway_derived_alarms,
     "store records": lambda: _held(PACK_STORE_RECORDS),
     "discovered device defaults": discovered_device_defaults,
     "telemetry": lambda: _held(PACK_TELEMETRY),
@@ -109,6 +111,7 @@ _EXTRA = PackRegistration(
     write_policies={"extraSet": WritePolicy(optimistic=frozenset({"mode"}))},
     alarm_thresholds=_thresholds,
     critical_alarm_types=frozenset({"extra_critical"}),
+    gateway_derived_alarms=frozenset({("node", 40)}),
     discovered_device_defaults=(_discovered_default,),
     feed_quiet_commands=frozenset({"extra_quiet"}),
     alarm_scope_properties=frozenset({("extraSet", "level")}),

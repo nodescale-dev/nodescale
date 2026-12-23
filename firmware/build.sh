@@ -6,7 +6,7 @@
 # build.sh — build the firmware images
 #
 # Usage:
-#   ./build.sh [project|all] [--clean] [--flash] [--release]
+#   ./build.sh [project|all] [--clean] [--flash] [--release] [--require-margin]
 #
 # A project is a CMake project the port's toolchain generates. This script
 # lists the framework's (the reference node's images and their dev-kit builds,
@@ -24,6 +24,7 @@
 #   ./build.sh wp2_fg25_app --release   Build optimized release
 #   ./build.sh wp2_mg24_rcp_ot      Build the Thread RCP
 #   ./build.sh wp2_fg25_rcp_wisun   Build the Wi-SUN RCP
+#   ./build.sh wp2_fg25_hat_relay   Build the HAT FG25's relay to its MG24
 #   ./build.sh dk_fg25_app          Build wp2_fg25_app for the xG25 dev kit (BRD4270B)
 #   ./build.sh dk_mg24_app          Build a Thread envsensor node for the xG24 dev kit (BRD2606A)
 #   ./build.sh wp2_fg25_boot_app --clean   Clean then build
@@ -47,17 +48,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # and bootloader images, and its applications on the two chips' dev kits. Their
 # projects are in ports/<board>/, beside this folder.
 FRAMEWORK_PROJECT_NAMES=(wp2_mg24_rcp_ot wp2_fg25_app wp2_mg24_app wp2_fg25_boot_app wp2_mg24_boot_app
-                    wp2_fg25_rcp_wisun wp2_fg25_boot_rcp wp2_mg24_boot_rcp
+                    wp2_fg25_rcp_wisun wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_hat_relay
                     dk_fg25_app dk_mg24_app)
 # Bootloaders first, then the applications.
 FRAMEWORK_BUILD_ORDER=(wp2_mg24_rcp_ot wp2_fg25_boot_app wp2_mg24_boot_app wp2_fg25_app wp2_mg24_app
-                  wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_rcp_wisun
+                  wp2_fg25_boot_rcp wp2_mg24_boot_rcp wp2_fg25_rcp_wisun wp2_fg25_hat_relay
                   dk_fg25_app dk_mg24_app)
 
 framework_project_dir() {
     case "$1" in
         wp2_mg24_rcp_ot)    echo "../ports/wp2/wp2_mg24_rcp_ot/wp2_mg24_rcp_ot_cmake" ;;
         wp2_fg25_rcp_wisun) echo "../ports/wp2/wp2_fg25_rcp_wisun/wp2_fg25_rcp_wisun_cmake" ;;
+        wp2_fg25_hat_relay) echo "../ports/wp2/wp2_fg25_hat_relay/wp2_fg25_hat_relay_cmake" ;;
         wp2_fg25_app)      echo "../ports/wp2/wp2_fg25_app/wp2_fg25_app_cmake" ;;
         wp2_mg24_app)      echo "../ports/wp2/wp2_mg24_app/wp2_mg24_app_cmake" ;;
         wp2_fg25_boot_app) echo "../ports/wp2/wp2_fg25_boot_app/wp2_fg25_boot_app_cmake" ;;
@@ -80,7 +82,7 @@ framework_bootloader_dir() {
 }
 framework_device_part() {
     case "$1" in
-        wp2_fg25_app|wp2_fg25_boot_app|wp2_fg25_rcp_wisun|wp2_fg25_boot_rcp)
+        wp2_fg25_app|wp2_fg25_boot_app|wp2_fg25_rcp_wisun|wp2_fg25_boot_rcp|wp2_fg25_hat_relay)
                      echo "EFR32FG25A221F1920IM56" ;;
         wp2_mg24_rcp_ot|wp2_mg24_app|wp2_mg24_boot_app|wp2_mg24_boot_rcp)
                      echo "EFR32MG24A010F1024IM40" ;;
@@ -207,13 +209,13 @@ resolve_slt_tools() {
             && [[ -n "$slt_gcc" ]] && export ARM_GCC_DIR="$slt_gcc"
     fi
 
-    # cmake, ninja, commander: prepend slt install dirs to PATH if tool not already present
-    # slt where returns the install root; binary may be in root or bin/ depending on package
+    # cmake, ninja, commander: the pinned slt install's folder goes ahead on PATH
+    # when the tool is not already there.
     for tool in cmake ninja commander; do
         if ! command -v "$tool" &>/dev/null; then
-            local slt_path
-            slt_path=$(slt where "$tool/$(sdk_pin "$tool")" 2>/dev/null) || continue
-            export PATH="$slt_path/bin:$slt_path:$PATH"
+            local tool_dir
+            tool_dir=$(sdk_tool_dir "$tool") || continue
+            export PATH="$tool_dir:$PATH"
         fi
     done
 }
@@ -545,7 +547,8 @@ report_size() {
 # (objdump's load addresses), prints it, and fails the build when a project
 # with a stated margin has less left than that.
 #
-# FLASH_MARGIN_MIN overrides a project's margin, in bytes (0: never fail).
+# FLASH_MARGIN_MIN overrides a project's margin, in bytes as decimal digits (0:
+# never fail).
 flash_margin_min() {
     case "$1" in
         wp2_fg25_app) echo 2048 ;;   # the debug core runs closest to full
@@ -553,34 +556,110 @@ flash_margin_min() {
     esac
 }
 
+# --require-margin (CI's debug build): the build fails unless the check measured
+# the image and held the project's own margin, so a project with none, a lower
+# FLASH_MARGIN_MIN (0 included) or a build that never reached the check cannot
+# pass.
+require_margin=false
+margin_held=false
+
+# flash_margin_to_hold <project>: prints the margin the check holds, in bytes:
+# FLASH_MARGIN_MIN when set, else the project's own. FLASH_MARGIN_MIN is decimal
+# digits or the build fails, so every reader of it reads the same number. With
+# --require-margin, a project with no margin, or a FLASH_MARGIN_MIN below its
+# own, fails.
+flash_margin_to_hold() {
+    local name="$1" own min
+    own=$(flash_margin_min "$name")
+    min=$own
+    if [[ -n "${FLASH_MARGIN_MIN:-}" ]]; then
+        # Each digit named: in some locales the range [0-9] takes other digits too.
+        if [[ ! "$FLASH_MARGIN_MIN" =~ ^[0123456789]{1,9}$ ]]; then
+            err "$name: FLASH_MARGIN_MIN is a number of bytes in decimal digits, not '$FLASH_MARGIN_MIN'"
+            return 1
+        fi
+        min=$((10#$FLASH_MARGIN_MIN))
+    fi
+    if [[ "$require_margin" == "true" ]]; then
+        if (( own == 0 )); then
+            err "$name: --require-margin, but the project holds no flash margin (flash_margin_min; firmware/AGENTS.md, \"Flash margin\")"
+            return 1
+        fi
+        if (( min < own )); then
+            err "$name: --require-margin, but FLASH_MARGIN_MIN=$min is below the project's margin of $own bytes"
+            return 1
+        fi
+    fi
+    echo "$min"
+}
+
+# With a margin to hold, a figure that cannot be measured fails the build, so a
+# toolchain or linker script change cannot turn the check off unnoticed.
 check_flash_margin() {
     local name="$1" out_file="$2" map_file="$3"
     local objdump="${ARM_GCC_DIR:-}/bin/arm-none-eabi-objdump"
-    [[ -f "$out_file" && -f "$map_file" && -x "$objdump" ]] || return 0
-    local region
-    region=$(awk '/^Memory Configuration/ { m = 1 } m && $1 == "FLASH" { print $2, $3; exit }' "$map_file")
-    [[ -n "$region" ]] || return 0
-    local origin length
-    read -r origin length <<<"$region"
-    local min="${FLASH_MARGIN_MIN:-$(flash_margin_min "$name")}"
-    # objdump -h: "Idx Name Size VMA LMA ...", flags on the line after.
-    "$objdump" -h "$out_file" | awk -v origin=$((origin)) -v length_=$((length)) -v min="$min" '
-        function hex(s,   i, c, v) { v = 0; s = tolower(s)
-            for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)) - 1; v = v * 16 + c }
-            return v }
-        $1 ~ /^[0-9]+$/ && NF >= 7 { size = hex($3); lma = hex($5); getline flags
-            if (flags ~ /LOAD/ && size > 0 && lma >= origin && lma < origin + length_ && lma + size > end) end = lma + size }
-        END {
-            if (!end) exit 0
-            used = end - origin; left = length_ - used
-            printf "  %-40s flash %7d of %d, %d left", "flash region (all loaded):", used, length_, left
-            if (min > 0) printf " (margin %d)", min
-            printf "\n"
-            if (min > 0 && left < min) exit 1
-        }' || {
-        err "$name: under ${min} bytes of flash left (firmware/CLAUDE.md, \"Flash margin\"); FLASH_MARGIN_MIN=0 to build anyway"
+    local min
+    min=$(flash_margin_to_hold "$name") || return 1
+    local unmeasured="" region="" headers="" origin="" length=""
+    if [[ ! -x "$objdump" ]]; then
+        unmeasured="no objdump at $objdump"
+    elif [[ ! -f "$out_file" ]]; then
+        unmeasured="no $out_file"
+    elif [[ ! -f "$map_file" ]]; then
+        unmeasured="no $map_file"
+    elif ! region=$(awk '/^Memory Configuration/ { m = 1 } m && $1 == "FLASH" { print $2, $3; exit }' "$map_file") \
+            || [[ -z "$region" ]]; then
+        unmeasured="no FLASH region in the map's Memory Configuration"
+    elif ! read -r origin length <<<"$region" \
+            || [[ ! "$origin" =~ ^0x[0-9a-fA-F]+$ || ! "$length" =~ ^0x[0-9a-fA-F]+$ ]]; then
+        unmeasured="the map's FLASH region is not an origin and length in hex: $region"
+    elif ! headers=$("$objdump" -h "$out_file"); then
+        unmeasured="objdump could not read $out_file"
+    fi
+    local status=0
+    if [[ -z "$unmeasured" ]]; then
+        # objdump -h: "Idx Name Size VMA LMA ...", flags on the line after.
+        awk -v origin=$((origin)) -v length_=$((length)) -v min="$min" '
+            function hex(s,   i, c, v) { v = 0; s = tolower(s)
+                for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)) - 1; v = v * 16 + c }
+                return v }
+            $1 ~ /^[0-9]+$/ && NF >= 7 { size = hex($3); lma = hex($5); getline flags
+                if (flags ~ /LOAD/ && size > 0 && lma >= origin && lma < origin + length_ && lma + size > end) end = lma + size }
+            END {
+                if (!end) exit 3
+                used = end - origin; left = length_ - used
+                printf "  %-40s flash %7d of %d, %d left", "flash region (all loaded):", used, length_, left
+                if (min > 0) printf " (margin %d)", min
+                printf "\n"
+                if (min > 0 && left < min) exit 1
+            }' <<<"$headers" || status=$?
+        case $status in
+            0|1) ;;
+            3) unmeasured="no loaded section in the FLASH region" ;;
+            *) unmeasured="awk could not read objdump's section list" ;;
+        esac
+    fi
+    # The way past the check, except under --require-margin, which refuses it.
+    local anyway="; FLASH_MARGIN_MIN=0 to build anyway"
+    [[ "$require_margin" == "true" ]] && anyway=""
+    if [[ -n "$unmeasured" ]]; then
+        (( min > 0 )) || return 0
+        err "$name: flash margin not measured: $unmeasured (firmware/AGENTS.md, \"Flash margin\")$anyway"
         return 1
-    }
+    fi
+    if (( status != 0 )); then
+        err "$name: under ${min} bytes of flash left (firmware/AGENTS.md, \"Flash margin\")$anyway"
+        return 1
+    fi
+    (( min > 0 )) && margin_held=true
+    return 0
+}
+
+# With --require-margin, a build whose margin check never held a margin fails.
+margin_required_held() {
+    [[ "$require_margin" != "true" || "$margin_held" == "true" ]] && return 0
+    err "$1: --require-margin, but the flash margin was never measured and held"
+    return 1
 }
 
 # ── GBL generation (release builds of the main SoC and coprocessor applications)
@@ -789,6 +868,7 @@ main() {
             --flash) do_flash=true ;;
             --compile-commands) do_compile_commands=true ;;
             --release) build_preset="release" ;;
+            --require-margin) require_margin=true ;;
             --variant)
                 ((++i))
                 if [[ $i -ge ${#args[@]} ]]; then
@@ -798,7 +878,7 @@ main() {
                 ;;
             --variant=*) variant="${arg#--variant=}" ;;
             --help|-h)
-                echo "Usage: $0 [project|all] [--clean] [--flash] [--release] [--variant <name>]"
+                echo "Usage: $0 [project|all] [--clean] [--flash] [--release] [--variant <name>] [--require-margin]"
                 echo ""
                 echo "Projects: ${PROJECT_NAMES[*]}"
                 echo "  all — build all projects"
@@ -807,6 +887,9 @@ main() {
                 echo "  --clean            Remove build directory before building"
                 echo "  --flash            Flash after building (requires Commander + J-Link)"
                 echo "  --release          Build with -Os, LTO, no debug symbols (default: debug)"
+                echo "  --require-margin   Fail unless the project's flash margin was measured and"
+                echo "                     held (one project with a margin; FLASH_MARGIN_MIN may raise"
+                echo "                     it, never lower it)"
                 echo "  --variant <name>   Build a non-default variant (e.g. batdrain). Debug only,"
                 echo "                     uses configure preset 'project-<name>' and build preset"
                 echo "                     'debug-<name>'. Output goes to build-<name>/debug/."
@@ -833,13 +916,18 @@ main() {
     fi
 
     if [[ -z "$target" ]]; then
-        echo "Usage: $0 [project|all] [--clean] [--flash] [--release]"
+        echo "Usage: $0 [project|all] [--clean] [--flash] [--release] [--variant <name>] [--require-margin]"
         echo "Projects: ${PROJECT_NAMES[*]}"
         exit 1
     fi
 
     if [[ "$do_compile_commands" == "true" && "$target" != "all" ]]; then
         err "--compile-commands can only be used with 'all'"
+        exit 1
+    fi
+
+    if [[ "$require_margin" == "true" && "$target" == "all" ]]; then
+        err "--require-margin takes one project, not 'all'"
         exit 1
     fi
 
@@ -854,6 +942,8 @@ main() {
             err "Project $target is not in this tree: firmware/$missing/ is absent."
             exit 1
         fi
+        # The margin to hold is settled before the build, so a wrong one fails at once.
+        flash_margin_to_hold "$target" >/dev/null || exit 1
     fi
 
     check_prerequisites
@@ -886,13 +976,15 @@ main() {
             fi
         done
     else
-        if build_project "$target" "$do_clean" "$build_preset" "$do_compile_commands" "$variant"; then
+        if ! build_project "$target" "$do_clean" "$build_preset" "$do_compile_commands" "$variant"; then
+            ((++failed))
+        elif ! margin_required_held "$target"; then
+            ((++failed))
+        else
             ((++built))
             if [[ "$do_flash" == "true" ]]; then
                 flash_project "$target" "$build_preset" "$variant"
             fi
-        else
-            ((++failed))
         fi
     fi
 
@@ -915,4 +1007,7 @@ main() {
     fi
 }
 
-main "$@"
+# Sourced (tools/flash_margin.test.sh), it only defines its functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

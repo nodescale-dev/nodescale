@@ -6,7 +6,7 @@
 # lists its own files and settings, then calls
 #
 #   nodescale_core(<target> SETS <set,set,...> [OPTIONAL_SETS <set,set,...>]
-#                  NETS <mesh>... [VM] [INCLUDE_BEFORE])
+#                  NETS <mesh>... [VM] [INCLUDE_BEFORE] [ONECHIP])
 #
 # after add_executable(<target> ...) and before linking it to the generated
 # project's library (the `slc` target). It adds:
@@ -28,8 +28,13 @@
 #   and for Wi-SUN the release-only `rf` test and the event task's settings;
 # - VM: the MicroPython VM and what the core runs it with (the application
 #   supervisor and area, bundles, the port, `sys`, the VM's own sources);
+# - ONECHIP, for a board with no coprocessor: the coprocessor link, its RPC,
+#   its firmware update and BLE through it are left out, node/coproc_none.c
+#   answers for them as a link that is never up, and Thread runs on the chip
+#   itself (ports/thread/node/net_thread_ot.c) instead of through the link;
 # - debug builds at -Os for what is not stepped through (QCBOR, the portable
-#   OTA modules, the generated data model, the generated project's output, the SDK, MicroPython),
+#   OTA modules, the shared core's and the node's own C, the generated
+#   data model, the generated project's output, the SDK, MicroPython),
 #   so the debug image fits (TheoryOfOps.md 6.1);
 # - the checkout's path mapped out of assert() strings.
 #
@@ -41,7 +46,7 @@ include_guard(GLOBAL)
 get_filename_component(_nodescale_core_fw ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 
 macro(nodescale_core _nc_target)
-    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE" "SETS;OPTIONAL_SETS" "NETS" ${ARGN})
+    cmake_parse_arguments(_nc "VM;INCLUDE_BEFORE;ONECHIP" "SETS;OPTIONAL_SETS" "NETS" ${ARGN})
     if(NOT _nc_SETS)
         message(FATAL_ERROR "nodescale_core(${_nc_target}): SETS names no data-model set")
     endif()
@@ -124,12 +129,13 @@ macro(nodescale_core _nc_target)
         ${_node}/cli.c
         ${_node}/dm_core.c
         ${_node}/net_core.c
-        ${_node}/ble_core.c
+        ${_node}/nv_text.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_node}/ble_core.c>
         # Firmware updates: the image slot's owner, the goals, the coprocessor's
         # DFU and the multicast receiver
         ${_node}/fw_slot.c
         ${_node}/ota_mgr.c
-        ${_node}/coproc_dfu.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_node}/coproc_dfu.c>
         ${_fw}/core/ota/mfota_rx.c
         ${_fw}/core/ota/mfota_asm.c
         ${_fw}/core/ota/crc32.c
@@ -141,13 +147,15 @@ macro(nodescale_core _nc_target)
         ${_fw}/core/rpc_frame.c
         ${_fw}/net/net_port_select.c
         # The coprocessor link (core/coproc_link) and its RPC (core/uart_rpc)
-        ${_fw}/core/coproc_link/coproc_link.c
-        ${_fw}/core/coproc_link/coproc_link_client.c
-        ${_fw}/core/uart_rpc/cobs.c
-        ${_fw}/core/uart_rpc/crc16.c
-        ${_fw}/core/uart_rpc/uart_receiver.c
-        ${_fw}/core/uart_rpc/uart_rpc.c
-        ${_fw}/core/uart_rpc/uart_sender.c
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/coproc_link/coproc_link.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/coproc_link/coproc_link_client.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/cobs.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/crc16.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_receiver.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_rpc.c>
+        $<$<NOT:$<BOOL:${_nc_ONECHIP}>>:${_fw}/core/uart_rpc/uart_sender.c>
+        # A board with no coprocessor: the link is never up (coproc_none.c)
+        $<$<BOOL:${_nc_ONECHIP}>:${_node}/coproc_none.c>
         # The data model: the engine, its compiled-in sets, NV
         ${_fw}/core/data_model.c
         ${_fw}/core/dm_schema.c
@@ -178,9 +186,17 @@ macro(nodescale_core _nc_target)
 
     if("thread" IN_LIST _nc_NETS)
         target_sources(${_nc_target} PRIVATE
-            ${_ports}/thread/node/net_thread_link.c
+            # Thread through the coprocessor link, or on this chip itself
+            $<IF:$<BOOL:${_nc_ONECHIP}>,${_ports}/thread/node/net_thread_ot.c,${_ports}/thread/node/net_thread_link.c>
+            $<$<BOOL:${_nc_ONECHIP}>:${_ports}/thread/node/thread_radio_ot.c>
             ${_ports}/thread/node/net_thread_mesh.c
         )
+        # NET_THREAD_ON_CHIP leaves `ot` out of net_thread_mesh.c, its one
+        # reader. A source property, for the reason NET_WISUN_RF_TEST is one.
+        if(_nc_ONECHIP)
+            set_property(SOURCE ${_ports}/thread/node/net_thread_mesh.c APPEND PROPERTY COMPILE_DEFINITIONS
+                NET_THREAD_ON_CHIP=1)
+        endif()
     endif()
     if("wisun" IN_LIST _nc_NETS)
         set(_nc_sdk_copy ${CMAKE_CURRENT_LIST_DIR}/../${COPIED_SDK_PATH})
@@ -191,8 +207,8 @@ macro(nodescale_core _nc_target)
             # The `rf` command, a check of the sub-GHz radio
             # (ports/wisun/node/net_wisun_rf.c on the SDK's RF test plugin, the
             # wisun_rf_test component, added here so it needs no regenerate),
-            # is in release builds only: the debug core has no flash to spare
-            # for it (about 7.8 KB). For `rf`, build release.
+            # is in release builds only: a debug core keeps the flash it takes
+            # (about 7.8 KB) for node code. For `rf`, build release.
             $<$<CONFIG:release>:${_ports}/wisun/node/net_wisun_rf.c>
             $<$<CONFIG:release>:${_nc_sdk_copy}/wisun/plugin/sl_wisun_rf_test.c>
             $<$<CONFIG:release>:${_nc_sdk_copy}/wisun/plugin/sl_wisun_rf_test_tools.c>
@@ -243,6 +259,15 @@ macro(nodescale_core _nc_target)
             ${_fw}/core/ota/bundle_sig.c
             ${_node}/site_key.c
             ${_fw}/core/ota/sha256.c
+            # A bundle in transit or as a delta, expanded in the slot
+            # (bundle_z.c), and a core rebuilt from its delta (core_z.c, with
+            # the core's LZMA encoder), through the LZMA SDK's decoder, which
+            # the vendor SDK's bootloader carries
+            ${_node}/bundle_z.c
+            ${_node}/core_z.c
+            ${_fw}/core/ota/core_delta.c
+            ${_fw}/core/ota/lzma_enc.c
+            ${SISDK_DIR}/bootloader/platform/bootloader/parser/compression/lzma/LzmaDec.c
             # machine.ADC (mp/machine_adc_port.c)
             ${SISDK_DIR}/platform_core/platform/emlib/src/em_iadc.c
             # machine.Counter (mp/machine_counter.c)
@@ -251,22 +276,49 @@ macro(nodescale_core _nc_target)
         list(APPEND _nc_sdk_extra
             ${SISDK_DIR}/platform_core/platform/emlib/src/em_iadc.c
             ${SISDK_DIR}/platform_core/platform/emlib/src/em_pcnt.c
+            ${SISDK_DIR}/bootloader/platform/bootloader/parser/compression/lzma/LzmaDec.c
         )
+        set(_nc_lzma_dir ${SISDK_DIR}/bootloader/platform/bootloader/parser/compression/lzma)
+        set_property(SOURCE ${_node}/bundle_z.c ${_node}/core_z.c APPEND PROPERTY INCLUDE_DIRECTORIES ${_nc_lzma_dir})
+        # A debug image leaves out the rebuild of a core from its delta (core_z.h),
+        # for its flash: it fetches each core whole. -DNODESCALE_DEBUG_CORE_DELTA=ON builds the
+        # rebuild into a debug image too, for one that drops something else.
+        option(NODESCALE_DEBUG_CORE_DELTA "Build the core-delta rebuild into a debug image" OFF)
+        if(NOT NODESCALE_DEBUG_CORE_DELTA)
+            set_property(SOURCE ${_node}/core_z.c ${_node}/fw_slot.c APPEND PROPERTY COMPILE_DEFINITIONS
+                "$<$<CONFIG:debug>:NODESCALE_CORE_DELTA=0>")
+        endif()
+        # The decoder in its smaller form (rolled loops, a little slower).
+        set_property(SOURCE ${_nc_lzma_dir}/LzmaDec.c APPEND PROPERTY COMPILE_DEFINITIONS _LZMA_SIZE_OPT)
         nodescale_core_vm_(${_nc_target})
     endif()
 
     # Debug builds at -Os for what a debugger is not wanted in, so the debug
-    # image fits its region (TheoryOfOps.md 6.1); the core's own C stays
-    # at -Og. The SDK's sources (the generated target's and the drivers above),
-    # QCBOR (vendored; its decoder is the core's largest object at -Og), the
-    # portable OTA modules (each stepped through on the host, under its test
-    # in core/tests), the generated project sources and the generated data model.
+    # image fits its region (TheoryOfOps.md 6.1). The SDK's sources (the
+    # generated target's and the drivers above), QCBOR (vendored; its decoder
+    # is the core's largest object at -Og), the portable OTA modules (each
+    # stepped through on the host, under its test in core/tests), the
+    # generated project sources and data model, the shared core's own C (the
+    # data model, the gateway protocol, the coprocessor link and its RPC), the
+    # node's own C (the header port's port_core.c among it, stepped through on
+    # the host under core/tests/test_port_core.c), the runtime's services
+    # (the RTOS setup, LEDs, NV, reset and the core port's lock) and network
+    # port selection. The VM's port is below. What stays at -Og is the glue,
+    # where a debugger is most wanted: each mesh's node code (ports/<mesh>/node;
+    # wp2_fg25_app builds both meshes' and all its glue at -Os, in its own
+    # CMakeLists.txt), the runtime's app loop, core port and UART driver, and
+    # the project's target and mesh tables; to step through one of the
+    # others, drop it from this list locally.
     sisdk_sources(_nc_slc_sdk_src slc)
     file(GLOB _nc_qcbor_src ${_fw}/core/cbor/src/*.c)
     file(GLOB _nc_core_ota_src ${_fw}/core/ota/*.c)
     file(GLOB _nc_autogen_src ${CMAKE_CURRENT_LIST_DIR}/../autogen/*.c)
+    file(GLOB _nc_node_os_src ${_node}/*.c ${_fw}/core/*.c ${_fw}/core/coproc_link/*.c ${_fw}/core/uart_rpc/*.c)
+    set(_nc_runtime_os_src ${_fw}/runtime/app_rtos.c ${_fw}/runtime/led_mgr.c
+        ${_fw}/runtime/nv_mgr.c ${_fw}/runtime/reset.c ${_fw}/runtime/core_port_lock.c
+        ${_fw}/net/net_port_select.c)
     set_property(SOURCE ${_nc_slc_sdk_src} ${_nc_sdk_extra} ${_nc_qcbor_src} ${_nc_core_ota_src}
-        ${_nc_autogen_src} ${_dm_gen}/features.c
+        ${_nc_autogen_src} ${_dm_gen}/features.c ${_nc_node_os_src} ${_nc_runtime_os_src}
         APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
 
     # Keep build paths out of assert() strings, so the image's size does not
@@ -367,22 +419,27 @@ macro(nodescale_core_vm_ _nc_target)
         "FFCONF_H=\"${MICROPY_OOFATFS_DIR}/ffconf.h\""
     )
     # The interpreter's hot paths, as py/py.mk's CSUPEROPT does for Make ports
-    # (TheoryOfOps.md 8.4 rule 7).
-    set_property(SOURCE ${MICROPY_PY_DIR}/gc.c ${MICROPY_PY_DIR}/vm.c
-        APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    # (TheoryOfOps.md 8.4 rule 7): vm.c at -O3 in every build, gc.c in a
+    # release build, and at -Os in a debug build, where the flash is the tighter.
+    set_property(SOURCE ${MICROPY_PY_DIR}/vm.c APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    set_property(SOURCE ${MICROPY_PY_DIR}/gc.c APPEND PROPERTY COMPILE_OPTIONS "$<IF:$<CONFIG:debug>,-Os,-O3>")
     # The rest of the interpreter, its extension modules and its vendored
     # libraries at -Os in a debug build too: with MicroPython's own C at -Og
     # the debug image does not fit the core's region (6.1).
     set(_nc_mp_py_os ${MICROPY_SOURCE_PY} ${MICROPY_SOURCE_EXTMOD} ${MICROPY_SOURCE_LIB})
     list(REMOVE_ITEM _nc_mp_py_os ${MICROPY_PY_DIR}/gc.c ${MICROPY_PY_DIR}/vm.c)
     set_property(SOURCE ${_nc_mp_py_os} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
+    # MicroPython's own asserts are left out of a debug build, as they are of a
+    # release one, for their flash (6.1). The port's and the core's stay. To
+    # chase a fault inside the interpreter, drop this line locally.
+    set_property(SOURCE ${MICROPY_SOURCE_PY} ${MICROPY_SOURCE_EXTMOD} ${MICROPY_SOURCE_LIB}
+        APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:debug>:NDEBUG>")
     # MicroPython is not written to the SDK's -Wextra.
     set_property(SOURCE ${MICROPY_SOURCE_PY} ${MICROPY_SOURCE_EXTMOD} ${MICROPY_SOURCE_LIB}
         APPEND PROPERTY COMPILE_OPTIONS -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-shadow)
     # The VM's port (firmware/node/mp) at -Os in a debug build too: with it at
-    # -Og the debug image outgrows the flash region. The core's own C beside
-    # it stays at -Og; to step through a native module, drop it from this list
-    # locally.
+    # -Og the debug image outgrows the flash region. To step through a native
+    # module, drop it from this list locally.
     file(GLOB _nc_mp_port_src ${MICROPY_PORT_DIR}/*.c)
     set_property(SOURCE ${_nc_mp_port_src} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
     # The frozen modules' generated tables (mkrules.cmake's frozen_content.c).

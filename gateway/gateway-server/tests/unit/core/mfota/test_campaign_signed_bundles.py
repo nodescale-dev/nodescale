@@ -1,12 +1,16 @@
 # SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""A bundle campaign sends the signed form a node fetches by TFTP, so a secure node installs it.
+"""A bundle campaign sends the form a node fetches by TFTP: signed, in transit, or as uploaded.
 
 The upload writes ``<app>-<version>.sfpk``, the bundle signed by the site key, beside the
 ``.fpk``. A secure node refuses an unsigned bundle at install whichever way it arrived, so the
 campaign sends the ``.sfpk`` when there is one, and a gateway that holds a site key refuses to
 send a bundle it has no signed form of.
+
+The bundle, signed or not, crosses in transit (its ``.fpz``, target 5) when every enrolled node's
+core expands it and the library's ``.fpz`` was made from the form sent, and whole (target 3)
+otherwise.
 """
 
 from __future__ import annotations
@@ -27,8 +31,9 @@ from src.core.devices.node_domain import NodeRegistry
 from src.core.devices.records import NodeConfig
 from src.core.firmware.constants import BUNDLE_SIG_P256
 from src.core.firmware.rules.bundle_rules import parse_bundle, sign_bundle
+from src.core.firmware.rules.bundle_transit import compress_bundle
 from src.core.mfota.entities import Campaign, CampaignStatus, MulticastMesh, PauseReason
-from src.core.mfota.rules.fragments import HDR_LEN, KIND_DATA, parse_header
+from src.core.mfota.rules.fragments import HDR_LEN, KIND_DATA, TARGET_APP, TARGET_APP_TRANSIT, parse_header
 from src.core.mfota.use_cases import campaign_service as svc_module
 from src.core.mfota.use_cases.campaign_service import CampaignError, MfotaCampaignService
 from src.core.shared.clock import TestClock, reset_clock, set_clock
@@ -195,18 +200,25 @@ def _start(service: MfotaCampaignService) -> Campaign:
     )  # fmt: skip
 
 
-async def _sent_image(p: SimpleNamespace) -> bytes:
-    """Run the sender until its idle guard pauses it, and put the image back together from its data fragments."""
+async def _sent(p: SimpleNamespace) -> tuple[bytes, set[int]]:
+    """Run the sender until its idle guard pauses it; the image put back together from its data
+    fragments, and the header targets it went out under."""
     while p.spawner.coros:
         await asyncio.wait_for(p.spawner.coros.pop(0), timeout=5)
     frags: dict[int, bytes] = {}
+    targets: set[int] = set()
     size = 0
     for datagram in p.transport.sent:
         header = parse_header(datagram)
+        targets.add(header.target)
         if header.kind == KIND_DATA:
             frags[header.index] = datagram[HDR_LEN:]
             size = header.image_size
-    return b"".join(frags[i] for i in sorted(frags))[:size]
+    return b"".join(frags[i] for i in sorted(frags))[:size], targets
+
+
+async def _sent_image(p: SimpleNamespace) -> bytes:
+    return (await _sent(p))[0]
 
 
 async def test_a_bundle_goes_out_as_the_signed_form_the_upload_wrote(parts: SimpleNamespace, key: Any) -> None:
@@ -294,3 +306,104 @@ def test_a_signed_bundle_campaign_cannot_enroll_a_core_that_cannot_read_one(part
     _upload(parts, None)
     items = {c.node_id: c for c in _service(parts).candidates("app", BUNDLE).items}
     assert items["node-1"].selectable
+
+
+# A bundle whose transit file is worth sending: bytecode-like bytes that compress well.
+_COMPRESSIBLE = b"FPK1" + b"sensor value report mesh " * 200
+
+
+def _upload_with_transit(p: SimpleNamespace, cores: tuple[float, float] = (1.7, 1.7)) -> bytes:
+    """The library as the gateway keeps an unsigned bundle: the .fpk and its .fpz; the nodes run ``cores``."""
+    p.library.fpk.write_bytes(_COMPRESSIBLE)
+    p.library.sfpk.unlink(missing_ok=True)
+    fpz = compress_bundle(_COMPRESSIBLE)
+    assert fpz is not None
+    p.library.fpk.with_suffix(".fpz").write_bytes(fpz)
+    for i, core in enumerate(cores, start=1):
+        p.registry.get(f"MAC-{i}").merge_feature_data(NODE_SET, {"fwMainCur": core})
+    return fpz
+
+
+def _start_both(service: MfotaCampaignService) -> Campaign:
+    return service.start_campaign(
+        campaign_id="c-1", processor="app", version=BUNDLE, node_ids=["node-1", "node-2"], rate_pps=4.0,
+        frag_size=FRAG, parity=False, created_by="op",
+    )  # fmt: skip
+
+
+async def test_a_bundle_goes_in_transit_when_every_core_expands_it(parts: SimpleNamespace) -> None:
+    fpz = _upload_with_transit(parts)
+    _start_both(_service(parts))
+    sent, targets = await _sent(parts)
+    assert (sent, targets) == (fpz, {TARGET_APP_TRANSIT})
+    assert len(fpz) < len(_COMPRESSIBLE)
+
+
+async def test_one_core_that_does_not_expand_it_gets_the_bundle_whole(parts: SimpleNamespace) -> None:
+    _upload_with_transit(parts, cores=(1.7, 1.6))
+    _start_both(_service(parts))
+    assert await _sent(parts) == (_COMPRESSIBLE, {TARGET_APP})
+
+
+async def test_with_no_transit_file_the_bundle_goes_whole(parts: SimpleNamespace) -> None:
+    _upload_with_transit(parts)
+    parts.library.fpk.with_suffix(".fpz").unlink()
+    _start_both(_service(parts))
+    assert await _sent(parts) == (_COMPRESSIBLE, {TARGET_APP})
+
+
+async def test_a_transit_file_left_from_another_build_is_never_sent(parts: SimpleNamespace) -> None:
+    _upload_with_transit(parts)
+    rebuilt = _COMPRESSIBLE + b"rebuilt"
+    parts.library.fpk.write_bytes(rebuilt)  # uploaded again; its .fpz not yet made
+    _start_both(_service(parts))
+    assert await _sent(parts) == (rebuilt, {TARGET_APP})
+
+
+async def test_a_transit_file_of_the_unsigned_form_is_never_sent_for_a_signed_bundle(
+    parts: SimpleNamespace, key: Any
+) -> None:
+    _upload_with_transit(parts)
+    sfpk = _upload(parts, key)  # a real bundle, signed, over the compressible stand-in
+    _start_both(_service(parts, signs_bundles=True))
+    assert await _sent(parts) == (sfpk, {TARGET_APP})
+
+
+def _upload_signed_with_transit(p: SimpleNamespace, key: Any, cores: tuple[float, float]) -> tuple[bytes, bytes]:
+    """The library as a gateway that signs keeps a bundle: the .fpk, its .sfpk, and the .fpz made
+    from the .sfpk; the nodes run ``cores``."""
+    fpk = make_bundle(files={"main.py": b"import nodescale\n" + b"nodescale.sys.ready()\n" * 400})
+    p.library.fpk.write_bytes(fpk)
+    sfpk = sign_bundle(fpk, partial(signing.sign_digest, key))
+    p.library.sfpk.write_bytes(sfpk)
+    fpz = compress_bundle(sfpk)
+    assert fpz is not None
+    p.library.fpk.with_suffix(".fpz").write_bytes(fpz)
+    for i, core in enumerate(cores, start=1):
+        p.registry.get(f"MAC-{i}").merge_feature_data(NODE_SET, {"fwMainCur": core})
+    return sfpk, fpz
+
+
+async def test_the_signed_form_goes_in_transit_when_every_core_expands_it(parts: SimpleNamespace, key: Any) -> None:
+    _, fpz = _upload_signed_with_transit(parts, key, (1.7, 1.7))
+    _start_both(_service(parts, signs_bundles=True))
+    assert await _sent(parts) == (fpz, {TARGET_APP_TRANSIT})
+
+
+async def test_the_signed_form_goes_whole_to_a_core_that_does_not_expand_it(parts: SimpleNamespace, key: Any) -> None:
+    sfpk, _ = _upload_signed_with_transit(parts, key, (1.7, 1.6))
+    _start_both(_service(parts, signs_bundles=True))
+    assert await _sent(parts) == (sfpk, {TARGET_APP})
+
+
+async def test_a_campaign_in_transit_resumes_in_transit_after_a_restart(parts: SimpleNamespace) -> None:
+    fpz = _upload_with_transit(parts)
+    _start_both(_service(parts))
+    await _sent(parts)  # one pass, then the idle guard pauses it
+    parts.transport.sent.clear()
+    restarted = _service(parts)
+    c = restarted.campaign()
+    assert c is not None
+    assert c.status == CampaignStatus.PAUSED
+    restarted.resume()
+    assert await _sent(parts) == (fpz, {TARGET_APP_TRANSIT})

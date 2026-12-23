@@ -1,8 +1,8 @@
 {
   "name": "envsensor",
   "version": "0.1.0",
-  "api": 18,
+  "api": 21,
   "pack": "demo",
   "networks": ["wisun", "thread"],
-  "lib": ["sht4x.py", "tags.py", "tagsel.py"]
+  "lib": ["sht4x.py", "tags.py", "tagsel.py", "blesens.py", "blesensel.py", "bthome.py"]
 }

@@ -13,9 +13,13 @@
  *   then     the signature, when the header names one (S bytes; none: S = 0)
  *
  * so the hash sits at N - 32 - S. A gateway that signs serves the signed form as
- * <app>-<version>.sfpk beside the original .fpk, and a core that reads
- * signatures asks for the .sfpk first, then the .fpk if the gateway has none;
- * an older core, which refuses a signed bundle, only ever asks for the .fpk. The signature signs the hash, and the hash
+ * <app>-<version>.sfpk beside the original .fpk, and makes the delta and the
+ * transit file below from that signed form. A core that reads them asks for
+ * the delta, then the transit file, then the .sfpk, then the .fpk (a secure
+ * build never asks for the .fpk, which it would refuse); a core
+ * that reads signatures but neither asks for the .sfpk first, then the .fpk
+ * if the gateway has none; an older core, which refuses a signed bundle, only
+ * ever asks for the .fpk. The signature signs the hash, and the hash
  * covers the header, so the scheme the header names is signed too: stripping
  * the signature changes the header, the hash and the bundle's identity.
  *
@@ -80,6 +84,8 @@ extern "C" {
 #define BUNDLE_SIG_LEN      64         /* its length after the hash */
 #define BUNDLE_EXT          "fpk"      /* <app>-<version>.fpk: the bundle as built */
 #define BUNDLE_SIGNED_EXT   "sfpk"     /* <app>-<version>.sfpk: the form a gateway signed */
+#define BUNDLE_Z_EXT        "fpz"      /* <app>-<version>.fpz: the bundle in transit, below */
+#define BUNDLE_DELTA_EXT    "fpd"      /* <app>-<version>.<hash>.fpd: the bundle as a delta, below */
 #define BUNDLE_HEADER_MAX   4096       /* 64 paths of 47 characters, and the rest */
 #define BUNDLE_MAX_FILES    64
 #define BUNDLE_APP_MAX      24         /* with the NUL */
@@ -142,6 +148,90 @@ bundle_err_t bundle_parse(const uint8_t *header, uint32_t header_len, uint32_t s
 bool bundle_path_ok(const char *path);
 
 const char *bundle_err_name(bundle_err_t err);
+
+/* A bundle in transit: <app>-<version>.fpz, the bundle compressed for the
+ * mesh. The gateway writes it beside each .fpk, from the form it serves: the
+ * .sfpk when it signs, else the .fpk. A node expands it into the slot as the
+ * bundle itself before anything reads it, so the bundle's hash, signature,
+ * header, install, trial and rollback are that form's exactly. Nothing in the
+ * transit file is trusted: the stream is expanded within the bounds below,
+ * and the bundle it makes is checked as one fetched whole, its signature
+ * included, before it installs.
+ *
+ *   0   "FPZ1"
+ *   4   method: 1, LZMA (a raw LZMA stream, with or without an end mark)
+ *   5   the LZMA properties byte, (pb * 5 + lp) * 9 + lc; lc + lp at most 3
+ *   6   0, 0
+ *   8   the dictionary's size, 32-bit little-endian, 4 KB to 64 KB
+ *   12  the bundle's size N
+ *   16  the bundle's CRC-32 (crc32.h)
+ *   20  the stream, which expands to exactly N bytes (a node makes the first
+ *       N and reads no further)
+ *
+ * The bounds are the node's memory: the dictionary and the decoder's
+ * probabilities (6 KB to 16 KB as lc + lp goes 0 to 3) are allocated only
+ * while a bundle expands, from the C heap.
+ *
+ * A bundle as a delta: <app>-<version>.<base>.fpd, where <base> is the first
+ * 16 hex digits of the hash of the bundle the node runs (app.hash: the hash
+ * the bundle carries, signed or not, never its signature). It is
+ * a transit file of method 2, whose stream expands to a patch that rebuilds
+ * the bundle from what the node holds of that bundle: the files of the
+ * application's image (app_area.h), in the image's order (each directory's
+ * entries by name), their bytes concatenated, without bundle.json, the
+ * installer's own. Its header is longer:
+ *
+ *   0   "FPZ1"
+ *   4   method: 2, a delta
+ *   5   to 19, as above
+ *   20  the base: the first 8 bytes of its bundle's SHA-256
+ *   28  the base's length, 32-bit little-endian
+ *   32  the stream
+ *
+ * The patch is records until the bundle is whole, each:
+ *
+ *   varint d, then d bytes, each added (mod 256) to the base's byte at the
+ *              base offset, which moves on by d
+ *   varint e, then e bytes of the bundle as they are
+ *   varint z, the base offset's move: z / 2, negative when z is odd
+ *
+ * a varint being 7 bits a byte, least significant first, the top bit set on
+ * all but the last. A patch writer makes at most one record for each byte of
+ * the bundle, plus one, and a record's three varints take at most 15 bytes,
+ * so a patch is at most 16 bytes for each byte of the bundle, plus 16
+ * (BUNDLE_Z_PATCH_MAX): a node refuses a longer one, which bounds the work
+ * an expansion does before any check. The bundle's CRC-32 is checked as it is
+ * made, and then
+ * its SHA-256 as for any bundle, so a base that is not the one the delta was
+ * made from never installs.
+ */
+#define BUNDLE_Z_MAGIC      "FPZ1"
+#define BUNDLE_Z_HEADER_LEN 20
+#define BUNDLE_Z_DELTA_HEADER_LEN 32
+#define BUNDLE_Z_PATCH_MAX(size) (16ull * (size) + 16u)
+#define BUNDLE_Z_LZMA       1
+#define BUNDLE_Z_DELTA      2
+#define BUNDLE_Z_BASE_ID_LEN 8
+#define BUNDLE_Z_DICT_MIN   4096
+#define BUNDLE_Z_DICT_MAX   65536
+#define BUNDLE_Z_LCLP_MAX   3
+
+typedef struct {
+  uint8_t method;
+  uint8_t props;       /* the LZMA properties byte */
+  uint32_t dict;       /* the dictionary's size */
+  uint32_t size;       /* the bundle's */
+  uint32_t crc;        /* the bundle's CRC-32 */
+  uint8_t base_id[BUNDLE_Z_BASE_ID_LEN];   /* a delta's base; else zero */
+  uint32_t base_len;   /* a delta's base's length; else 0 */
+  uint32_t header_len; /* where the stream starts */
+} bundle_z_t;
+
+/** Parse a transit header, @p len bytes from the file's start. False when
+ *  they are not one this node can expand: another magic or method, bounds
+ *  past the ones above, a header longer than @p len, or a bundle too short
+ *  to be one. */
+bool bundle_z_parse(const uint8_t *head, uint32_t len, bundle_z_t *out);
 
 #ifdef __cplusplus
 }

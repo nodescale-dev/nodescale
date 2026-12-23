@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# The tftpd-hpa image copies nothing from its build context, the repository root.
+# The tftpd-hpa image copies only its entrypoint from its build context, the repository root.
 *
+!deploy/tftpd/entrypoint.sh

@@ -4,15 +4,16 @@
 /* nv_budget: how fast an application may write nodescale.nv.
  *
  * NVM3's five pages take about 10,000 erases each. An application writing
- * flat out would wear them out in hours, so every pack's put() and delete()
- * spend from a bucket counted in the flash bytes NVM3 writes (a record's data
- * rounded to words, plus its 8-byte header; a delete's 8), which refills at
- * 900 B an hour up to 8 KB. At a store kept full an erase frees about 3.3 KB,
- * so a node held to it does under 6.6 erases a day: 50,000 erases of the five
- * pages last 20.9 years. A large application at its busiest writes about 184 B an hour
- * (4.9 times under), and a fresh unit's first writes about 128 B. An
- * empty bucket refuses the write (EIO, as a full store does), the refusal
- * spends nothing, and a write NVM3 itself refuses is given back.
+ * flat out would wear them out in hours, so put() and delete() spend from one
+ * bucket for the node, shared by every pack's application, counted in the
+ * flash bytes NVM3 writes (a record's data rounded to words, plus its 8-byte
+ * header; a delete's 8), which refills at 900 B an hour up to 8 KB. At a
+ * store kept full an erase frees about 3.3 KB, so a node held to it does
+ * under 6.6 erases a day: 50,000 erases of the five pages last 20.9 years.
+ * A large application at its busiest writes about 184 B an hour (4.9 times
+ * under), and a fresh unit's first writes about 128 B. An empty bucket
+ * refuses the write (EIO, as a full store does), the refusal spends nothing,
+ * and a write NVM3 itself refuses is given back.
  *
  * The bucket lives in RAM a reset keeps (.noinit, as the log ring), so a
  * crash loop or `app restart` cannot refill it: a reset keeps what was left,

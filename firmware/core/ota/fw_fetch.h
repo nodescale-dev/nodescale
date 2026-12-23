@@ -34,9 +34,10 @@ typedef enum {
   FW_FETCH_NOT_FOUND,  /* the gateway has no such file */
   FW_FETCH_NET,        /* no answer, stalled, or another transport failure */
   FW_FETCH_NO_SIZE,    /* the server did not give the size */
-  FW_FETCH_SLOT,       /* the slot refused the image, or another writer took it */
+  FW_FETCH_SLOT,       /* the slot held or busy, another writer took it, or a write failed */
   FW_FETCH_CRC,        /* the slot does not read back as what arrived */
   FW_FETCH_VERIFY,     /* the image was rejected; reported ERROR/VERIFY */
+  FW_FETCH_REFUSED,    /* the slot refused this image itself (fw_slot_refused_image()) */
 } fw_fetch_result_t;
 
 typedef void (*fw_fetch_done_fn)(fw_fetch_result_t result);
@@ -47,8 +48,9 @@ typedef void (*fw_fetch_done_fn)(fw_fetch_result_t result);
 /**
  * Fetch @p filename into the slot as an image for @p target, checked against
  * @p version (0 for a bundle, whose record carries none).
- * @return false if a fetch is running, or @p target is neither a bundle, a data
- *         file nor an entry of the port's table; @p done is then never called.
+ * @return false if a fetch is running, or @p target is neither a bundle (whole
+ *         or in transit), a data file, a core delta (for a table with a
+ *         self-applied target) nor an entry of the port's table; @p done is then never called.
  */
 bool fw_fetch_start_file(fw_image_target_t target, const char *filename, float version, const net_addr_t *gateway,
                          fw_fetch_done_fn done);

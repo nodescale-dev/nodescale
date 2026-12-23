@@ -90,15 +90,17 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
 - **Covers:** an image file reassembled from multicast fragments passes the slot's CRC and then the same
   signature checks as one fetched by TFTP. A fragment changed in flight fails the CRC; an image
   changed with its CRCs recomputed fails the signature. A bundle goes out as the signed `.sfpk` the
-  gateway wrote at upload, the form a node fetches by TFTP, so a secure node checks its signature at
-  install as it checks one fetched. A gateway that holds a site key refuses to send a bundle with no
-  signed form.
+  gateway wrote at upload, or in transit as the `.fpz` made from that `.sfpk` when every enrolled
+  core expands one, so a secure node checks the signature of the bundle it holds at install as it
+  checks one fetched. A gateway that holds a site key refuses to send a bundle with no signed form,
+  and never sends a transit file of the unsigned form in its place.
 - **Does not cover:** who may start a campaign. Enrolling a node in one is a data-model write
   (`fwMainSet < 0`), gated only by the mesh credential (9).
 - **Proof:** `firmware/core/tests/test_mfota_asm.c::test_changed_in_flight`,
   `firmware/core/tests/test_mfota_asm.c::test_repaired`,
   `gateway/gateway-server/tests/unit/core/mfota/test_campaign_signed_bundles.py::test_the_sent_bytes_read_as_signed_by_the_site_key_in_the_firmwares_own_parser`,
-  `gateway/gateway-server/tests/unit/core/mfota/test_campaign_signed_bundles.py::test_a_gateway_with_a_site_key_refuses_a_bundle_it_has_no_signed_form_of`
+  `gateway/gateway-server/tests/unit/core/mfota/test_campaign_signed_bundles.py::test_a_gateway_with_a_site_key_refuses_a_bundle_it_has_no_signed_form_of`,
+  `gateway/gateway-server/tests/unit/core/mfota/test_campaign_signed_bundles.py::test_a_transit_file_of_the_unsigned_form_is_never_sent_for_a_signed_bundle`
 - **Board:** `board:signed-multicast`
 
 ## 5. The mesh can read the console but not change the node
@@ -107,13 +109,15 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   A secure build answers only the lines `shared/mesh_commands.py` classes mesh-read (read-only
   status) and refuses everything else with one reply. Every registered command has a class, so a
   new one cannot slip through unclassed; the site key, the network's credentials, renames,
-  reboots and code all stay USB-only. USB is never filtered.
+  reboots and code all stay USB-only. An application's `nodescale.cli.run()` runs the same
+  mesh-read lines and no others, and refuses whole a line it would run cut short (a NUL, or
+  528 bytes or more). USB is never filtered.
 - **Does not cover:** data-model writes. They ride the `get` and `fget` requests' desired
   properties, not `cmd`, and are gated only by the mesh credential (9). Commands an application
   registers at run time are refused over the mesh, not classed.
 - **Proof:** `firmware/core/tests/test_node_proto.c::test_mesh_classes`,
   `firmware/core/tests/test_node_proto.c::test_dev_answers_every_line`,
-  `firmware/tools/check_mesh_classes.py::self_test`,
+  `firmware/tools/check_mesh_classes.py::self_test`, `firmware/core/tests/test_cli_vm.c`,
   `gateway/gateway-server/tests/unit/simulation/mock/core/test_secure_node.py::test_a_secure_node_answers_mesh_read_lines_and_refuses_the_rest`
 - **Board:** `board:lockdown-radio-path`
 
@@ -124,19 +128,34 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   application's folder, its `lib/` and the frozen modules, never from `/apps/dev`, `/lib` or the
   current folder, and loads no native code: native `.mpy` loading is compiled out and a bundle
   that declares native code is refused. The gateway writes a signed form of every bundle uploaded
-  beside the original, and a node that reads signatures fetches the signed form first.
+  beside the original, and makes the bundle's delta and transit file from that signed form. A node
+  checks a bundle it rebuilt from either exactly as a `.sfpk` fetched whole, signature included,
+  and one that fails that check is fetched as the `.sfpk`, never unsigned; so is a bundle found
+  staged after a reset or a campaign. A secure node never fetches the unsigned `.fpk`.
 - **Does not cover:** what a signed application does. The site key's holder, the gateway (8),
   decides what is signed. An application that is signed but faulty is rolled back by the
   bundle's own trial, not by its signature. Which signed bundle installs: a node installs only the
-  `app@version` its goal names, and the signature has no version floor.
+  `app@version` its goal names, and the signature has no version floor. The bytes of a delta or a
+  transit file before its signature is checked: a secure node runs the LZMA decoder and the patcher
+  on what the mesh delivered, bounded by the file's header (a dictionary of at most 64 KB, the
+  bundle's size, the base's length, a patch of at most 16 bytes a bundle byte) and writing only
+  the slot, and installs nothing from them that
+  fails the check above. The decoder and the patcher are code an attacker on the mesh can feed;
+  their seeded random-change tests run under the sanitizers. Those tests build the LZMA SDK's
+  decoder from its 19.00 release (`firmware/core/tests/host/lzma/`) with `_LZMA_SIZE_OPT`; a port
+  links its own copy, which may be another release of it.
 - **Proof:** `firmware/core/tests/test_bundle.c::test_vectors`,
   `firmware/core/tests/test_bundle.c::test_native`,
   `firmware/python/tests/test_boot_paths.py::test_a_secure_build_imports_only_the_installed_application`,
   `firmware/python/tests/test_bundle_signature.py::test_sign_then_read_back`,
   `gateway/gateway-server/tests/unit/core/signing/test_signing.py::test_the_signed_vector_verifies_and_the_wrong_key_one_does_not`,
   `gateway/gateway-server/tests/unit/core/firmware/commands/test_upload_firmware.py::test_the_signed_form_is_written_beside_the_original`,
-  `gateway/gateway-server/tests/unit/simulation/mock/nodes/test_schema_app_signatures.py::test_a_secure_node_refuses_with_the_named_error`
-- **Board:** `board:bundle-signature-on-chip`, `board:no-side-folders`
+  `gateway/gateway-server/tests/unit/simulation/mock/nodes/test_schema_app_signatures.py::test_a_secure_node_refuses_with_the_named_error`,
+  `firmware/core/tests/test_bundle_mgr.c::an_unsigned_bundle_in_transit_is_refused_then_fetched_signed`,
+  `firmware/core/tests/test_bundle_mgr.c::a_bundle_signed_by_another_key_ends_at_the_signed_form`,
+  `firmware/core/tests/test_app_area.c::random_changes_stay_in_bounds`,
+  `gateway/gateway-server/tests/unit/infrastructure/providers/firmware/test_firmware_provider.py::test_the_transit_file_is_made_from_the_signed_form`
+- **Board:** `board:bundle-signature-on-chip`, `board:no-side-folders`, `board:signed-bundle-in-transit`
 
 ## 7. A core that cannot be updated again puts the previous one back
 
@@ -149,7 +168,12 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   (`FirmwareUpdate.md` 2.3).
 - **Does not cover:** a core that never reaches the network (no IP, no fetch), and on Thread a
   core whose link to the coprocessor is broken, since the coprocessor is then the node's radio:
-  both need a cable. Nor a faulty coprocessor image (3).
+  both need a cable. Nor a faulty coprocessor image (3). Nor, in a dev build, a power loss while
+  the bootloader installs a core: a dev core carries no signature, so the bootloader's boot check
+  takes a half-written one and starts it, and the node needs a cable. A secure build's check
+  refuses it, and the bootloader installs the image again. A node that takes cores over the air
+  runs a secure build; on a lab network, the test-key profile (`secure_build.sh --profile
+  test-key`) does.
 - **Proof:** `firmware/core/tests/test_fw_trial.c::run`,
   `firmware/core/tests/test_fw_trial.c::test_goal_after_revert`,
   `gateway/gateway-server/tests/unit/core/firmware/coordinator/test_self_recovery.py::test_a_reverted_node_fails_the_target_for_good`
@@ -278,14 +302,18 @@ the board it names. None is marked done anywhere until then.
 - `board:bundle-signature-on-chip`: the chip's bundle-signature check agrees with the host's, and
   a secure node installs a gateway-signed bundle and refuses an unsigned one.
 - `board:no-side-folders`: a secure node does not run Python files copied to `/apps/dev` or `/lib`.
+- `board:signed-bundle-in-transit`: a secure node installs a gateway-signed bundle that crossed
+  as its `.fpz` and as its `.fpd`, reports the same `app.hash` as for the `.sfpk` fetched whole,
+  and, given a `.fpz` made from the unsigned `.fpk`, refuses it as `UNSIGNED` and installs the
+  `.sfpk` in the same attempt.
 - `board:tx-power-fallback`: a node turned down off the mesh comes back with no cable. On a WP2
   on Wi-SUN, with the border router out of reach at -20 dBm (`dm node txPwrMain -20`, restart):
   within an hour the node restarts with the reason `transmit power fallback`, `wisun` shows
   20 dBm in use and "fallback: the default until the next restart, -20 dBm stored", the node
   rejoins, and `dm node txPwrMain` still reads -20. On Thread (a WP2 on `net use thread`, and a
   dk_mg24 kit), with `dm node txPwrCoproc -20` and the border router out of reach at that power:
-  30 minutes after contact is lost `coproc` shows 10 dBm in use and the fallback line, the node
-  rejoins without restarting, and the setting still reads -20. A restart forced by the rejoin
+  30 minutes after contact is lost `coproc` (on the kit, `radio`) shows 10 dBm in use and the
+  fallback line, the node rejoins without restarting, and the setting still reads -20. A restart forced by the rejoin
   escalation, on Wi-SUN, also boots into the fallback; a restart by `rebootTmo` runs the stored
   settings again.
 
@@ -301,10 +329,11 @@ must settle:
   0 dBm in use, the parent's received signal at the node's neighbour drops by about 20 dB, and the
   setting survives a power cycle. A node on Thread (`net use thread`, or a dk_mg24 kit) stores the
   setting and its Thread power does not move.
-- `board:tx-power-thread`: on a WP2 on Thread and on a dk_mg24 kit, `dm node txPwrCoproc -6`
-  makes `coproc` show "-6 dBm in use" within a second, with `ot txpower` reading -6, and no
-  restart; after `coproc reboot` the new session sends it again and `ot txpower` reads -6 again;
-  it survives a power cycle.
+- `board:tx-power-thread`: on a WP2 on Thread, `dm node txPwrCoproc -6` makes `coproc` show
+  "-6 dBm in use" within a second, with `ot txpower` reading -6, and no restart; after
+  `coproc reboot` the new session sends it again and `ot txpower` reads -6 again; it survives a
+  power cycle. On a dk_mg24 kit, which runs Thread on its one chip, `radio` shows "-6 dBm in use"
+  within a second, and again after a power cycle.
 - `board:tx-power-clamp`: each radio holds a setting to its ceiling and to what its part
   delivers. `dm node txPwrCoproc 20` (stored past the gateway's check) reads back 20, but the
   coprocessor is sent 10 and `ot txpower` reads 10 at most; -20 on either radio reads back the

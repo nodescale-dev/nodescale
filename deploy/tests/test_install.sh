@@ -6,7 +6,7 @@
 #
 #     bash deploy/tests/test_install.sh
 #
-# The commands it would run (apt-get, dpkg, docker, systemctl, udevadm, curl, gpg, ip) are the stubs
+# The commands it would run (apt-get, dpkg, docker, systemctl, udevadm, curl, gpg, ip, nft) are the stubs
 # in tests/install-stubs/, which log each call; the host's files are written under the folder.
 # Covers the supported hosts (read from host/supported-hosts.txt), the refusals, each host step
 # on a first run, the apt keys' pinned fingerprints, the gateway's files, command and stack, the
@@ -224,11 +224,30 @@ check "docker-proxy's allow-list beside compose.yml, where compose.yml mounts it
   'cmp -s "$H/root$G/proxy/haproxy.cfg" "$DEPLOY/proxy/haproxy.cfg" && [ "$(file_mode "$H/root$G/proxy/haproxy.cfg")" = 644 ]'
 check "the folders the volumes bind, and wsbrd's" \
   'for d in var/lib/iot-gateway/data var/log/iot-gateway srv/tftp opt/nodescale/wsbrd/config; do [ -d "$H/root/$d" ] || false; done'
-check "nodescale-gateway in /usr/local/bin, its units, update.conf" \
+check "nodescale-gateway and nodescale-radio in /usr/local/bin, its units, update.conf" \
   'cmp -s "$H/root/usr/local/bin/nodescale-gateway" "$DEPLOY/host/nodescale-gateway" && [ "$(file_mode "$H/root/usr/local/bin/nodescale-gateway")" = 755 ] &&
+   cmp -s "$H/root/usr/local/bin/nodescale-radio" "$DEPLOY/host/nodescale-radio" && [ "$(file_mode "$H/root/usr/local/bin/nodescale-radio")" = 755 ] &&
    cmp -s "$H/root/etc/systemd/system/nodescale-update.timer" "$DEPLOY/host/systemd/nodescale-update.timer" && [ -f "$H/root$G/update.conf" ]'
 check "the recover unit and the daily timer are enabled" \
   '[ "$(cat "$H/stub/units/nodescale-update-recover.service")" = enabled ] && [ "$(cat "$H/stub/units/nodescale-update.timer")" = enabled ]'
+TU=nodescale-tftp-mesh-only.service
+check "nftables is installed" 'all_installed nftables'
+TS=/usr/local/sbin/nodescale-tftp-mesh-only
+check "the TFTP rule's script (mode 755) and its unit, as the repository has them" \
+  'cmp -s "$H/root$TS" "$DEPLOY/host/nodescale-tftp-mesh-only" && [ "$(file_mode "$H/root$TS")" = 755 ] &&
+   cmp -s "$H/root/etc/systemd/system/$TU" "$DEPLOY/host/systemd/$TU"'
+check "the unit runs the script, once, at boot before Docker" \
+  'grep -qx "ExecStart=$TS" "$DEPLOY/host/systemd/$TU" && grep -qx "Type=oneshot" "$DEPLOY/host/systemd/$TU" &&
+   grep -qx "Before=docker.service" "$DEPLOY/host/systemd/$TU" && grep -qx "WantedBy=multi-user.target nftables.service" "$DEPLOY/host/systemd/$TU"'
+check "the marker's folder is the unit's runtime folder, kept until the next boot; the marker goes when the unit stops or fails" \
+  'grep -qx "RuntimeDirectory=nodescale-tftp" "$DEPLOY/host/systemd/$TU" && grep -qx "RuntimeDirectoryPreserve=yes" "$DEPLOY/host/systemd/$TU" &&
+   grep -qx "ExecStopPost=/bin/rm -f /run/nodescale-tftp/loaded" "$DEPLOY/host/systemd/$TU"'
+check "and again whenever nftables.service, whose ruleset flushes every table, starts, restarts or reloads" \
+  'grep -qx "After=nftables.service" "$DEPLOY/host/systemd/$TU" && grep -qx "PartOf=nftables.service" "$DEPLOY/host/systemd/$TU" &&
+   grep -qx "ReloadPropagatedFrom=nftables.service" "$DEPLOY/host/systemd/$TU" && grep -qx "ExecReload=$TS" "$DEPLOY/host/systemd/$TU"'
+check "the TFTP unit is enabled and loaded, before the stack starts" \
+  '[ "$(cat "$H/stub/units/$TU")" = enabled ] && load_at="$(grep -n "^systemctl restart $TU" "$H/stub/calls.log" | cut -d: -f1)" &&
+   up_at="$(grep -n "^docker compose .* up -d" "$H/stub/calls.log" | cut -d: -f1)" && [ -n "$load_at" ] && [ -n "$up_at" ] && [ "$load_at" -lt "$up_at" ]'
 check "by default, the project's trust set from keys/, at version 0, 0644 files in 0755 folders" \
   '[ "$(cat "$H/root$G/trust/version")" = 0 ] && cmp -s "$H/root$G/trust/threshold" "$DEPLOY/keys/threshold" &&
    cmp -s "$H/root$G/trust/refused.txt" "$DEPLOY/keys/refused.txt" && [ -d "$H/root$G/trust/root" ] &&
@@ -249,6 +268,26 @@ sed -i.bak 's/^LOG_LEVEL=.*/LOG_LEVEL=DEBUG/' "$H/root$G/.env" && rm -f "$H/root
 run
 check "a re-run: no change, the containers keep their ids, the owner's .env is kept" \
   'grep -q "no change" <<< "$out" && [ "$(cat "$H/stub/containers")" = "$ids" ] && grep -qx "LOG_LEVEL=DEBUG" "$H/root$G/.env"'
+echo "# an older rule" >> "$H/root$TS"; : > "$H/stub/calls.log"; run
+check "a TFTP rule script that differs: replaced and loaded again, and nothing else restarted" \
+  '[ "$code" = 0 ] && cmp -s "$H/root$TS" "$DEPLOY/host/nodescale-tftp-mesh-only" &&
+   [ "$(grep -Ec "^systemctl (restart|enable|daemon)" "$H/stub/calls.log")" = 1 ] && [ "$(calls "^systemctl restart $TU")" = 1 ]'
+echo "# an older rule" >> "$H/root/run/nodescale-tftp/loaded"; : > "$H/stub/calls.log"; run
+check "a marker for another rule (an older script's): loaded again, and nothing else restarted" \
+  '[ "$code" = 0 ] && [ "$(grep -Ec "^systemctl (restart|enable|daemon)" "$H/stub/calls.log")" = 1 ] && [ "$(calls "^systemctl restart $TU")" = 1 ] &&
+   cmp -s "$H/root/run/nodescale-tftp/loaded" <("$DEPLOY/host/nodescale-tftp-mesh-only" --print)'
+rm -f "$H/root/run/nodescale-tftp/loaded"; : > "$H/stub/calls.log"; run
+check "no marker (the unit stopped, or its load failed at boot): loaded again, and nothing else restarted" \
+  '[ "$code" = 0 ] && [ "$(grep -Ec "^systemctl (restart|enable|daemon)" "$H/stub/calls.log")" = 1 ] && [ "$(calls "^systemctl restart $TU")" = 1 ] &&
+   [ -s "$H/root/run/nodescale-tftp/loaded" ]'
+mkdir -p "$H/stub/fail"; : > "$H/stub/fail/nft-list-table"; : > "$H/stub/calls.log"; run
+check "a TFTP rule that is gone (its table not loaded): loaded again, and nothing else restarted" \
+  '[ "$code" = 0 ] && [ "$(grep -Ec "^systemctl (restart|enable|daemon)" "$H/stub/calls.log")" = 1 ] && [ "$(calls "^systemctl restart $TU")" = 1 ]'
+rm -f "$H/stub/fail/nft-list-table"
+host tftp-load-fails debian 13 arm64; mkdir -p "$H/stub/fail"; : > "$H/stub/fail/systemctl-restart-$TU"; run
+check "a TFTP rule that fails to load: exit 1, saying so, and the stack not started" \
+  '[ "$code" = 1 ] && grep -qF "load the TFTP rule" <<< "$out" && ! grep -q "^docker compose .* up -d" "$H/stub/calls.log"'
+rm -f "$H/stub/fail/systemctl-restart-$TU"
 sed -i.bak -e 's/^AGENT_HOST_ALLOWED_HOSTS=.*/AGENT_HOST_ALLOWED_HOSTS=gw.example.com/' "$H/root$G/.env" && rm -f "$H/root$G/.env.bak"
 run
 check "a re-run keeps the owner's own agent host names" 'grep -qx "AGENT_HOST_ALLOWED_HOSTS=gw.example.com" "$H/root$G/.env"'

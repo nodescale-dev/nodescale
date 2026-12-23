@@ -25,6 +25,7 @@ alone:
 | Licences | `uv tool run --from 'reuse[charset-normalizer]==6.2.0' reuse lint` |
 | Release checks (licences, versions, the SDK's packages, secrets) | `scripts/check-release` |
 | The console fetches nothing off the host (fonts, map tiles) | `node gateway/scripts/check-external-assets.mjs` |
+| A firmware image (fetches the port's toolchain the first time, about 9 GB) | `firmware/build.sh wp2_mg24_app` |
 
 `pnpm test` runs the web packages one after another (turbo's `--concurrency=1`). Each package's
 vitest sizes its pool of workers to the whole machine, so several packages at once run several

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Firia, Inc. and NodeScale contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""The environmental sensor's alarm catalog entry (feature set ``envsns``).
+"""The environmental sensor's alarm catalog entries (feature sets ``envsns`` and ``blesns``).
 
 The demo product's temperature and humidity board (key 64): fixed-threshold
 alarms on bits 0-3 and a board-absent bit 4, no threshold source. Keyed by the
@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from src.core.alarms.catalog import AlarmCatalogEntry
 from src.core.alarms.learned_alarms import bit_tiers
 from src.mesh.compiled_specs import fragment_set_hints
-from src.mesh.features_desc import DEMO_FRAGMENT, ENVSNS_ALARM_ENUM
+from src.mesh.features_desc import BLESNS_ALARM_ENUM, DEMO_FRAGMENT, ENVSNS_ALARM_ENUM
 
 ENVSNS_ALARM_TYPE_MAP: dict[int, str] = {
     0: "high_temperature",  # ENVSNS_ALM_TEMP_HIGH  — above temp_high threshold
@@ -63,5 +63,37 @@ def envsns_alarm_catalog() -> AlarmCatalogEntry:
         default_type="high_temperature",
         count=len(ENVSNS_ALARM_ENUM.values),
         label="Environmental sensor",
+        severities=bit_tiers(block) if isinstance(block, Mapping) else {},
+    )
+
+
+#: blesns alarm bit -> type. Both are the node's BLE sensor listener: one that
+#: does not answer, and more sensors in range than the set reports.
+BLESNS_ALARM_TYPE_MAP: dict[int, str] = {
+    0: "sensor_failure",  # BLESNS_ALM_LISTEN_FAULT — the coprocessor's listener does not answer
+    1: "sensor_failure",  # BLESNS_ALM_OVERFLOW     — more sensors in range than reported
+}
+
+
+def blesns_alarm_catalog() -> AlarmCatalogEntry:
+    """The BLE sensors' catalog entry, its severities read from its spec's alarm block.
+
+    Raises:
+        RuntimeError: a ``BLESNS_ALARM_ENUM`` bit has no type in the map.
+    """
+    missing = {ev.value for ev in BLESNS_ALARM_ENUM.values} - BLESNS_ALARM_TYPE_MAP.keys()
+    if missing:
+        raise RuntimeError(
+            f"BLESNS_ALARM_TYPE_MAP is missing blesns alarm ids {sorted(missing)} present in "
+            "BLESNS_ALARM_ENUM; add them when extending the enum."
+        )
+    block = fragment_set_hints(DEMO_FRAGMENT)["blesns"].get("alarms")
+    return AlarmCatalogEntry(
+        feature_set="blesns",
+        type_map=BLESNS_ALARM_TYPE_MAP,
+        messages={ev.value: ev.description for ev in BLESNS_ALARM_ENUM.values},
+        default_type="sensor_failure",
+        count=len(BLESNS_ALARM_ENUM.values),
+        label="BLE sensors",
         severities=bit_tiers(block) if isinstance(block, Mapping) else {},
     )

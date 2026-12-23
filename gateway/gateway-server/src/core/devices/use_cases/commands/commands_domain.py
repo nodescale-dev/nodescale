@@ -20,7 +20,7 @@ from src.mesh.feature_encoder import PropAccess
 from src.mesh.features_desc import NODE_SET
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from src.core.observability.use_cases.source_taxonomy import (
         SourceKind,
@@ -298,6 +298,47 @@ WRITE_REFUSED_UNREGISTERED_MESSAGE = "Not delivered — device has not connected
 # A write to a feature set the device's image leaves out (an optional set such
 # as tagctl or thrdnet): the device would drop it, so it is never sent.
 NOT_CARRIED_MESSAGE = "Not delivered — the device does not carry the {feature_set} feature set"
+# A write of a setting only an application carries (PropDescriptor.app_only)
+# to a node that has never reported it: a node whose firmware does not carry
+# it skips the key without a word, and the write would wait for an echo that
+# never comes, so it is never sent.
+WRITE_REFUSED_NOT_REPORTED_MESSAGE = "Not sent: this node has not reported this setting; its firmware may not carry it"
+
+
+def write_requires_reported(feature_set: str, prop_name: str) -> bool:
+    """Whether a write of the property goes only to a node that has reported it.
+
+    Every app_only property of the data model does: only an application on the
+    node carries it, never a compiled image, so a node carries it only when it
+    runs an application that registers it. The data model says which, so no
+    pack names its properties here.
+    """
+    fs = FEATURES.get(feature_set)
+    prop = fs.get_prop_by_name(prop_name) if fs is not None else None
+    return prop is not None and prop.app_only
+
+
+def split_not_reported(
+    properties: dict[str, dict[str, Any]],
+    has_reported: Callable[[str, str], bool],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str]]]:
+    """Take out the writes of settings the node must report first and has not.
+
+    ``has_reported(feature_set, prop)`` answers for the node. Returns the rest
+    of the batch and the refusals, ``{feature_set: {prop: reason}}``.
+    """
+    refused: dict[str, dict[str, str]] = {}
+    for feature_set, props in properties.items():
+        for prop_name in props:
+            if write_requires_reported(feature_set, prop_name) and not has_reported(feature_set, prop_name):
+                refused.setdefault(feature_set, {})[prop_name] = WRITE_REFUSED_NOT_REPORTED_MESSAGE
+    if not refused:
+        return properties, {}
+    rest = {
+        feature_set: {prop: value for prop, value in props.items() if prop not in refused.get(feature_set, {})}
+        for feature_set, props in properties.items()
+    }
+    return {feature_set: props for feature_set, props in rest.items() if props}, refused
 
 
 def reports_app_set(reported_app_cur: Any) -> bool:

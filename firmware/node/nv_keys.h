@@ -30,6 +30,7 @@
 #define NV_KEY_APP_STAGE       (NV_KEY_USER_MIN + 0x22)   // whose records the staging range holds, and whether they passed, nv_stage_rec_t (nv_stage.c)
 #define NV_KEY_FW_TRIAL        (NV_KEY_USER_MIN + 0x23)   // the core on trial and the one before it (fw_trial_port.c)
 #define NV_KEY_SITE_KEY        (NV_KEY_USER_MIN + 0x24)   // the key bundles are signed with, X then Y (site_key.c)
+#define NV_KEY_CORE_DELTA      (NV_KEY_USER_MIN + 0x25)   // the core goal whose delta was tried or refused, float (fw_slot.c)
 
 // The application's own records, nodescale.nv's keys 0 to 255 (mp/modnodescale_nv.c).
 // They belong to the pack NV_KEY_APP_PACK names, as the application sets' do.
