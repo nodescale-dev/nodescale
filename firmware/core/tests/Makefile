@@ -67,6 +67,9 @@
 # (NV_STAGE_RESERVE) against the SDK's own NVM3 on a RAM flash with the
 # image's configuration: trials that write until NVM3 refuses them all pass
 # and move every record in, and the same trials with no reserve do not all.
+# test_wisun_cred_reset: a reset at every flash step of a secure Wi-SUN
+# node's enrolment, on the SDK's own NVM3 and Mbed TLS: the old credential,
+# the new one or none, never a mix.
 # test_nv_refused: nodescale.nv's refusal line (node/nv_refused.h): one,
 # then one a minute at most with the count since.
 # test_nv_text: a stored network name (node/nv_text.h) read back, against
@@ -218,6 +221,7 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
          $(BUILD)/test_qstr_pool \
          $(BUILD)/test_float_text $(BUILD)/test_float_text_novm $(BUILD)/test_slot_plan $(BUILD)/test_hold_plan $(BUILD)/test_trial_plan \
          $(BUILD)/test_trial_claim $(BUILD)/test_supervisor_heap $(BUILD)/test_nv_stage $(BUILD)/test_nv_reserve \
+         $(BUILD)/test_wisun_cred_reset \
          $(BUILD)/test_nv_refused $(BUILD)/test_nv_text $(BUILD)/test_nv_budget $(BUILD)/test_heap_guard $(BUILD)/test_utc_s \
          $(BUILD)/test_app_area $(BUILD)/test_bundle_mgr $(BUILD)/test_bundle_mgr_secure $(BUILD)/test_fw_target \
          $(BUILD)/test_uart_frame $(BUILD)/test_uart_frame_link $(BUILD)/test_uart_frame_boot \
@@ -228,14 +232,15 @@ TESTS := $(BUILD)/test_log_ring $(BUILD)/test_node_contact $(BUILD)/test_data_mo
 # holds wp2_fg25_app.slcp's NVM3 settings), with host/nvm3_sdk standing in for
 # the device header. The SDK is not part of this repository: SISDK=<the
 # reference port's vendor SDK root>, an absolute path, names it, and with none
-# test_nv_reserve is skipped.
+# test_nv_reserve is skipped, and test_wisun_cred_reset, which takes the SDK's
+# Mbed TLS too.
 SISDK ?=
 NVM3_SDK := $(SISDK)/platform_core/platform
 NVM3_SRC := $(addprefix $(NVM3_SDK)/emdrv/nvm3/src/,nvm3.c nvm3_cache.c nvm3_object.c nvm3_page.c nvm3_utils.c nvm3_lock.c)
 NVM3_INC := -iquote host/nvm3_sdk -iquote $(NVM3_SDK)/emdrv/nvm3/inc \
             -iquote $(NVM3_SDK)/emdrv/nvm3/config -iquote $(NVM3_SDK)/common/inc -iquote $(NVM3_SDK)/emdrv/common/inc
 ifeq ($(and $(SISDK),$(wildcard $(NVM3_SDK)/emdrv/nvm3/src/nvm3.c)),)
-TESTS := $(filter-out $(BUILD)/test_nv_reserve,$(TESTS))
+TESTS := $(filter-out $(BUILD)/test_nv_reserve $(BUILD)/test_wisun_cred_reset,$(TESTS))
 endif
 
 # test_app_area's bundles, deltas and cores, in the order its main() reads them.
@@ -256,7 +261,7 @@ test: $(TESTS) $(BUILD)/envsensor-0.0.0-test.fpk $(BUILD)/bulk-0.0.0-test.fpz $(
 	@./$(BUILD)/test_bundle_mgr $(BUILD)/envsensor-0.0.0-test.fpk
 	@./$(BUILD)/test_bundle_mgr_secure $(SHARED)/bundle/vectors
 	@./$(BUILD)/test_gbl_verify $(GBL_VECTORS)
-	@$(if $(filter $(BUILD)/test_nv_reserve,$(TESTS)),,echo "test_nv_reserve: skipped, SISDK names no Simplicity SDK")
+	@$(if $(filter $(BUILD)/test_nv_reserve,$(TESTS)),,echo "test_nv_reserve, test_wisun_cred_reset: skipped, SISDK names no Simplicity SDK")
 	@echo "utc_sync$(if $(UTC_ORACLE_FLAGS), (against the oracle in $(UTC_ORACLE))):"
 	@set -e; ./$(BUILD)/test_utc_sync rules; ./$(BUILD)/test_utc_sync late; ./$(BUILD)/test_utc_sync stats; \
 	  ./$(BUILD)/test_utc_sync latefirst; ./$(BUILD)/test_utc_sync stepfwd; ./$(BUILD)/test_utc_sync burst; \
@@ -320,6 +325,23 @@ $(BUILD)/test_nv_reserve: test_nv_reserve.c $(NODE)/nv_stage.c $(NODE)/nv_stage.
                           host/nvm3_default_config.h host/nvm3_sdk/em_device.h $(GEN)/features.h | $(BUILD)
 	$(CC) $(DM_FLAGS) $(SAN) $(NVM3_INC) -iquote $(NODE) -iquote host -iquote ../../runtime -iquote $(GEN) -iquote .. \
 	    -o $@ test_nv_reserve.c $(NODE)/nv_stage.c $(NVM3_SRC) ../log_ring.c ../ota/crc32.c host/core_log_host.c
+
+MBEDTLS_SDK := $(SISDK)/mbedtls
+WCR_CFG     := -iquote host/wisun_cred '-DMBEDTLS_CONFIG_FILE="mbedtls_config_host.h"' \
+               -I$(MBEDTLS_SDK)/include -I$(MBEDTLS_SDK)/library \
+               -I$(SISDK)/platform_core/platform/security/sl_component/sl_mbedtls_support/inc
+$(BUILD)/mbedtls/%.o: $(MBEDTLS_SDK)/library/%.c host/wisun_cred/mbedtls_config_host.h
+	@mkdir -p $(@D)
+	$(CC) -std=gnu11 -O2 -g -w $(WCR_CFG) -c -o $@ $<
+WCR_NODE := ../../../ports/wisun/node
+$(BUILD)/test_wisun_cred_reset: test_wisun_cred_reset.c $(WCR_NODE)/net_wisun_cred.c $(WCR_NODE)/net_wisun_cred.h \
+                                $(WCR_NODE)/net_wisun_cred_policy.h $(NODE)/nv_keys.h $(wildcard host/wisun_cred/*.h) \
+                                host/nvm3_default_config.h host/nvm3_sdk/em_device.h $(GEN)/features.h \
+                                $(patsubst $(MBEDTLS_SDK)/library/%.c,$(BUILD)/mbedtls/%.o,$(wildcard $(MBEDTLS_SDK)/library/*.c)) | $(BUILD)
+	$(CC) $(DM_FLAGS) $(SAN) $(NVM3_INC) $(WCR_CFG) -iquote $(WCR_NODE) -iquote $(NODE) -iquote host \
+	    -iquote ../../runtime -iquote $(GEN) -iquote .. -o $@ test_wisun_cred_reset.c $(WCR_NODE)/net_wisun_cred.c \
+	    $(NVM3_SRC) ../log_ring.c ../ota/crc32.c host/core_log_host.c $(BUILD)/mbedtls/*.o \
+	    -Wl,--wrap=nvm3_writeData,--wrap=nvm3_deleteObject
 
 $(BUILD)/test_nv_refused: test_nv_refused.c $(NODE)/nv_refused.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -iquote $(NODE) -o $@ $<

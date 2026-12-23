@@ -3,7 +3,8 @@
 
 /* Wi-SUN as net_core runs it (net_mesh.h): its start and 1 Hz tick, the
  * rejoin escalation and the transmit power fallback, its lines in `net` and
- * `nb`, `net deny`, and the `wisun` and `rf` commands. */
+ * `nb`, `net deny`, and the `wisun` and `rf` commands (and, in a secure build,
+ * `cred`: net_wisun_cred.h). */
 
 #include "net_wisun.h"
 #include "console_contract.h"
@@ -25,6 +26,9 @@
 #include "tx_power.h"
 #if NET_WISUN_RF_TEST
 #include "net_wisun_rf.h"
+#endif
+#if defined(NODESCALE_SECURE_BUILD)
+#include "net_wisun_cred.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -447,6 +451,9 @@ static void cmd_rf(int argc, char *argv[])
 static void wisun_commands(void)
 {
   cli_register("wisun", cmd_wisun, "wisun [name [<name>]]");
+#if defined(NODESCALE_SECURE_BUILD)
+  net_wisun_cred_commands();   // enrolment over USB, whichever mesh this boot runs
+#endif
 }
 
 static void wisun_commands_last(void)

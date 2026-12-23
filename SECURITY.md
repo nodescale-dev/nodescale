@@ -138,6 +138,14 @@ written here, or that a fix named here does not hold, is in scope.
 - **The site key has no backup, rotation or revocation command.** An owner copies it by hand,
   replaces it by hand, and gives each secure node the new key over its USB cable; a node that
   still holds a leaked key installs whatever that key signs (`docs/site-key.md`).
+- **A Wi-SUN node's certificate is not tied to its address, and cannot be revoked.** Each secure
+  node makes its own key and is enrolled under the site CA (`nodescale-gateway enrol`), but the
+  Wi-SUN border router checks only that a node's certificate chains to that CA: it does not
+  compare the certificate's subject with the joining node's EUI-64, and it has no revocation
+  list. On a node whose chip keeps the key readable through its debug port, someone holding the
+  node can read the key out and join as any node until the site rotates its CA
+  (`nodescale-gateway rotate-ca`, then every node enrolled again; `deploy/README.md`). Lock the
+  debug port of every secure node that leaves the owner's hands (`firmware/docs/Security.md`).
 - **The dev defaults are published.** They make a bench work and protect nothing:
   - the default Thread network key. The Thread border router falls back to it, with a warning in
     its log, when `OT_NETWORK_KEY` is unset, and anyone in radio range can join a network formed

@@ -4,7 +4,7 @@
 #define MESH_COMMANDS_H
 
 #define MESH_COMMANDS_REFUSAL "refused: USB only in a secure build"
-#define MESH_COMMANDS_MAX_WORDS 4
+#define MESH_COMMANDS_MAX_WORDS 5
 
 /* Whole lines as words; "*" matches any one word. NULL ends the list. */
 static const char *const MESH_READ_PATTERNS[] = {
@@ -42,6 +42,7 @@ static const char *const MESH_READ_PATTERNS[] = {
   "dfu status",
   "site",
   "site key",
+  "cred",
   "port",
   0,
 };

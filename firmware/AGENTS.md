@@ -159,12 +159,21 @@ Thread join by name's text, and it fails on every dev image, which shows it can 
 - A secure Thread node joins only with the dataset typed at its USB (`thread join`). Code that
   joins by name, or builds a dataset with the default key, stays behind
   `#if !defined(NODESCALE_SECURE_BUILD)`.
-- A secure Wi-SUN build needs `NODESCALE_WISUN_CREDENTIALS`, a folder with the owner's
-  `ca.pem`, `device.pem` and `device.key` (`tools/wisun_credentials.py`). Tests use a throwaway
-  chain from `tools/test_wisun_chain.sh` in a temporary folder, and nothing built with it is
-  flashed.
+- A secure Wi-SUN image carries no Wi-SUN credential, so it is no secret and one image serves
+  every site. Each node makes its own key, which never leaves it, and is enrolled over its USB
+  (`ports/wisun/node/net_wisun_cred.h`): `cred csr` prints a signing request for its EUI-64,
+  the gateway signs it with its site CA (`nodescale-gateway enrol`), and `cred put` and
+  `cred apply` give the node its certificate and the CA. Until then it does not join. The
+  demonstration chain stays behind `#if !defined(NODESCALE_SECURE_BUILD)` (`wisun_creds.h`), and
+  `net_wisun_cred.c` is compiled into secure builds only.
+- `cred`'s status line and the `cred` subcommands are a contract with the gateway's enrolment
+  tool: change them only with it. Every subcommand but the status line stays usb-only in
+  `shared/mesh_commands.py`: a credential the mesh could set would let whoever holds the gateway
+  replace a node's.
 - The scan and the build refusals prove the secure join has no default path; `gw-site-join`'s
-  tests prove only that the gateway prints its own network's dataset.
+  tests prove only that the gateway prints its own network's dataset, and the enrolment's pure
+  rules (`net_wisun_cred_policy.h`) have host tests. That the stack takes the key and the node
+  joins after `cred apply` is `board:wisun-enrolment` in `docs/Security.md`.
 
 ## Bundle signatures
 

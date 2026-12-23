@@ -51,6 +51,7 @@ MESH_READ = (
     "dfu status",
     "site",
     "site key",
+    "cred",
     "port",
 )
 #: The console commands a core may register, across boards and meshes (a given core
@@ -60,6 +61,7 @@ CLI_COMMANDS = (
     "app",
     "ble",
     "coproc",
+    "cred",
     "dfu",
     "dm",
     "env",

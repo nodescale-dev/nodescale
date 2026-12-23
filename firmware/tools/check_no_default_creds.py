@@ -17,8 +17,8 @@ none of the ones this repository ships, all of them public:
     cmake/thread_key.cmake writes into the build folder (secure_build.sh passes
     it when the build has one);
   - any certificate or key of the SDK's Wi-SUN demonstration chain
-    (tools/wisun_credentials.py's demo_blocks()), as DER or as any line of its
-    PEM text.
+    (demo_blocks(), below), as DER or as any line of its PEM text. A secure
+    Wi-SUN node carries no credential at all: it is enrolled over USB.
 
 It must also hold none of the join by name (NAME_JOIN): the scan for a network
 by its name, on the coprocessor or a one-chip node, and the main SoC's `thread
@@ -30,22 +30,103 @@ runs it on every secure application image.
 
 Exits 0 when the image is clean, 1 when it carries one (each is named), 2 on
 a usage error.
+
+The demonstration chain comes from the SDK: the build writes each Wi-SUN
+project's configuration (config/wisun/wisun_settings.wisunconf) from an SDK
+template (the project's slc_inputs.toml names it, tools/slc_inputs.py), and
+the chain is read from those configurations once a build has written them, and
+from the templates in the SDK that SISDK_DIR or a project's simplicity_sdk link
+names. With neither, the scan of an image fails: a secure build always
+generates its project first, so it always finds the chain.
+
+NODESCALE_WISUN_DEMO_CHAIN may name one more file, of PEM blocks, whose blocks
+are refused as well: a test with no SDK (tools/secure_build.test.sh) gives a
+stand-in chain there. It only adds to the chain, never takes the place of what
+the build and the SDK hold.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import glob
+import json
 import os
 import re
 import sys
 import tempfile
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIRMWARE = os.path.normpath(os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
 
-from wisun_credentials import CredentialError, demo_blocks  # noqa: E402
+# The Wi-SUN projects, whose configurations carry the demonstration chain: JSON,
+# whose PEM strings the generator copies into the generated sl_wisun_config.c.
+WISUN_PROJECTS = ("../ports/wp2/wp2_fg25_app", "../ports/dk_fg25/dk_fg25_app")
+WISUN_CONFIG = "config/wisun/wisun_settings.wisunconf"
+
+_BLOCK = re.compile(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", re.S)
+
+
+class CredentialError(Exception):
+    pass
+
+
+def pem_blocks(text: str) -> list[tuple[str, bytes]]:
+    """Every PEM block in text, as (label, DER bytes)."""
+    out = []
+    for m in _BLOCK.finditer(text):
+        body = re.sub(r"\s+", "", m.group(2))
+        try:
+            out.append((m.group(1), base64.b64decode(body, validate=True)))
+        except ValueError as e:
+            raise CredentialError(f"a {m.group(1)} block is not base64: {e}") from e
+    return out
+
+
+def demo_configs(firmware: str = FIRMWARE, sdk: str | None = None) -> list[str]:
+    """Where the demonstration chain may be read: each Wi-SUN project's configuration, and the
+    SDK template it is written from, in the SDK `sdk`, SISDK_DIR or the project's link names."""
+    paths = []
+    stand_in = os.environ.get("NODESCALE_WISUN_DEMO_CHAIN")
+    if stand_in:
+        paths.append(stand_in)
+    for rel in WISUN_PROJECTS:
+        project = os.path.join(firmware, rel)
+        paths.append(os.path.join(project, WISUN_CONFIG))
+        try:
+            with open(os.path.join(project, "slc_inputs.toml"), "rb") as f:
+                entries = tomllib.load(f).get("file", [])
+        except OSError:
+            entries = []
+        sdks = [d for d in (sdk, os.environ.get("SISDK_DIR")) if d]
+        sdks += sorted(glob.glob(os.path.join(project, "simplicity_sdk_*")))
+        for entry in entries:
+            if entry.get("out") == WISUN_CONFIG:
+                paths += [os.path.join(d, entry["sdk"]) for d in sdks]
+    return paths
+
+
+def demo_blocks(firmware: str = FIRMWARE, sdk: str | None = None) -> list[tuple[str, bytes]]:
+    """The demonstration chain's blocks, from every configuration demo_configs() finds, without repeats."""
+    seen: list[tuple[str, bytes]] = []
+    for path in demo_configs(firmware, sdk):
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if path.endswith(".wisunconf"):
+            text = "\n".join(v for v in json.loads(text).values() if isinstance(v, str))
+        for block in pem_blocks(text):
+            if block not in seen:
+                seen.append(block)
+    if not seen:
+        raise CredentialError(
+            "no Wi-SUN demonstration chain to check against: build a Wi-SUN project first "
+            "(its configuration is written from the SDK), or set SISDK_DIR to the SDK "
+            "(a test with no SDK names a stand-in chain in NODESCALE_WISUN_DEMO_CHAIN)")
+    return seen
+
 
 COPROC_LINK_H = os.path.join(FIRMWARE, "core", "coproc_link", "coproc_link.h")
 
@@ -143,7 +224,7 @@ def scan(image: bytes, thread_key_headers: tuple[str, ...] = (), demo: Blocks | 
 
 def self_test() -> int:
     key = thread_default_key()
-    # The demo chain comes from the SDK (wisun_credentials.py says where). Without one here,
+    # The demo chain comes from the SDK (demo_configs() says where). Without one here,
     # a stand-in block shows the scan finds a chain's DER and PEM lines just the same.
     try:
         chain = demo_blocks()

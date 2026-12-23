@@ -203,8 +203,8 @@ static void show_nv(void)
 
 // Late enough that the reply has gone. Every record goes: the feature mask,
 // the network's name and Thread dataset, the goal, the data model's NV
-// properties, nodescale.nv's records, the Wi-SUN stack's own. The file system
-// (the application) is not NVM3 and stays: `fs format` erases it.
+// properties, nodescale.nv's records, the Wi-SUN stack's own, and a secure
+// node's Wi-SUN key and credential. The file system stays: `fs format`.
 static void nv_reset(void *arg)
 {
   (void)arg;

@@ -32,7 +32,12 @@
 #include "sl_wisun_app_core_util.h"
 #include "sl_wisun_types.h"
 #include "sl_wisun_config.h"
+#if defined(NODESCALE_SECURE_BUILD)
+#include "net_wisun_cred.h"
+#include "reset.h"
+#else
 #include "wisun_creds.h"
+#endif
 #include "sl_wisun_connection_params_api.h"
 #include "sl_wisun_trace_util.h"
 #include "sl_wisun_event_mgr.h"
@@ -103,6 +108,16 @@ static bool s_rejoin_pending = false;
 // The RF test holds the node off the mesh until a reboot (net_wisun_rf.c):
 // no join, no watchdog. Application task only.
 static bool s_join_held = false;
+
+#if defined(NODESCALE_SECURE_BUILD)
+// A secure node joins only with the credential it was enrolled with over USB
+// (net_wisun_cred.h). While it holds none: no join and no watchdog, until a
+// `cred apply` installs one. Application task only.
+static bool s_no_credential = false;
+#define JOIN_HELD() (s_join_held || s_no_credential)
+#else
+#define JOIN_HELD() (s_join_held)
+#endif
 
 // Join state watchdog
 //
@@ -308,6 +323,10 @@ void net_wisun_get_join_status(net_wisun_join_status_t *status)
   status->join_state = (uint32_t)join_state;
   status->operational = join_state == SL_WISUN_JOIN_STATE_OPERATIONAL;
   status->join_idle = idle_ms >= join_watchdog_compute_window_ms(s_watchdog_retry_count);
+#if defined(NODESCALE_SECURE_BUILD)
+  // A node with no credential waits for its enrolment: a restart would not help.
+  status->join_idle = status->join_idle && !s_no_credential;
+#endif
   status->attempt = s_watchdog_retry_count;
   status->fires_since_advertisement = s_watchdog_fires_since_contact;
 }
@@ -485,6 +504,7 @@ static bool wisun_has_route(void)
   return true;
 }
 
+#if !defined(NODESCALE_SECURE_BUILD)
 /**
  * @brief Get the length of a PEM certificate string
  */
@@ -495,6 +515,7 @@ static uint16_t cert_strlen(const uint8_t *cert, uint16_t max_len)
   for (n = 0; n < max_len && *cert; n++, cert++) ;
   return n;
 }
+#endif
 
 // The PHY the node joins on, from the generated Wi-SUN config.
 static void wisun_phy_config(sl_wisun_phy_config_t *phy)
@@ -608,6 +629,15 @@ static void wisun_connect(void)
   }
 #endif
 
+#if defined(NODESCALE_SECURE_BUILD)
+  // Security: the credential this node was enrolled with. With none it stays
+  // off the mesh, and says so once (net_wisun_cred.c).
+  s_no_credential = !net_wisun_cred_install();
+  if (s_no_credential) {
+    osTimerStop(s_join_watchdog_timer);
+    return;
+  }
+#else
   // Security: trusted CA certificate
   ret = sl_wisun_set_trusted_certificate(
       SL_WISUN_CERTIFICATE_OPTION_IS_REF,
@@ -637,6 +667,7 @@ static void wisun_connect(void)
     printf("[Failed: unable to set device private key: %lu]\n", ret);
     return;
   }
+#endif
 
   wisun_join_network("Connect");
 }
@@ -648,8 +679,8 @@ static void wisun_connect(void)
 // task only: wisun_connect, connection_lost_handle and join_watchdog_reconnect.
 static void wisun_join_network(const char *who)
 {
-  if (s_join_held) {
-    return;  // the RF test owns the radio until a reboot
+  if (JOIN_HELD()) {
+    return;  // the RF test owns the radio until a reboot, or no credential
   }
   sl_status_t ret = sl_wisun_join((const uint8_t *)s_network_name, &s_phy_config);
   if (ret == SL_STATUS_OK) {
@@ -736,7 +767,7 @@ static uint32_t join_watchdog_compute_backoff_ms(uint32_t attempt)
 // attempt) resets the no-progress clock.
 static void join_watchdog_arm(void)
 {
-    if (s_join_watchdog_timer == NULL || s_join_held) {
+    if (s_join_watchdog_timer == NULL || JOIN_HELD()) {
         return;
     }
     s_last_join_progress_ms = osKernelGetTickCount();
@@ -754,7 +785,7 @@ static void join_watchdog_arm(void)
 static void join_watchdog_fired(void *arg)
 {
     (void)arg;
-    if (s_join_held) {
+    if (JOIN_HELD()) {
         return;  // a timer that fired as the RF test took the radio
     }
     // The window that just expired was sized from the *current* retry_count
@@ -895,6 +926,62 @@ static void join_state_cb(sl_wisun_evt_t *evt)
                       (unsigned long)state);
     }
 }
+
+#if defined(NODESCALE_SECURE_BUILD)
+// A credential change (`cred apply`, `cred wipe`). The stack takes a
+// credential only while disconnected, so: disconnect, wait for it to land,
+// install what is stored now, and join if that is a credential. The join
+// watchdog stands down meanwhile; the join re-arms it. A disconnect that never
+// lands restarts the node, whose start installs the change. One loop runs at
+// a time: a change while it runs restarts its count, and its install reads
+// whatever is stored by then.
+#define CRED_POLL_MS  500U
+#define CRED_TRIES    20U
+static uint32_t s_cred_tries;
+static bool s_cred_rejoining;
+
+static void cred_rejoin(void *arg)
+{
+  (void)arg;
+  sl_wisun_join_state_t state = SL_WISUN_JOIN_STATE_DISCONNECTED;
+  (void)sl_wisun_get_join_state(&state);
+  if (state != SL_WISUN_JOIN_STATE_DISCONNECTED) {
+    if (++s_cred_tries >= CRED_TRIES) {
+      core_log(APP_LOG_LEVEL_ERROR, "cred: the disconnect never landed (join state %lu); restarting\n",
+               (unsigned long)state);
+      reset_reboot("cred: a new credential");
+    }
+    if (state != SL_WISUN_JOIN_STATE_DISCONNECTING) {
+      (void)sl_wisun_disconnect();
+    }
+    core_post_delayed(cred_rejoin, NULL, CRED_POLL_MS);
+    return;
+  }
+  s_cred_rejoining = false;
+  s_no_credential = !net_wisun_cred_install();
+  if (s_no_credential) {
+    osTimerStop(s_join_watchdog_timer);
+    return;
+  }
+  s_watchdog_retry_count = 0;
+  wisun_join_network("Credential");
+}
+
+void net_wisun_cred_rejoin(void)
+{
+  if (s_link_cb == NULL || s_join_held) {
+    return;  // not on Wi-SUN this boot, or the RF test's until a reboot: a start installs it
+  }
+  s_cred_tries = 0;
+  s_no_credential = true;  // no join, no watchdog, until the install
+  osTimerStop(s_join_watchdog_timer);
+  (void)sl_wisun_disconnect();
+  if (!s_cred_rejoining) {
+    s_cred_rejoining = true;
+    core_post_delayed(cred_rejoin, NULL, CRED_POLL_MS);
+  }
+}
+#endif
 
 const net_port_ops_t net_wisun_port = {
   .name = "wisun",

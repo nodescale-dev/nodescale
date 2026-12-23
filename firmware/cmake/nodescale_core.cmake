@@ -42,6 +42,7 @@
 # core, and ports/), and _dm_gen (the generated data model's folder).
 
 include_guard(GLOBAL)
+include(${CMAKE_CURRENT_LIST_DIR}/secure_profile.cmake)
 
 get_filename_component(_nodescale_core_fw ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 
@@ -237,6 +238,13 @@ macro(nodescale_core _nc_target)
         # the file's options rather than adding to them.
         sdk_source_include(slc wisun/plugin/sl_wisun_event_task.c ${_ports}/wisun/node/ws_evt_stack.h)
         sdk_pin(wisun/plugin/sl_wisun_event_task.c b9d1c6d44dcfe327aa102d09d28442e4c1b1351b1f08bb4df89cd60b45d78a24)
+        # A secure image carries no Wi-SUN credential: the node makes its own key
+        # and is enrolled over USB (ports/wisun/node/net_wisun_cred.h). A dev
+        # image joins with the SDK's demonstration chain and compiles none of it.
+        secure_profile_name(_nc_profile)
+        if(NOT _nc_profile STREQUAL "dev")
+            target_sources(${_nc_target} PRIVATE ${_ports}/wisun/node/net_wisun_cred.c)
+        endif()
     endif()
 
     if(_nc_VM)

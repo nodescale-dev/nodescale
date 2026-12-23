@@ -33,7 +33,7 @@ key="$tmp/dev.pem"
 printf 'a key' > "$key"
 export NODESCALE_SIGNING_KEY="$key" SIGN_PY="$fw/python/tools/sign.py" CHECK_CREDS_PY="$here/check_no_default_creds.py"
 # The Wi-SUN demo chain the scan refuses comes from the SDK, which a host test may not have:
-# a stand-in block (any 32 bytes, as one PEM certificate) joins it (tools/wisun_credentials.py).
+# a stand-in block (any 32 bytes, as one PEM certificate) joins it (tools/check_no_default_creds.py).
 demo_der="$tmp/demo.der"
 printf 'stand-in demo chain block 0123\x00\x01' > "$demo_der"
 { echo "-----BEGIN CERTIFICATE-----"; base64 < "$demo_der"; echo "-----END CERTIFICATE-----"; } > "$tmp/demo.pem"
