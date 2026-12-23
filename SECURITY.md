@@ -7,12 +7,12 @@
 
 Report a vulnerability privately, through **Report a vulnerability** on this repository's
 Security tab. If you cannot use GitHub, email **security@nodescale.org**. Do not open a public
-issue, pull request or discussion about it. GitHub calls a private report a security advisory. We
-do not publish it: we announce the fix in the release notes.
+issue, pull request or discussion about it. GitHub files a private report as a draft security
+advisory. We do not publish it: we announce the fix in the release notes.
 
 Say what is affected (the gateway, the node firmware, the console, the tools), the version or
 commit, how to reproduce it, and what an attacker gains. We reply in the private report, or by
-email to a report sent that way, and open a private report for it ourselves.
+email to a report sent that way, and open a private draft for it ourselves.
 
 ## What to expect
 
@@ -31,7 +31,7 @@ NodeScale is maintained by a small team. We:
 Every vulnerability follows the same steps, whether it was reported to us or found by a
 maintainer:
 
-1. A private report on this repository records it.
+1. A private draft on this repository records it.
 2. We develop and test the fix privately, and ship it in a new release.
 3. A line in that release's notes says what security issue it fixes.
 
@@ -51,7 +51,7 @@ Firia.
 
 ## Hearing about fixes
 
-Security fixes are announced in the release notes, also as a feed:
+Security fixes are announced in the release notes, which are also a feed:
 <https://github.com/nodescale-dev/nodescale/releases.atom>
 
 To hear of a new release from GitHub itself, watch this repository with **Custom**, then

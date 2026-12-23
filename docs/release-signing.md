@@ -197,8 +197,11 @@ with `SECURITY.md`, which you read from a source other than the download.
    `deploy/keys/statements/`). It attaches them with `SHA256SUMS` and the signing record to a
    GitHub release whose notes give the key's fingerprint. A release is a draft for its tag, which
    a person reviews and publishes once its candidate has passed the hardware checks
-   (`docs/release-checklist.md`). A dry run is a prerelease named `dryrun-<run id>`, titled
-   and noted DRY RUN, with no install steps in its notes. It changes nothing in the bundles.
+   (`docs/release-checklist.md`). The workflow's notes name no fixes: before publishing, that
+   person adds a line for each security fix in the release, from its section of `CHANGELOG.md`,
+   crediting whoever reported it unless they asked not to be named (`SECURITY.md`). A dry run is a
+   prerelease named `dryrun-<run id>`, titled and noted DRY RUN, with no install steps in its
+   notes. It changes nothing in the bundles.
 
 The workflow reads four repository variables, and the sign job fails naming any that is unset:
 `GCP_WIF_PROVIDER` (the workload identity provider), `GCP_SIGNER_SA` (the service account
