@@ -914,8 +914,8 @@ Each module holds:
 | its constants | `TAG_MAX_TAGS = const(8)` in `tagctl` |
 
 Committed modules exist for every *feature set* of the required packs (core and demo):
-`node`, `pwr`, `thrdnet`, `app`, `tagctl` and `envsns`. Of these an application registers its
-own (`envsns`, `tagctl`) and may take over `pwr`; the others are the core's, and their modules
+`node`, `pwr`, `thrdnet`, `app`, `tagctl`, `envsns` and `blesns`. Of these an application
+registers its own (`envsns`, `tagctl`, `blesns`) and may take over `pwr`; the others are the core's, and their modules
 serve to read their keys (3.9). Another pack's modules are not
 committed: `bundle.py` generates them from `shared/` into the bundle. The committed ones are
 regenerated after any edit in `shared/`, from the repository root:
@@ -1468,9 +1468,11 @@ committed), then runs `app restart`. This is not a bundle install:
 
 ### 7.2 A bundle, from the console
 
-`app install <app> <version>` downloads `<app>-<version>.sfpk` (the form a gateway signed) from
-the gateway's TFTP root, or `<app>-<version>.fpk` when there is none, and installs it as a gateway
-goal would, outside the goal: a failure is not latched. `app install`
+`app install <app> <version>` downloads the bundle from the gateway's TFTP root in the first form
+the gateway has, as a goal does: as a delta from the bundle that runs, in transit (`.fpz`), signed
+(`<app>-<version>.sfpk`, the form a gateway signed), or as uploaded (`.fpk`, never on a secure
+build, which stops at the signed form). It installs it as a
+gateway goal would, outside the goal: a failure is not latched. `app install`
 with no arguments installs the bundle already staged in the slot.
 
 ### 7.3 A bundle, from the gateway
@@ -1547,19 +1549,30 @@ point. `TheoryOfOps.md` 5.9 has the detail.
 
 **The core's commands from Python.** `nodescale.cli.run(line)` (API 8) runs one of the core's own
 commands as the gateway's `cmd` does and returns what it printed, so an application can read
-something no `nodescale` call gives yet. On Thread, `cli.run("ot <line>")` reaches the
-OpenThread CLI:
+something no `nodescale` call gives yet:
 
 ```python
 from nodescale import cli
-rloc16 = cli.run("ot rloc16").split()[0]   # the first word OpenThread's CLI printed
+neighbours = cli.run("nb").splitlines()   # the neighbour table, as the console prints it
 ```
+
+A secure build runs only the lines the gateway may run over the mesh (`shared/mesh_commands.py`):
+read-only status such as `nb`, `version`, `sys` or `dm <set> <prop>`, its words matched exactly,
+case included. Any other line of a core command raises `OSError` (`EPERM`): OpenThread's CLI
+(`ot <line>`), `repl`, bare `dfu`, a data-model write, and the commands that restart the
+application or reboot the node. A line it would run cut short (one holding a NUL, or of 528 bytes
+or more) raises `ValueError`, as in either build do an unknown command, a Python command,
+`py <statement>` and a line of more than 16 words. So an application meant for secure nodes uses
+only mesh-read lines, and `Node(secure=True)` in the SDK's tests holds it to them.
+
+A dev build runs every C command. On Thread, `cli.run("ot <line>")` reaches the OpenThread CLI.
+`repl` and `dfu` refuse, and their refusal is the text returned; a command that restarts the
+application or reboots the node does just that.
 
 It is an escape hatch: a command's wording may change with the core, so parse loosely and ask for
 a proper call. The VM waits for the answer (15 s at most) with the application's callbacks held,
 so do not call it in a tight loop. It refuses a Python command and `py` (call the Python
-directly) and is refused inside `dm.batch()`. A command that restarts the application or reboots
-the node does just that.
+directly) and is refused inside `dm.batch()`.
 
 **The REPL.** `repl` hands the USB console to the VM; over the mesh it is refused. If `main.py` is
 running, entering the REPL stops it, as Ctrl-C would. Then:

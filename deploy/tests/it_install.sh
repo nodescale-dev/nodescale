@@ -25,6 +25,8 @@
 #   - only the base services run (caddy, docker-proxy, gateway-server), and `nodescale-gateway
 #     status` exits 0;
 #   - the run's key is the trusted release key; the update timer and recover unit are enabled;
+#   - the TFTP rule's unit is enabled and has loaded it: nft lists table inet tftp_mesh_only, and
+#     its marker for tftpd-hpa is written;
 #     journald keeps the log in RAM; log2ram is installed;
 #   - the loopback check: gateway-server's 8080 and docker-proxy's 2375 on 127.0.0.1 only, and
 #     nothing but caddy's :8000 beyond the loopback;
@@ -103,6 +105,11 @@ check "nodescale-gateway status exits 0" '[ "$src" = 0 ]'
 check "the run's key is the trusted release key, the owner key" 'grep -qx "release keys: $fingerprint (owner key)" "$tmp/status.txt"'
 check "the update timer and the recover unit are enabled" \
   '[ "$(inside "systemctl is-enabled nodescale-update.timer nodescale-update-recover.service" | sort -u)" = enabled ]'
+tftp_table="$(inside "nft list table inet tftp_mesh_only" 2>&1)"
+check "the TFTP rule's unit is enabled and active, and the rule loaded" \
+  'inside "systemctl is-enabled --quiet nodescale-tftp-mesh-only.service && systemctl is-active --quiet nodescale-tftp-mesh-only.service" &&
+   grep -qF "udp dport 69 iifname != { \"lo\", \"tun0\", \"wpan0\" } drop" <<< "$tftp_table" &&
+   inside "test -s /run/nodescale-tftp/loaded"'
 check "journald keeps the log in RAM; log2ram is installed" \
   'inside "grep -qx Storage=volatile /etc/systemd/journald.conf.d/volatile.conf && dpkg -s log2ram > /dev/null"'
 

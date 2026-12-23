@@ -224,6 +224,7 @@ class RolloutCoordinator:
                 auto_retry_enabled=fw_settings.auto_retry_enabled,
                 auto_retry_delay_sec=fw_settings.auto_retry_delay_sec,
                 commit_rejoin_timeout_sec=fw_settings.commit_rejoin_timeout_sec,
+                firmware_provider=self._firmware_provider,
             )
 
             # Stamp stage completion the moment every device in the stage is

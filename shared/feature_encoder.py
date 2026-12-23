@@ -295,6 +295,10 @@ class PropDescriptor:
         init_value: Default initialization value (None means type default)
         c_field_name: Field name in C struct (defaults to name if not set)
         c_type_override: Override the C type (e.g., "alarm_state_t" instead of uint32_t)
+        app_only: Carried only by an application on the node, which registers
+            its set from its bundle; no compiled image is built with it
+            (build_image_registry), so no C firmware reports, accepts or
+            stores a setting it does not act on
     """
     name: str
     key: int
@@ -307,6 +311,7 @@ class PropDescriptor:
     init_value: Any = _NO_INIT
     c_field_name: str = ""
     c_type_override: Optional[str] = None
+    app_only: bool = False
 
     def __post_init__(self):
         if not self.c_field_name:

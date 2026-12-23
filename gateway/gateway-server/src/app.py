@@ -43,7 +43,7 @@ from src.api.peer import is_trusted_cloud_origin
 from src.api.router_manifest import composed_api_routers
 from src.composition.advertisement import composed_broadcast_state, composed_broadcast_status, hand_over_advertise_gate
 from src.composition.conflicts import check_composition, check_routes
-from src.composition.contract import CorePort, LateLifespanContext, LifespanContext
+from src.composition.contract import CorePort, LateLifespanContext, LifespanContext, PollHandlerDeps
 from src.composition.pack_commands import hand_over_command_service, merge_command_handlers
 from src.composition.pack_registries import install_pack_registries
 from src.composition.pack_services import ComposedPackServices
@@ -812,6 +812,7 @@ def _init_device_update_callback(
     commands_manager: Any = None,
     pack_ingestion_handlers: Sequence[Callable[..., Any]] = (),
     pack_pre_view_model_handlers: Sequence[Callable[..., Any]] = (),
+    pack_poll_handlers: Sequence[Callable[[PollHandlerDeps], Any]] = (),
     device_event_ring: Any = None,
     polled_rows: tuple[Any, ...] = (),
     learned_schema_service: Any = None,
@@ -826,7 +827,9 @@ def _init_device_update_callback(
     packs' lifespan services returned (``PackServices.ingestion_handlers``);
     ``pack_pre_view_model_handlers``
     the factories whose handlers run just before the view-model cache
-    (``PackServices.pre_view_model_handlers``). ``gateway_context_service``
+    (``PackServices.pre_view_model_handlers``); ``pack_poll_handlers`` the
+    factories whose handlers run after the core's alarm handlers
+    (``PackServices.poll_handlers``). ``gateway_context_service``
     builds each rebuilt view model's context; it is returned when the
     view-model cache exists, and None otherwise.
     """
@@ -945,6 +948,7 @@ def _init_device_update_callback(
 
         # Post-ingest handlers the composed packs contribute, each given this chain's node registry.
         pack_handlers = [make(node_registry=node_reg) for make in pack_ingestion_handlers]
+        poll_deps = PollHandlerDeps(alarm_registry=alarm_registry, node_registry=node_reg)
 
         handlers = [
             make_auto_commission_handler(db, alarm_registry, mesh_service),
@@ -981,6 +985,8 @@ def _init_device_update_callback(
             ),
             make_app_failure_alarm_handler(alarm_registry, node_reg),
             make_app_hold_alarm_handler(alarm_registry, node_reg, app_hold_effects),
+            # After the core's alarm handlers, so a pack's handler sees the alarms this poll raised.
+            *(make(poll_deps) for make in pack_poll_handlers),
             make_temp_trends_handler(temp_trends_registry, node_reg) if temp_trends_registry is not None else None,
             make_asset_tag_handler(
                 asset_tag_registry,
@@ -1198,6 +1204,12 @@ async def _init_firmware(
             log.info("Using mock firmware provider (DEV_USE_MOCK_FIRMWARE=true)")
         else:
             firmware_provider = FilesystemFirmwareProvider()
+            # Each bundle's transit file (.fpz), for one uploaded before the
+            # gateway wrote them. Best-effort: without them nodes fetch the .fpk.
+            try:
+                await asyncio.to_thread(firmware_provider.sync_transit)
+            except OSError as e:
+                log.warning("Bundles in transit not written: %s", e)
 
         # TFTP writability preflight. Firmware uploads write .gbl
         # files into FIRMWARE_TFTP_ROOT; if the dir is not writable the failure
@@ -2243,6 +2255,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: C901
             commands_manager=commands_manager,  # drift alarms
             pack_ingestion_handlers=packs_served.ingestion_handlers,
             pack_pre_view_model_handlers=packs_served.pre_view_model_handlers,
+            pack_poll_handlers=packs_served.poll_handlers,
             device_event_ring=device_event_ring,
             polled_rows=tuple(rows for rows in (device_summary_service, *pack_rows) if rows is not None),
             learned_schema_service=app.state.learned_schema_service,

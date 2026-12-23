@@ -7,7 +7,7 @@ The ``nodescale`` command is ``nodescale_sdk.cli``. The node ABI a bundle is bui
 ``_abi.py``, generated from the core's sources (``firmware/python/tools/gen_sdk_abi.py``).
 """
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 from ._abi import API_VERSION, MPY_ARCH, MPY_VERSION
 

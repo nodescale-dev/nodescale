@@ -99,11 +99,14 @@ it is not built.
 
 ### 10.3 The bootloader and the slot
 
-The bootloader installs a core only from an image the core verified and armed
-(`bootloader_verifyImage`, `bootloader_setImageToBootload`), or, when the core region itself is
-invalid, from the slot's bootload list. In both cases it parses an image from offset 0 and stops
-at the image's end tag; it never reads past it, never erases the slot, and decompresses straight into
-the core region. So:
+The bootloader installs a core from the slot at a reset whose reason is a bootload request
+(the commit's `bootloader_rebootAndInstall()`) or a bad application: it takes whatever GBL at the
+slot's offset 0 passes its parse and CRC. `bootloader_setImageToBootload()` changes nothing with
+one storage slot, so what keeps an image from installing is that the core requests the install
+only for an image it verified and armed, and that no other GBL with a valid end tag is left in the
+slot (a core rebuilt from its delta writes its end tag last, `FirmwareUpdate.md` 2.5). It
+parses a GBL from offset 0 and stops at the GBL's end tag; it never reads past it, never erases
+the slot, and decompresses straight into the core region. So:
 
 - **An application image is never taken for a firmware image.** It sits at the slot's top, never
   at offset 0, and a ROMFS image does not start with the bootloader's header tag; a parse of one would fail its checks.

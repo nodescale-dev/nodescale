@@ -8,8 +8,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from src.core.alarms.gateway_derived import is_gateway_derived_alarm
 from src.core.alarms.learned_alarms import LEARNED_ALARMS
-from src.core.alarms.use_cases.alarm_domain import GATEWAY_DERIVED_ALARM_SETS
 from src.core.devices.exceptions.node_not_found import NodeNotFoundError
 from src.core.devices.node_queries import get_config
 from src.core.observability.use_cases.source_taxonomy import (
@@ -43,9 +43,10 @@ def _send_firmware_ack(
 
     A compiled board takes its ack on ``alarms_ack``; a learned set on the
     property its application's spec names for the ack role, and none at all
-    when the spec names none.
+    when the spec names none. A gateway-derived alarm has no bit on the node,
+    so its acknowledgement writes nothing.
     """
-    if not mesh_service or not store or feature_set in GATEWAY_DERIVED_ALARM_SETS:
+    if not mesh_service or not store or is_gateway_derived_alarm(feature_set, alarm_id):
         return
     # set_single_property is imported at call time: a module-level import of
     # set_device_properties here would create an import cycle at startup.

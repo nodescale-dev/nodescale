@@ -40,6 +40,7 @@ secure node would refuse it; one with no site key sends the ``.fpk``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections import deque
 from dataclasses import dataclass, replace
@@ -48,11 +49,13 @@ from typing import TYPE_CHECKING, Any
 
 from src.core.devices.use_cases.commands.set_device_properties import set_device_properties
 from src.core.firmware.constants import APP_PROCESSOR as APP
+from src.core.firmware.constants import BUNDLE_FILE_EXTENSION
 from src.core.firmware.rules import get_firmware_properties
 from src.core.firmware.rules.bundle_rules import signed_form_path
+from src.core.firmware.rules.bundle_transit import transit_filename, transit_names
 from src.core.mfota.entities import Campaign, CampaignStatus, CurvePoint, PassRecord, PauseReason
 from src.core.mfota.rules import eligibility, progress
-from src.core.mfota.rules.fragments import Image, target_bytes
+from src.core.mfota.rules.fragments import TARGET_APP_TRANSIT, Image, target_bytes
 from src.core.mfota.rules.pacing import MeshPacing, frag_size_for, pacing_for
 from src.core.mfota.schemas import (
     MulticastCampaignView,
@@ -454,17 +457,21 @@ class MfotaCampaignService:
         in_rollout = sorted(set(node_ids) & self._rollouts.get_active_node_ids())
         if in_rollout:
             raise CampaignConflictError(f"In an active rollout: {', '.join(in_rollout)}")
-        elsewhere = sorted(
-            f"{f.name} ({f.mesh_id})"
-            for f in read_node_facts(
-                store=self._store, node_registry=self._node_registry, processor=processor, node_ids=node_ids
-            )
-            if f.mesh_id is not None and f.mesh_id != mesh.id
+        facts = read_node_facts(
+            store=self._store, node_registry=self._node_registry, processor=processor, node_ids=node_ids
         )
+        elsewhere = sorted(f"{f.name} ({f.mesh_id})" for f in facts if f.mesh_id is not None and f.mesh_id != mesh.id)
         if elsewhere:
             raise CampaignError(f"Not on the {mesh.id} mesh: {', '.join(elsewhere)}")
+        # A bundle goes in transit when every node's core expands it; one that
+        # does not, or one with no facts to tell, would drop the campaign unseen.
+        transit = (
+            processor == APP
+            and {f.node_id for f in facts} >= set(node_ids)
+            and all(eligibility.takes_transit(f, self._receiver_roles) for f in facts)
+        )
 
-        image = self._load_image(processor, version, frag_size, technology=mesh.technology)
+        image = self._load_image(processor, version, frag_size, technology=mesh.technology, transit=transit)
         t = now()
         campaign = Campaign(
             campaign_id=campaign_id,
@@ -487,8 +494,9 @@ class MfotaCampaignService:
         self._campaign, self._image = campaign, image
         self._spawn_loop(campaign, enroll=True)
         log.info(
-            "Multicast campaign %s started on %s: %s %s, image 0x%08X, K=%d x %d B, %d nodes, %.2f pkt/s, parity %s",
+            "Multicast campaign %s started on %s: %s %s%s, image 0x%08X, K=%d x %d B, %d nodes, %.2f pkt/s, parity %s",
             campaign_id, mesh.id, processor, version if processor == APP else f"v{version}",
+            " in transit" if image.target == TARGET_APP_TRANSIT else "",
             image.image_id, image.frag_count, image.frag_size,
             len(campaign.node_ids), rate_pps, "on" if parity else "off",
         )  # fmt: skip
@@ -503,6 +511,8 @@ class MfotaCampaignService:
         c = self._require(CampaignStatus.PAUSED)
         if self._image is None or self._image.image_id != c.image_id:
             image = self._load_image(c.processor, c.version, c.frag_size)
+            if image.image_id != c.image_id and c.processor == APP:
+                image = self._load_image(c.processor, c.version, c.frag_size, transit=True)
             if image.image_id != c.image_id:
                 raise CampaignError(
                     f"The library's {c.processor} {c.version} is no longer image 0x{c.image_id:08X}; "
@@ -729,7 +739,12 @@ class MfotaCampaignService:
             return signed, True
         return path, False
 
-    def _load_image(self, processor: str, version: str, frag_size: int | None, *, technology: str = "wisun") -> Image:
+    def _load_image(
+        self, processor: str, version: str, frag_size: int | None, *, technology: str = "wisun", transit: bool = False
+    ) -> Image:
+        """The image a campaign sends: a bundle's signed form when there is one, else the file as
+        uploaded; in transit (its .fpz, target 5) instead when ``transit`` and the library has
+        one made from that very form."""
         path, signed = self._library_file(processor, version)
         if path is None:
             raise CampaignError(f"{processor} {version} is not in the firmware library")
@@ -739,10 +754,21 @@ class MfotaCampaignService:
                 f"{version} has no signed form in the firmware library, so a secure node would refuse it: "
                 "upload it again so this gateway signs it"
             )
+        target = target_bytes()[processor]
+        # The bundle crosses in transit when asked, signed or not: the node
+        # expands it into the form it was made from and checks that as a whole one.
         data = self._image_bytes(processor, path)
+        if bundle and transit:
+            # Only a transit file made from this very build and form: one left
+            # from a bundle uploaded again over it would send the old build, and
+            # one of the unsigned form a secure node would refuse.
+            fpz = path.with_name(transit_filename(path.with_suffix(BUNDLE_FILE_EXTENSION).name))
+            with contextlib.suppress(OSError):
+                if fpz.is_file() and transit_names(packed := fpz.read_bytes(), data):
+                    data, target = packed, TARGET_APP_TRANSIT
         try:
             return Image(
-                target=target_bytes()[processor],
+                target=target,
                 version=0.0 if bundle else float(version),
                 app_id=version if bundle else None,
                 data=data,

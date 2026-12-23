@@ -14,9 +14,20 @@
  *     read afterwards and acknowledged as already written.
  *   - fg_verify starts the slot's check, which runs in slices (fw_slot.c), and
  *     is answered when the check reports.
- *   - fg_commit of an FG25 image answers before it acts, since the commit
- *     reboots the node; an MG24 image or a bundle is started first and then
- *     answered, since neither takes the port away.
+ *   - fg_commit is started first and then answered, so a commit the node
+ *     could not start is answered as refused and can be sent again. An FG25
+ *     image's runs as an event, and is answered once that event has either
+ *     set the reboot, which comes late enough for the answer to go out before
+ *     the port does, or failed.
+ *
+ * A data file (such as another board's image an application sends on) is
+ * written as data_fetch.c writes one from the gateway, under its rules: the
+ * slot's lowest writer, refused while a firmware or bundle goal is under way
+ * or waiting, or anything is staged or armed. Its check is the CRC alone; once
+ * checked it is handed to data_fetch as READY under the name fg_init gave, so
+ * the application reads it as it reads a fetched file. Its commit does nothing
+ * but end the session: the file stays in the slot, readable, until another
+ * writer takes the slot.
  */
 
 #include "usb_dfu.h"
@@ -33,6 +44,7 @@
 #include "fw_fetch.h"
 #include "fw_slot_owner.h"
 #include "crc32.h"
+#include "data_fetch.h"
 #include "mfota_asm.h"
 #include "coproc_dfu.h"
 #include "ota_mgr.h"
@@ -51,11 +63,11 @@
 
 typedef enum {
   ST_OK = 0,
-  ST_REFUSED,     // preconditions not met: the slot busy, the image too big
-  ST_STATE,       // the op does not belong in the session's state
-  ST_ARGS,        // unknown op, or malformed arguments
+  ST_REFUSED,     // preconditions not met: the slot busy, the image too big; a core's commit to send again
+  ST_STATE,       // the op does not belong in the session's state, or the armed image is gone
+  ST_ARGS,        // unknown op, malformed arguments, or a commit of another version
   ST_SEQUENCE,    // the chunk is not where the stream is
-  ST_FLASH,       // the slot write failed
+  ST_FLASH,       // the slot write failed, or the commit did and no reboot follows
   ST_VERIFY,      // the image does not verify
 } status_t;
 
@@ -87,6 +99,9 @@ static struct {
   uint32_t written;
   uint32_t crc;
   int64_t verify_slot;
+  bool committing;           // a core's commit runs: commit_slot is answered when it ends
+  int64_t commit_slot;
+  char name[DATA_FETCH_NAME_MAX];   // a data file's, from fg_init
 } s;
 
 // The last session, for `dfu status`.
@@ -242,6 +257,18 @@ static bool arg_bytes(QCBORDecodeContext *d, const uint8_t **ptr, size_t *len)
   return true;
 }
 
+static bool arg_text(QCBORDecodeContext *d, char *out, size_t cap)
+{
+  QCBORItem item;
+  if (QCBORDecode_GetNext(d, &item) != QCBOR_SUCCESS || item.uDataType != QCBOR_TYPE_TEXT_STRING ||
+      item.val.string.len == 0 || item.val.string.len >= cap) {
+    return false;
+  }
+  memcpy(out, item.val.string.ptr, item.val.string.len);
+  out[item.val.string.len] = '\0';
+  return strchr(out, '/') == NULL;
+}
+
 // Answerable in any state, so the host can look first and follow an MG24
 // update or a bundle's trial once the session that started it has ended:
 // [slot, 0, fwMainCur, fwMainSta, fwMainArm, slot size] as in protocol 1, then
@@ -279,15 +306,20 @@ static void op_init(QCBORDecodeContext *d, int64_t slot)
     return;
   }
   (void)arg_int(d, &target);   // absent from a protocol-1 host: an FG25 image
-  if (target != FW_IMAGE_MAIN && target != FW_IMAGE_COPROC && target != FW_IMAGE_APP) {
+  bool versioned = target == FW_IMAGE_MAIN || target == FW_IMAGE_COPROC;
+  if (!versioned && target != FW_IMAGE_APP && target != FW_IMAGE_DATA) {
     send_status(slot, ST_ARGS);
     return;
   }
-  if (size <= 0 || (target != FW_IMAGE_APP && version <= 0.0f)) {
+  // A data file is named, as the gateway's would be: data_fetch holds it under it.
+  char name[DATA_FETCH_NAME_MAX] = "";
+  if (size <= 0 || (versioned && version <= 0.0f) ||
+      (target == FW_IMAGE_DATA && !arg_text(d, name, sizeof name))) {
     send_status(slot, ST_ARGS);
     return;
   }
-  if (slot_busy() != NULL || !fw_slot_begin_held((fw_image_target_t)target, (uint32_t)size)) {
+  if (slot_busy() != NULL || (target == FW_IMAGE_DATA && data_fetch_usb_refusal() != NULL) ||
+      !fw_slot_begin_held((fw_image_target_t)target, (uint32_t)size)) {
     send_status(slot, ST_REFUSED);
     return;
   }
@@ -295,7 +327,8 @@ static void op_init(QCBORDecodeContext *d, int64_t slot)
   cancel_pending();
   s.state = SESS_WRITING;
   s.target = (fw_image_target_t)target;
-  s.version = target == FW_IMAGE_APP ? 0.0f : version;
+  s.version = versioned ? version : 0.0f;
+  memcpy(s.name, name, sizeof s.name);
   s.declared = (uint32_t)size;
   s.written = 0;
   s.crc = 0;
@@ -366,14 +399,25 @@ static void check_done(fw_slot_check_result_t result)
   if (!s.active || s.state != SESS_VERIFYING) {
     return;
   }
+  if (result == FW_SLOT_CHECK_NOT_RUN) {
+    // Not checked, not wrong: the image is still whole, for fg_verify again.
+    s.state = SESS_WRITING;
+    send_status(s.verify_slot, ST_REFUSED);
+    return;
+  }
   if (result != FW_SLOT_CHECK_ARMED) {
     s.state = SESS_IDLE;
     send_status(s.verify_slot, ST_VERIFY);
     return;
   }
   // As a download's: an FG25 image armed for its commit, an MG24 image or a
-  // bundle staged, the record surviving a reboot.
-  fw_slot_stage_record(s.target, s.version, s.crc, s.declared);
+  // bundle staged, the record surviving a reboot; a data file never staged,
+  // but READY for the application to read.
+  if (s.target == FW_IMAGE_DATA) {
+    data_fetch_adopt(s.name, s.declared, s.crc);
+  } else {
+    fw_slot_stage_record(s.target, s.version, s.crc, s.declared);
+  }
   s.state = SESS_ARMED;
   send_status(s.verify_slot, ST_OK);
 }
@@ -403,24 +447,51 @@ static void op_commit(QCBORDecodeContext *d, int64_t slot)
     send_status(slot, ST_STATE);
     return;
   }
-  if (!arg_float(d, &version) || (s.target != FW_IMAGE_APP && !fw_version_eq(version, s.version))) {
-    send_status(slot, ST_REFUSED);
+  bool versioned = s.target == FW_IMAGE_MAIN || s.target == FW_IMAGE_COPROC;
+  if (!arg_float(d, &version) || (versioned && !fw_version_eq(version, s.version))) {
+    send_status(slot, ST_ARGS);
+    return;
+  }
+  if (s.target == FW_IMAGE_DATA) {
+    // Nothing to apply: the file stays READY for the application.
+    send_status(slot, ST_OK);
+    s.done = true;
     return;
   }
   if (s.target == FW_IMAGE_MAIN) {
     if (!fw_version_eq(fw_slot_armed_version(), s.version)) {
-      send_status(slot, ST_REFUSED);
+      send_status(slot, ST_STATE);
       return;
     }
-    // Answered first: the commit reboots the node and takes the port with it.
-    send_status(slot, ST_OK);
-    (void)fw_slot_commit_if_armed(s.version);
-    s.done = true;
+    // The commit runs from AppMain's queue: commit_poll() answers it. Refused
+    // (the queue full), the image stays armed and the session with it, for the
+    // host to send fg_commit again.
+    s.committing = fw_slot_commit_if_armed(s.version);
+    s.commit_slot = slot;
+    if (!s.committing) {
+      send_status(slot, ST_REFUSED);
+    }
     return;
   }
   bool started = s.target == FW_IMAGE_COPROC ? ota_mgr_apply_coproc(s.version) : bundle_mgr_install_staged();
   send_status(slot, started ? ST_OK : ST_REFUSED);
   s.done = started;
+}
+
+// A core's commit has ended once its reboot is set, or once the slot commits
+// no more: the bootloader did not take the image, or the trial's record did not
+// write, and the node runs on.
+static void commit_poll(void)
+{
+  if (fw_slot_rebooting()) {
+    s.committing = false;
+    s.done = true;
+    send_status(s.commit_slot, ST_OK);
+  } else if (!fw_slot_committing()) {
+    s.committing = false;
+    s.state = SESS_IDLE;
+    send_status(s.commit_slot, ST_FLASH);
+  }
 }
 
 static void dispatch(const char *cmd, QCBORDecodeContext *d)
@@ -507,6 +578,11 @@ void usb_dfu_poll(void)
     end(EXIT_DTR);
     return;
   }
+  if (s.committing) {
+    s.last_ms = now;
+    commit_poll();   // no more input is read until it has answered, nor does the cap end it
+    return;
+  }
   if (now - s.start_ms >= CAP_MS) {
     end(EXIT_CAP);
     return;
@@ -521,7 +597,7 @@ void usb_dfu_poll(void)
   }
   s_last.polls++;
   int c;
-  for (int i = 0; i < PUMP_MAX && !s_pend.busy && !s.done && (c = console_dfu_getc()) >= 0; i++) {
+  for (int i = 0; i < PUMP_MAX && !s_pend.busy && !s.committing && !s.done && (c = console_dfu_getc()) >= 0; i++) {
     s.last_ms = now;
     s_last.rx_bytes++;
     if (c != 0) {
@@ -556,10 +632,10 @@ void usb_dfu_poll(void)
 
 static void show_status(void)
 {
-  static const char *const targets[] = { "none", "FG25", "MG24", "bundle" };
+  static const char *const targets[] = { "none", "FG25", "MG24", "bundle", "data" };
   printf("\r\ndfu: %s; last session: exit %s, %s, %lu of %lu B, %lu frames (%lu bad, %lu chunks again), "
          "%lu replies (%lu too long), %lu B in, %lu polls, last %s (status %d)",
-         s.active ? "in a session" : "idle", EXIT_NAMES[s_last.exit], targets[s_last.target <= 3 ? s_last.target : 0],
+         s.active ? "in a session" : "idle", EXIT_NAMES[s_last.exit], targets[s_last.target <= 4 ? s_last.target : 0],
          (unsigned long)s_last.written, (unsigned long)s_last.declared, (unsigned long)s_last.frames,
          (unsigned long)s_last.bad_frames, (unsigned long)s_last.repeats, (unsigned long)s_last.replies,
          (unsigned long)s_last.unencoded, (unsigned long)s_last.rx_bytes, (unsigned long)s_last.polls, s_last.cmd,
@@ -599,7 +675,7 @@ static void cmd_dfu(int argc, char *argv[])
   fw_slot_hold(true);
   app_log_info("dfu: a session starts; the log is muted until it ends\n");
   // The banner is the last text before the port goes binary; the host waits for it.
-  printf("\r\nDFUFG READY %d wp2 chunk=%d idle=%u cap=%u targets=fg25,mg24,app\r\n", PROTOCOL_VERSION, CHUNK_MAX,
+  printf("\r\nDFUFG READY %d wp2 chunk=%d idle=%u cap=%u targets=fg25,mg24,app,data\r\n", PROTOCOL_VERSION, CHUNK_MAX,
          IDLE_MS / 1000u, CAP_MS / 1000u);
   fflush(stdout);
   // A delimiter after it: whatever of the banner a host has not read yet ends

@@ -43,6 +43,11 @@
  * bundle manager installs it when app.set names it (bundle_mgr.c). Its state
  * is not a node word: it is read back through mfota_asm_get_status().
  *
+ * Target 5 is the same bundle in transit (.fpz, bundle.h): enrolled and
+ * reported as target 3 is, and expanded by the slot's check into the bundle,
+ * which is staged as target 3. A core before it drops target 5 at rule 1, so
+ * the gateway sends it only to nodes whose core takes it.
+ *
  * The receive rules, in order:
  *   1. Drop unless the header is well formed, the target is in the port's
  *      table or a bundle, the version equals that target's enrollment, and

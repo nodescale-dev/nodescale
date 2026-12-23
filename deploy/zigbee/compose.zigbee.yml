@@ -89,6 +89,8 @@ services:
       - ./radio:/radio:ro
       # Mounted from outside the image, so start-up logic ships with the compose files.
       - ./zigbee/entrypoint.sh:/usr/local/bin/zigbee-entrypoint.sh:ro
+      # nodescale-gateway radio's busy files: the entrypoint waits while its radio's is there.
+      - ./radio-busy:/run/nodescale-radio-busy:ro
       - ./zigbee/configuration.yaml:/usr/local/share/zigbee/configuration.yaml:ro
       # The network (its key and PAN IDs) and the paired devices, kept across restarts and image
       # updates so devices stay paired.

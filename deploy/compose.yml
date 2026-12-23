@@ -14,7 +14,9 @@
 #
 # Every service shares the host's network (`network_mode: host`), so the services find one
 # another on 127.0.0.1, wisun-br's tunnel interface is the host's, and nodes on the mesh reach
-# gateway-server's mesh ports and TFTP directly. Only caddy listens beyond the loopback.
+# gateway-server's mesh ports and TFTP directly. Only caddy listens beyond the loopback, and
+# tftpd-hpa for the mesh: a host rule (host/nodescale-tftp-mesh-only, which install.sh sets up)
+# drops TFTP requests from any other interface, and tftpd-hpa refuses to start without it.
 #
 # Images. Each service reads its whole image reference from its own variable, and falls back to
 # <registry>/<image>:<tag>, where the registry is REGISTRY, or `localhost` when it is unset:
@@ -75,6 +77,8 @@ services:
       # configuration instead of an image rebuild. It execs wsbrd with "$@".
       - ./wsbrd/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - ./wsbrd/storage:/var/lib/wsbrd
+      # nodescale-gateway radio's busy files: the entrypoint waits while its radio's is there.
+      - ./radio-busy:/run/nodescale-radio-busy:ro
       - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
 
   gateway-server:
@@ -179,6 +183,12 @@ services:
         read_only: true
         volume:
           nocopy: true
+      # The marker nodescale-tftp-mesh-only.service writes once the host rule keeping TFTP to
+      # the mesh is loaded. tftpd refuses to start without it, so a rule that failed to load
+      # means no TFTP rather than TFTP on every interface.
+      - /run/nodescale-tftp:/run/nodescale-tftp:ro
+    environment:
+      - TFTP_RULE_MARKER=/run/nodescale-tftp/loaded
 
   docker-proxy:
     # The only Docker API gateway-server has. proxy/haproxy.cfg allows the calls it makes, by

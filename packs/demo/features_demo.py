@@ -3,7 +3,8 @@
 
 """Demo data-model fragment: the demo product's feature sets.
 
-envsns (a mikroBUS temp/humidity board) and the envsensor/envnode role presets.
+envsns (a mikroBUS temp/humidity board), blesns (BLE sensors heard nearby) and
+the envsensor/envnode role presets.
 Assembled into the data model by features_desc.py, which is the entry point:
 import from there, not here.
 """
@@ -27,8 +28,9 @@ else:
 # recorded in the demo pack's lock, packs/demo/feature_allocation.lock.yaml;
 # each set's enable-mask position stays in shared/feature_allocation.lock.yaml.
 
-# 64 is the first demo-range key; 65-95 are free for more demo sets.
+# 64 is the first demo-range key; 66-95 are free for more demo sets.
 FEATURE_KEY_ENVSNS = 64  # Environmental sensing (temp/humidity) — DEMO product
+FEATURE_KEY_BLESNS = 65  # BLE sensors heard nearby (BTHome v2) — DEMO product
 
 
 # =============================================================================
@@ -160,6 +162,128 @@ ENVSNS_FEATURE = FeatureSet(
 # (+ press_high/press_low thresholds and two more alarm bits only if the demo
 # wants pressure alarms.)
 
+
+# =============================================================================
+#                         BLESNS FEATURE SET  (DEMO product, key 65)
+# =============================================================================
+# BLE sensors near the node that broadcast their readings in the open BTHome
+# v2 format (service data UUID 0xFCD2, unencrypted): a coin-cell temperature
+# tag, a temperature and humidity sensor. The envsensor application listens
+# for them (firmware/python/lib/blesens.py) and reports the strongest
+# BLESNS_MAX_SENSORS in range, one array element per sensor, every array as
+# long as sens_count. The node orders the reported sensors by address, so an
+# element keeps its sensor while the same ones stay in range.
+#
+# A reading the sensor does not send is NaN (temperature, humidity, voltage)
+# or BLESNS_BATT_NONE (battery). sens_age is the seconds since the sensor was
+# last heard, in BLESNS_AGE_STEP_S steps and capped at 250, so it moves once
+# every few seconds rather than on every poll.
+#
+# Its three settings persist at (65 << 8) | key (0x4101-0x4103), as envsns's
+# do (the extended NV layout above).
+
+BLESNS_ALARM_ENUM = EnumDef(
+    name="blesns_alarm_id_t",
+    description="BLE sensor alarm IDs (bit positions in alarm bitmask)",
+    values=[
+        EnumValue("BLESNS_ALM_LISTEN_FAULT", 0, "BLE listener failure on the coprocessor"),
+        EnumValue("BLESNS_ALM_OVERFLOW", 1, "More sensors in range than BLESNS_MAX_SENSORS"),
+    ],
+)
+
+BLESNS_FEATURE = FeatureSet(
+    name="blesns",
+    key=FEATURE_KEY_BLESNS,
+    description="BLE sensors: BTHome v2 temperature, humidity and battery readings heard nearby",
+    conflicts=[],
+    constants=[
+        # Six, not tagctl's eight: the envsensor role carries envsns, tagctl
+        # and this set in one fget reply, and six keeps that reply's worst
+        # case under 90 % of its 1024-byte budget (eight would take 93 %).
+        Constant("BLESNS_MAX_SENSORS", 6, "Maximum number of BLE sensors reported"),
+        Constant("BLESNS_BATT_NONE", 255, "sens_batt of a sensor that sends no battery level"),
+        Constant("BLESNS_AGE_STEP_S", 10, "sens_age's step (seconds)"),
+    ],
+    enums=[
+        BLESNS_ALARM_ENUM,
+    ],
+    properties=[
+        # --- Settings (NV) ---
+        PropDescriptor("listen_en", 1, PropType.BOOL, PropAccess.RW_NV,
+                      description="Listen for BLE sensors",
+                      init_value=True),
+        PropDescriptor("sens_timeout", 2, PropType.UINT16, PropAccess.RW_NV,
+                      description="Seconds not heard before a sensor is dropped",
+                      init_value=180),
+        PropDescriptor("rssi_thresh", 3, PropType.INT32, PropAccess.RW_NV,
+                      description="Min RSSI to consider a sensor in range (dBm)",
+                      init_value=-90),
+
+        # --- Status ---
+        PropDescriptor("sens_count", 8, PropType.UINT8, PropAccess.READ,
+                      description="Number of sensors reported",
+                      init_value=0),
+
+        # --- Alarm status (standard quartet, as tagctl's) ---
+        PropDescriptor("alarm", 12, PropType.UINT8, PropAccess.READ,
+                      description="Overall alarm state",
+                      c_field_name="alarm_state",
+                      c_type_override="alarm_state_t",
+                      init_value="ALARM_STATE_NO_ALARM"),
+        PropDescriptor("alarms_active", 13, PropType.UINT64, PropAccess.READ,
+                      description="Bitmask of active alarm IDs",
+                      init_value=0),
+        PropDescriptor("alarms_rtn", 14, PropType.UINT64, PropAccess.READ,
+                      description="Bitmask of alarms returned to normal",
+                      init_value=0),
+        PropDescriptor("alarms_ack", 15, PropType.UINT64, PropAccess.RW,
+                      description="Write to acknowledge RTN alarms",
+                      init_value=0),
+
+        # --- Per-sensor arrays, ordered by address ---
+        PropDescriptor("sens_addr", 16, PropType.UINT64_ARRAY, PropAccess.READ,
+                      description="Per-sensor BLE address (lower 48 bits of uint64)",
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=0),
+        PropDescriptor("sens_temp", 17, PropType.FLOAT_ARRAY, PropAccess.READ,
+                      description="Per-sensor temperature (C); NaN when not sent",
+                      change_detect=ChangeDetect.DEADBAND_DEFAULT,
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=float('nan')),
+        PropDescriptor("sens_hum", 18, PropType.FLOAT_ARRAY, PropAccess.READ,
+                      description="Per-sensor relative humidity (%); NaN when not sent",
+                      change_detect=ChangeDetect.DEADBAND_1_0,
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=float('nan')),
+        PropDescriptor("sens_batt", 19, PropType.UINT8_ARRAY, PropAccess.READ,
+                      description="Per-sensor battery level (%); BLESNS_BATT_NONE when not sent",
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=0),
+        PropDescriptor("sens_volt", 20, PropType.FLOAT_ARRAY, PropAccess.READ,
+                      description="Per-sensor battery voltage (V); NaN when not sent",
+                      change_detect=ChangeDetect.DEADBAND_DEFAULT,
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=float('nan')),
+        PropDescriptor("sens_rssi", 21, PropType.FLOAT_ARRAY, PropAccess.READ,
+                      description="Per-sensor RSSI (dBm), the strongest in the last window it was heard",
+                      change_detect=ChangeDetect.DEADBAND_1_0,
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=float('nan')),
+        PropDescriptor("sens_age", 22, PropType.UINT8_ARRAY, PropAccess.READ,
+                      description="Per-sensor seconds since it was last heard "
+                                  "(BLESNS_AGE_STEP_S steps, at most 250)",
+                      array_max_count="BLESNS_MAX_SENSORS",
+                      count_field="sens_count",
+                      init_value=0),
+    ],
+)
+
 # =============================================================================
 #                              ROLES
 # =============================================================================
@@ -168,12 +292,13 @@ DEMO_ROLES = [
     Role(
         # DEMO product node. node + pwr are always-on and OR'd in automatically.
         # Bundles both demo showcase apps on one node — temp/humidity on the
-        # mikroBUS socket, BLE tags on the node's BLE radio (no hardware contention). A
+        # mikroBUS socket, BLE tags and BLE sensors on the node's BLE radio (no
+        # hardware contention). A
         # tags-free env-only role (features=["envsns"]) is the trivial split
         # alternative if the demo wants the two apps on separate devices.
         name="envsensor",
-        features=["envsns", "tagctl"],
-        description="Environmental sensing demo node (temp/humidity + BLE asset tags)",
+        features=["envsns", "tagctl", "blesns"],
+        description="Environmental sensing demo node (temp/humidity + BLE asset tags + BLE sensors)",
     ),
     Role(
         # DEMO product node without BLE tags: the bare temp/humidity sensor, for
@@ -207,7 +332,7 @@ DEMO_ROLES = [
 
 DEMO_FRAGMENT = Fragment(
     pack="demo",
-    feature_sets=[ENVSNS_FEATURE],
+    feature_sets=[ENVSNS_FEATURE, BLESNS_FEATURE],
     roles=DEMO_ROLES,
     spec=spec_beside(__file__, "demo.spec.json"),
 )

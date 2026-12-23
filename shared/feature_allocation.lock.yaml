@@ -35,8 +35,9 @@
 #     another pack's. Set names stay unique across every pack.
 #   - `position` is a set's node.featureMask bit, and is as permanent as its
 #     key: an image carrying only some sets keeps each one's bit. Positions are
-#     append-only too (next free: 13). A core set needs one; an application
-#     pack's new set takes none (a node reports it once registered).
+#     append-only too (next free: 14). A core set needs one, and so does a set
+#     a role names (a role's mask is built from its sets' bits); any other
+#     application pack set takes none (a node reports it once registered).
 #   - Removing a property means tombstoning its key: add it to the set's
 #     retired_keys in its fragment AND to retired_properties below.
 #     The test refuses an inventory key that vanished or changed name without
@@ -61,9 +62,10 @@ feature_sets:
 # The enable-mask position of each pack set that has one. Positions are one
 # namespace for every pack. The framework's packs' are here; the bits in
 # reserved_pack_positions are left for other packs, and a pack that claims
-# one names it in its own lock. A pack's new set takes none.
+# one names it in its own lock. A pack set takes one only when a role names it.
 pack_set_positions:
   envsns: 10
+  blesns: 13
 reserved_pack_positions: [1, 2, 3, 4, 6, 7, 9]
 
 properties:

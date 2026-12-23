@@ -16,6 +16,10 @@ the first release that reads a bundle's signature, which refuses a signed
 bundle outright. The pack declares that release beside its receivers, under
 ``SIGNED_BUNDLES``; a device type that declares none is not refused for it.
 
+A bundle sent unsigned crosses in transit (compressed) only when every node's
+core expands it: the pack declares that release under ``TRANSIT_ROLE``
+(``takes_transit``). Otherwise the campaign sends the bundle whole.
+
 A bundle's campaign selects by application: by default the nodes that run that
 application at another version. One running another application, or none, is
 offered but not ticked. Pure.
@@ -37,6 +41,11 @@ if TYPE_CHECKING:
 # The key, beside the processors, under which a device type names the first main SoC release
 # of its board whose core reads a bundle's signature. An older core refuses a signed bundle.
 SIGNED_BUNDLES = "app-signed"
+
+# The key, likewise, under which a device type names the first main SoC release of its board whose
+# core expands a bundle in transit (.fpz, core.firmware.rules.bundle_transit), a
+# target-5 campaign. An older core drops that target unseen.
+TRANSIT_ROLE = "app-transit"
 
 # What a product's packs declare: each device type whose firmware carries the
 # receiver, with the first main SoC release of its board that does, per processor,
@@ -132,6 +141,16 @@ def assess(
 def _first_fed_version(node: NodeFacts) -> float | None:
     fed = next((t for t in IMAGE_TARGETS.all() if t.apply is ImageApply.FED), None)
     return node.versions.get(fed.id) if fed is not None else None
+
+
+def takes_transit(node: NodeFacts, receiver_roles: ReceiverRoles) -> bool:
+    """Whether the node's core expands a bundle in transit (a target-5 campaign).
+
+    A core before it drops the campaign unseen, so one node that does not, or
+    whose version is not yet reported, means the campaign sends the bundle whole.
+    """
+    first = receiver_roles.get(node.device_type or "", {}).get(TRANSIT_ROLE)
+    return first is not None and node.core_cur is not None and compare_versions(f"{node.core_cur:g}", first) >= 0
 
 
 def _app_reason(app_cur: str | None, app_id: str) -> str | None:

@@ -20,9 +20,10 @@
 // full store does. While a committed move is unfinished, its staged records
 // read as the pack's own until a write or a delete replaces them.
 //
-// Every pack's put() and delete() spend from a write budget, 900 B an hour up
-// to 8 KB of flash bytes, kept across a reset (nv_budget.h): an empty one
-// raises EIO, as a full store does, and app.nvBudgetRefused counts the refusals.
+// put() and delete() spend from the node's one write budget, which every
+// pack's application shares: 900 B an hour up to 8 KB of flash bytes, kept
+// across a reset (nv_budget.h). An empty budget raises EIO, as a full store
+// does, and app.nvBudgetRefused counts the refusals.
 //
 // NVM3 takes its own lock (a critical section on Series 2), so the VM task
 // calls it directly, as AppMain does.

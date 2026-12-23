@@ -6,6 +6,7 @@
 #include "bundle_mgr.h"
 
 #include <ctype.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,6 +45,7 @@
 #define GOAL_ATTEMPTS            3   // downloads of a goal before it fails
 #define GOAL_RETRY_MS         5000   // after a failed download, before the next
 #define GOAL_HOLDOFF_MS     300000   // a goal that could not be fetched, before it is tried again
+#define GOAL_RESET_INSTALLS      3   // installs of a goal a reset cut short, with no application, before it stays failed
 #define LOCK_RETRY_MS           10   // an AppMain handler that found the lock held, before it runs again
 
 #define LOCK_BUSY_REPLY "busy: an application is starting; try again"
@@ -151,13 +153,18 @@ static lost_msg_t s_lost;       // AppMain's
 // CLI's are not, and never latch a failure. A goal that failed is latched:
 // one whose bundle failed (it is bad, or this core cannot run it) in NV until
 // app.set changes, since installing it again would fail again, after every
-// reboot; one that could not be fetched in RAM, for GOAL_HOLDOFF_MS. Before
+// reboot, or for a secure node's NO_SITE_KEY, until the site key is stored;
+// one that could not be fetched in RAM, for GOAL_HOLDOFF_MS. Before
 // the VM restarts to install a goal, the latch is written as TRIAL_RESET, so
 // a reset during the install or the trial is a failure the next boot knows;
-// in this boot it is armed, not a failure, until the install ends.
+// in this boot it is armed, not a failure, until the install ends. A reset is
+// no fault of the bundle's: when no application runs in its place (none was
+// installed, or there was no copy to return to), the goal is installed again
+// after GOAL_HOLDOFF_MS, GOAL_RESET_INSTALLS installs in all (reset_retry()).
 typedef struct {
   char goal[APP_ID_CHARS];
-  uint8_t err;   // app_err_t
+  uint8_t err;     // app_err_t
+  uint8_t tries;   // TRIAL_RESET: the goal's installs a reset cut short, this one included
 } failed_rec_t;
 
 static failed_rec_t s_failed;          // goal "" when none
@@ -168,6 +175,7 @@ static bool s_failed_loaded;
 static bool s_for_goal;
 static char s_goal[APP_ID_CHARS];      // the goal the attempts count toward
 static uint32_t s_goal_attempts;
+static uint8_t s_reset_tries;          // the goal's installs a reset cut short, carried from latch to latch
 static uint64_t s_goal_end_ms;         // the last attempt's end
 static char s_want_app[BUNDLE_APP_MAX];
 static char s_want_version[BUNDLE_VERSION_MAX];
@@ -236,6 +244,7 @@ static void latch_failed(const char *goal, app_err_t err, bool nv)
   memset(&s_failed, 0, sizeof s_failed);
   strncpy(s_failed.goal, goal, sizeof s_failed.goal - 1);
   s_failed.err = err;
+  s_failed.tries = s_reset_tries + (err == APP_ERR_TRIAL_RESET);   // a download's failure keeps the count
   s_failed_nv = nv;
   s_failed_armed = false;
   s_failed_ms = get_system_time_ms();
@@ -278,6 +287,8 @@ static void fail(app_err_t err, const char *why)
 // ---------------------------------------------------------------- verify
 
 static void verify_step(void *arg);
+static bool s_rebuilt;   // the bundle being checked was rebuilt from a delta or a transit file
+static bool refetch_signed(const char *why);
 
 static void verify_next(void)
 {
@@ -336,12 +347,18 @@ static void verify_step_locked(void)
   sha256_final(&s_sha, digest);
   if (memcmp(digest, s_slot + body, SHA256_LEN) != 0) {
     fw_slot_forget_staged();
-    fail(APP_ERR_BAD_BUNDLE, "hash mismatch");
+    if (!refetch_signed("hash mismatch")) {
+      fail(APP_ERR_BAD_BUNDLE, "hash mismatch");
+    }
     return;
   }
   bundle_sig_verdict_t sig = bundle_sig_check(&s_info, s_slot, site_key_get());
   if (sig != BUNDLE_SIG_ACCEPT) {
     fw_slot_forget_staged();
+    // A node holding no site key refuses every form alike.
+    if (sig != BUNDLE_SIG_NO_KEY && refetch_signed(bundle_sig_verdict_name(sig))) {
+      return;
+    }
     fail(sig == BUNDLE_SIG_NO_KEY ? APP_ERR_NO_SITE_KEY : sig == BUNDLE_SIG_UNSIGNED ? APP_ERR_UNSIGNED : APP_ERR_BAD_SIGNATURE,
          bundle_sig_verdict_name(sig));
     return;
@@ -376,14 +393,19 @@ bool bundle_mgr_incompatible(uint32_t api, uint32_t mpy, char *why, size_t why_s
   return false;
 }
 
-// Check the staged bundle's header against this core, then hash it.
-static void verify(void)
+// Check the staged bundle's header against this core, then hash it. @p rebuilt:
+// it was rebuilt from a delta or a transit file just fetched, so a failed check
+// fetches it signed and whole (refetch_signed()).
+static void verify(bool rebuilt)
 {
+  s_rebuilt = rebuilt;
   uint32_t size = fw_slot_app_staged_size();
   s_slot = fw_slot_mapped();
   memset(&s_info, 0, sizeof s_info);
   if (size == 0 || s_slot == NULL) {
-    fail(APP_ERR_BAD_BUNDLE, "the slot holds no bundle");
+    if (!refetch_signed("the slot holds no bundle")) {
+      fail(APP_ERR_BAD_BUNDLE, "the slot holds no bundle");
+    }
     return;
   }
   uint32_t h = bundle_header_len(s_slot);
@@ -392,14 +414,18 @@ static void verify(void)
                          : bundle_parse(s_slot + BUNDLE_PREFIX_LEN, h, size, &s_info);
   if (err != BUNDLE_OK) {
     fw_slot_forget_staged();
-    fail(APP_ERR_BAD_BUNDLE, bundle_err_name(err));
+    if (!refetch_signed(bundle_err_name(err))) {
+      fail(APP_ERR_BAD_BUNDLE, bundle_err_name(err));
+    }
     return;
   }
   char why[64];
   if (s_for_goal && (strcmp(s_info.app, s_want_app) != 0 || strcmp(s_info.version, s_want_version) != 0)) {
     (void)snprintf(why, sizeof why, "it holds %s %s", s_info.app, s_info.version);
     fw_slot_forget_staged();
-    fail(APP_ERR_BAD_BUNDLE, why);
+    if (!refetch_signed(why)) {
+      fail(APP_ERR_BAD_BUNDLE, why);
+    }
     return;
   }
   const char *core[BUNDLE_CORE_MAX];
@@ -421,35 +447,172 @@ static void verify(void)
 // ----------------------------------------------------------------- fetch
 
 static net_addr_t s_fetch_gateway;
-static bool s_fetch_signed;  // the download asks for the signed form (bundle.h)
 static fw_fetch_result_t s_fetch_result;   // fetch_done()'s, while the lock was held
+
+// The bundle is fetched in the first form the gateway serves: as a delta from
+// the bundle that runs, <app>-<version>.<hash>.fpd; then in transit, .fpz;
+// then signed and whole, .sfpk, which a gateway with a site key writes; then
+// whole, .fpk (bundle.h). A gateway that signs makes its delta and transit
+// file from the signed form, so either rebuilds the .sfpk byte for byte. A
+// form that did not serve is followed by the next (not found, the image
+// refused by the slot, a delta whose base is not the application's image, a
+// stream that did not expand; the signed form only when not found),
+// at once, in the same attempt, and from then on until the goal changes. A
+// secure build installs only a signed bundle, so it never fetches the .fpk:
+// with no signed form on the gateway the attempt ends, and the next, after
+// the hold-off, starts again from the delta or the transit file, which the
+// gateway makes once it has signed; or, when one of those was there and
+// served nothing this node installs, from the signed form alone. A bundle rebuilt from a delta or
+// a transit file that then fails its check (its hash, its signature, another
+// application) is fetched signed and whole in the same way: only forward, so
+// the signed form failing its own check ends the attempt. So is one a goal
+// finds staged (multicast's, or a download a reset cut short in its check);
+// one that fails before any gateway is heard (a goal's first tick after a
+// boot) ends the attempt as NET, retried, never latched in NV. On a secure
+// node holding no site key, any of these ends it at once as NO_SITE_KEY,
+// gateway or none, latched until a key is stored, as start_fetch() does.
+// A transfer that failed is tried again as it was. The bundle that runs is
+// the same in every form, and every form is checked the same way once staged
+// (verify()).
+typedef enum {
+  FETCH_DELTA,
+  FETCH_TRANSIT,
+  FETCH_SIGNED,
+  FETCH_WHOLE,
+  FETCH_STAGED,   // never fetched: the bundle a goal found in the slot
+} fetch_form_t;
+
+#if defined(NODESCALE_SECURE_BUILD)
+#define FETCH_LAST FETCH_SIGNED
+#else
+#define FETCH_LAST FETCH_WHOLE
+#endif
+
+static fetch_form_t s_fetch_form;          // the form the download running asks for
+static char s_fetch_app[BUNDLE_APP_MAX];   // the bundle the download is for, as asked
+static char s_fetch_version[BUNDLE_VERSION_MAX];
+static char s_fallback_for[APP_ID_CHARS];  // "<app>@<version>" whose fetch starts at s_fallback
+static fetch_form_t s_fallback;
+static bool s_fallback_checked;            // s_fallback came from a rebuilt bundle that failed its check
 
 static void fetch_done(fw_fetch_result_t result);
 
-static bool fetch_form(bool signed_form)
+static bool fetch_form(fetch_form_t form)
 {
+  static const char *const ext[] = { BUNDLE_DELTA_EXT, BUNDLE_Z_EXT, BUNDLE_SIGNED_EXT, BUNDLE_EXT };
   char name[TFTP_GET_FILENAME_MAX];
-  if (snprintf(name, sizeof name, "%s-%s.%s", s_info.app, s_info.version,
-               signed_form ? BUNDLE_SIGNED_EXT : BUNDLE_EXT) >= (int)sizeof name ||
-      !fw_fetch_start_file(FW_IMAGE_APP, name, 0.0f, &s_fetch_gateway, fetch_done)) {
+  const char *app = s_fetch_app;
+  const char *version = s_fetch_version;
+  int n = form == FETCH_DELTA
+              ? snprintf(name, sizeof name, "%s-%s.%s.%s", app, version, features_get_app()->hash, ext[form])
+              : snprintf(name, sizeof name, "%s-%s.%s", app, version, ext[form]);
+  bool z = form == FETCH_DELTA || form == FETCH_TRANSIT;
+  if (n >= (int)sizeof name ||
+      !fw_fetch_start_file(z ? FW_IMAGE_APP_Z : FW_IMAGE_APP, name, 0.0f, &s_fetch_gateway, fetch_done)) {
     return false;
   }
-  s_fetch_signed = signed_form;
+  s_fetch_form = form;
   app_log_info("Bundle: downloading %s\n", name);
   return true;
 }
 
-// The gateway has no signed form (it does not sign): ask for the bundle as built.
-static void fetch_unsigned(void *arg)
+// The form an attempt starts from: the one fallen back to for this bundle,
+// else the delta while a bundle runs (app.hash), else the transit file: a node
+// running no bundle has no base for a delta.
+static fetch_form_t first_form(void)
+{
+  char id[APP_ID_CHARS];
+  (void)snprintf(id, sizeof id, "%s@%s", s_fetch_app, s_fetch_version);
+  return strcmp(id, s_fallback_for) == 0           ? s_fallback
+         : strlen(features_get_app()->hash) == 16 ? FETCH_DELTA
+                                                  : FETCH_TRANSIT;
+}
+
+static void fetch_next(void *arg)
 {
   (void)arg;
-  if (!handler_lock(fetch_unsigned)) {
+  if (!handler_lock(fetch_next)) {
     return;
   }
-  if (s_state == ST_FETCHING && !fetch_form(false)) {
+  if (s_state == ST_FETCHING && !fetch_form(first_form())) {
     fail(APP_ERR_NET, "the download did not start");
   }
   unlock();
+}
+
+// From now on, this bundle is fetched as @p form, starting at once.
+// @p checked: a form before @p form was there but served nothing this node
+// installs (it did not stage, or what it rebuilt failed its check); once so
+// for a bundle, so for the rest of its fallbacks.
+static void fall_back(fetch_form_t form, bool checked, const char *what, const char *why)
+{
+  static const char *const as[] = { "as a delta", "in transit", "signed", "whole", "staged" };
+  char id[APP_ID_CHARS];
+  (void)snprintf(id, sizeof id, "%s@%s", s_fetch_app, s_fetch_version);
+  checked = checked || (s_fallback_checked && strcmp(id, s_fallback_for) == 0);
+  (void)snprintf(s_fallback_for, sizeof s_fallback_for, "%s", id);
+  s_fallback = form;
+  s_fallback_checked = checked;
+  app_log_info("Bundle: %s %s %s %s; fetching it %s\n", s_fallback_for, as[s_fetch_form], what, why, as[form]);
+  if (!post_event_handler(fetch_next, NULL)) {
+    post_event_handler_delayed(fetch_next, NULL, 10);
+  }
+}
+
+// A form that did not serve: fetch the next at once, in the same attempt. The
+// signed form is followed only when the gateway has none (it holds no site
+// key): one it has and that did not serve would not serve unsigned either.
+// A secure build follows it with nothing (FETCH_LAST). A failure that says
+// nothing about the form (no answer, the slot busy or taken by another
+// writer, a write that failed, a read-back that does not match what arrived)
+// ends the attempt instead, so the next one asks for the same form again; the
+// slot refusing the form itself (FW_FETCH_REFUSED: too big, no room, a first
+// block it does not take) falls back like a form that is not there.
+static bool fetch_next_instead(fw_fetch_result_t result)
+{
+  if (s_fetch_form == FETCH_LAST || result == FW_FETCH_NET || result == FW_FETCH_SLOT || result == FW_FETCH_CRC ||
+      (s_fetch_form == FETCH_SIGNED && result != FW_FETCH_NOT_FOUND)) {
+    return false;
+  }
+  fall_back((fetch_form_t)(s_fetch_form + 1), result != FW_FETCH_NOT_FOUND, result == FW_FETCH_NOT_FOUND ? "is not" : "did not stage",
+            result == FW_FETCH_NOT_FOUND ? "on the gateway" : fw_fetch_result_name(result));
+  return true;
+}
+
+// A bundle rebuilt from a delta or a transit file, or found staged, that failed
+// its check (verify()): fetch it signed and whole, in the same attempt. The
+// gateway made that form from a bundle this node does not install (unsigned,
+// signed by another key, another build); the signed form is the one it would
+// install.
+static bool refetch_signed(const char *why)
+{
+  if (!s_rebuilt) {
+    return false;
+  }
+  s_rebuilt = false;
+  // The bundle asked for, which is what a failure from here names.
+  memset(&s_info, 0, sizeof s_info);
+  strncpy(s_info.app, s_fetch_app, sizeof s_info.app - 1);
+  strncpy(s_info.version, s_fetch_version, sizeof s_info.version - 1);
+#if defined(NODESCALE_SECURE_BUILD)
+  // A node holding no site key refuses the signed form too, so it fails as
+  // NO_SITE_KEY without the download, as start_fetch() does, gateway or none.
+  if (site_key_get() == NULL) {
+    char reason[96];   // the verdict, then why the slot's bundle failed
+    (void)snprintf(reason, sizeof reason, "%s (%s)", bundle_sig_verdict_name(BUNDLE_SIG_NO_KEY), why);
+    fail(APP_ERR_NO_SITE_KEY, reason);
+    return true;
+  }
+#endif
+  if (!net_core_gateway(&s_fetch_gateway)) {
+    char reason[96];   // why it is not fetched signed, then why the slot's bundle failed
+    (void)snprintf(reason, sizeof reason, "no gateway heard to fetch it signed (%s)", why);
+    fail(APP_ERR_NET, reason);
+    return true;
+  }
+  set_state(ST_FETCHING);
+  fall_back(FETCH_SIGNED, true, "failed its check:", why);
+  return true;
 }
 
 static void fetch_again(void *arg)
@@ -460,25 +623,34 @@ static void fetch_again(void *arg)
 
 static void fetch_done_locked(fw_fetch_result_t result)
 {
-  if (s_state != ST_FETCHING) {
+  if (s_state != ST_FETCHING || s_fetch_form == FETCH_STAGED) {
     return;
   }
-  if (result == FW_FETCH_NOT_FOUND && s_fetch_signed) {
-    s_fetch_signed = false;
-    if (!post_event_handler(fetch_unsigned, NULL)) {
-      post_event_handler_delayed(fetch_unsigned, NULL, 10);
+  if (result != FW_FETCH_OK && fetch_next_instead(result)) {
+    return;
+  }
+#if defined(NODESCALE_SECURE_BUILD)
+  if (result == FW_FETCH_NOT_FOUND && s_fetch_form == FETCH_SIGNED) {
+    // Reached because no other form was there: the gateway, once it signs,
+    // makes the delta and the transit file too, so the next attempt starts
+    // from them. Reached because one was there and served nothing this node
+    // installs: the next asks for the signed form alone, not that one again.
+    if (!s_fallback_checked) {
+      s_fallback_for[0] = '\0';
     }
+    fail(APP_ERR_NOT_FOUND, "no signed form on the gateway");   // the .fpk would not install
     return;
   }
+#endif
   if (result != FW_FETCH_OK) {
     app_err_t err = result == FW_FETCH_NOT_FOUND ? APP_ERR_NOT_FOUND
-                    : result == FW_FETCH_SLOT    ? APP_ERR_SLOT
+                    : result == FW_FETCH_SLOT || result == FW_FETCH_REFUSED ? APP_ERR_SLOT
                     : result == FW_FETCH_VERIFY  ? APP_ERR_BAD_BUNDLE
                                                  : APP_ERR_NET;
     fail(err, fw_fetch_result_name(result));
     return;
   }
-  verify();
+  verify(s_fetch_form == FETCH_DELTA || s_fetch_form == FETCH_TRANSIT);
 }
 
 static void fetch_done(fw_fetch_result_t result)
@@ -599,7 +771,7 @@ bool bundle_mgr_install_starts(void)
     (void)stage_clear();   // a committed move: finished, its records the moving pack's
   }
   if (s_install_pending && nv_stage_moving()) {
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: the NV records' move did not finish; no install starts until it does\n");
+    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: the NV records' move did not finish; no install until it does\n");
   }
   bool held = s_install_pending && rename_held();
   if (s_install_pending && !held && nv_stage_unsure()) {
@@ -607,7 +779,7 @@ bool bundle_mgr_install_starts(void)
     // records are not known to be the application's, so they go and the
     // installed pack's stay. An application's
     // start would have settled them (bundle_mgr_app_started()).
-    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: a lost pass's NV records were dropped; its rename is not known\n");
+    core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: a lost pass's NV records were dropped; its rename is unknown\n");
     (void)stage_clear();
   }
   if (s_install_pending && (held || nv_stage_waiting(due))) {
@@ -814,7 +986,7 @@ static bool trial_renaming_locked(void)
       return false;
     }
     core_log(APP_LOG_LEVEL_ERROR,
-             "ERROR: Bundle: NVM3 refused the pass's mark; with no rollback copy the trial passes unmarked\n");
+             "ERROR: Bundle: NVM3 refused the pass's mark; with no copy the trial passes unmarked\n");
   }
   s_rec.passed = 1;
   if (nvm3_writeData(nvm3_defaultHandle, NV_KEY_APP_TRIAL, &s_rec, sizeof s_rec) != ECODE_NVM3_OK) {
@@ -1048,7 +1220,7 @@ static void adopt_pack_of(const char *pack)
     if (!nv_stage_mark_renamed(pack)) {
       s_rename_held = true;
       (void)snprintf(s_rename_pack, sizeof s_rename_pack, "%s", pack);
-      core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: NVM3 refused the move of the trial's NV records; they stay staged, its pack's, and the next start tries again\n");
+      core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: NVM3 refused the trial's NV records' move; the next start tries again\n");
       data_model_unlock();
       return;
     }
@@ -1059,7 +1231,7 @@ static void adopt_pack_of(const char *pack)
     (void)nv_purge_app_sets();
     nv_stage_adopt_t moved = nv_stage_adopt(pack);
     if (moved == NV_STAGE_NOT_MOVED) {
-      core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: NVM3 refused the move of the trial's NV records; they stay staged, its pack's, and the next start tries again\n");
+      core_log(APP_LOG_LEVEL_ERROR, "ERROR: Bundle: NVM3 refused the trial's NV records' move; the next start tries again\n");
       data_model_unlock();
       return;
     }
@@ -1258,7 +1430,7 @@ static void report_enrolled(app_properties_t *a)
     a->sta = APP_STA_STAGED;
     a->err = APP_ERR_NONE;
     a->pct = 100;
-  } else if (img.in_progress && img.target == FW_IMAGE_APP) {
+  } else if (img.in_progress && (img.target == FW_IMAGE_APP || img.target == FW_IMAGE_APP_Z)) {
     a->sta = APP_STA_DOWNLOADING;
     a->err = APP_ERR_NONE;
     a->pct = img.app_pct;
@@ -1271,16 +1443,30 @@ static void report_enrolled(app_properties_t *a)
   }
 }
 
-static bool start_fetch(const char *app, const char *version, const net_addr_t *gateway)
+// Fetch the bundle, for the goal or not. False when no download could start
+// (one runs, or the name is too long). A secure node holding no site key
+// refuses every form alike, so it fails the attempt as NO_SITE_KEY without
+// a download, and returns true with the state left idle.
+static bool start_fetch(const char *app, const char *version, const net_addr_t *gateway, bool for_goal)
 {
   memset(&s_info, 0, sizeof s_info);
   strncpy(s_info.app, app, sizeof s_info.app - 1);
   strncpy(s_info.version, version, sizeof s_info.version - 1);
+  (void)snprintf(s_fetch_app, sizeof s_fetch_app, "%s", app);
+  (void)snprintf(s_fetch_version, sizeof s_fetch_version, "%s", version);
   s_last[0] = '\0';
   s_fetch_gateway = *gateway;
-  if (!fetch_form(true)) {
+#if defined(NODESCALE_SECURE_BUILD)
+  if (site_key_get() == NULL) {
+    s_for_goal = for_goal;
+    fail(APP_ERR_NO_SITE_KEY, bundle_sig_verdict_name(BUNDLE_SIG_NO_KEY));
+    return true;
+  }
+#endif
+  if (!fetch_form(first_form())) {
     return false;
   }
+  s_for_goal = for_goal;
   set_state(ST_FETCHING);
   return true;
 }
@@ -1291,14 +1477,25 @@ static void load_failed(void)
   failed_rec_t rec;
   uint32_t type;
   size_t len;
+  memset(&rec, 0, sizeof rec);
+  // A record written before tries was kept counts none.
   if (nvm3_getObjectInfo(nvm3_defaultHandle, NV_KEY_APP_FAILED, &type, &len) != ECODE_NVM3_OK ||
-      len != sizeof rec || nvm3_readData(nvm3_defaultHandle, NV_KEY_APP_FAILED, &rec, sizeof rec) != ECODE_NVM3_OK) {
+      (len != sizeof rec && len != offsetof(failed_rec_t, tries)) ||
+      nvm3_readData(nvm3_defaultHandle, NV_KEY_APP_FAILED, &rec, len) != ECODE_NVM3_OK) {
     return;
   }
   rec.goal[sizeof rec.goal - 1] = '\0';
   s_failed = rec;
   s_failed_nv = true;
   app_log_info("Bundle: %s failed before this boot (error %u)\n", rec.goal, (unsigned)rec.err);
+}
+
+// The latched goal's failure is a reset's in its install or trial, with no
+// application running in its place: it is tried again after GOAL_HOLDOFF_MS,
+// until GOAL_RESET_INSTALLS installs of it were cut short.
+static bool reset_retry(const app_properties_t *a)
+{
+  return s_failed.err == APP_ERR_TRIAL_RESET && s_failed.tries < GOAL_RESET_INSTALLS && a->cur[0] == '\0';
 }
 
 bool bundle_mgr_goal_pending(void)
@@ -1333,8 +1530,17 @@ static void goal_tick(void)
   if (s_failed.goal[0] != '\0' && (strcmp(s_failed.goal, a->set) != 0 || strcmp(a->set, a->cur) == 0)) {
     forget_failed();   // another goal, none, or this one met after all: the latch is spent
   }
-  if (s_failed.goal[0] != '\0' && !s_failed_nv && get_system_time_ms() - s_failed_ms >= GOAL_HOLDOFF_MS) {
-    forget_failed();   // could not be fetched: try again
+#if defined(NODESCALE_SECURE_BUILD)
+  if (s_failed.goal[0] != '\0' && s_failed.err == APP_ERR_NO_SITE_KEY && site_key_get() != NULL) {
+    forget_failed();   // the site key it lacked is stored now: the goal is tried afresh
+    s_goal[0] = '\0';
+  }
+#endif
+  if (s_failed.goal[0] != '\0' && (!s_failed_nv || reset_retry(a)) &&
+      get_system_time_ms() - s_failed_ms >= GOAL_HOLDOFF_MS) {
+    s_reset_tries = s_failed.tries;
+    forget_failed();   // could not be fetched, or cut short by a reset with nothing running: try again
+    strncpy(s_goal, a->set, sizeof s_goal - 1);   // the same goal: its count stands
     s_goal_attempts = 0;
   }
   report_idle();
@@ -1358,8 +1564,10 @@ static void goal_tick(void)
   }
   if (strcmp(s_goal, a->set) != 0) {
     strncpy(s_goal, a->set, sizeof s_goal - 1);
+    s_fallback_for[0] = '\0';   // its fetch starts at the first form again
     s_goal_attempts = 0;
     s_goal_end_ms = 0;
+    s_reset_tries = 0;
   }
   if (s_goal_attempts > 0) {
     a->sta = APP_STA_DOWNLOADING;   // between attempts
@@ -1367,21 +1575,25 @@ static void goal_tick(void)
   if (ota_mgr_busy() || (s_goal_end_ms != 0 && get_system_time_ms() - s_goal_end_ms < GOAL_RETRY_MS)) {
     return;
   }
-  // Staged by a campaign: install it as it is.
+  // Staged by a campaign, or by a download a reset cut short in its check:
+  // install it as it is. One that fails its check is fetched signed, as a
+  // rebuilt one is (refetch_signed()).
   if (staged_is(s_want_app, s_want_version)) {
     app_log_info("Bundle: %s is staged; installing it without a download\n", a->set);
     s_last[0] = '\0';
     s_for_goal = true;
     s_goal_attempts++;
-    verify();
+    (void)snprintf(s_fetch_app, sizeof s_fetch_app, "%s", s_want_app);
+    (void)snprintf(s_fetch_version, sizeof s_fetch_version, "%s", s_want_version);
+    s_fetch_form = FETCH_STAGED;
+    verify(true);
     return;
   }
   net_addr_t gateway;
   if (!net_core_gateway(&gateway)) {
     return;
   }
-  if (start_fetch(s_want_app, s_want_version, &gateway)) {
-    s_for_goal = true;
+  if (start_fetch(s_want_app, s_want_version, &gateway, true)) {
     s_goal_attempts++;
   }
 }
@@ -1465,7 +1677,7 @@ static void trial_passed(uint64_t age)
   features_get_app()->sta = APP_STA_ACTIVE;
   outcome("%s %s installed", s_info.app, s_info.version);
   strncat(s_last, s_installed.why, sizeof s_last - strlen(s_last) - 1);
-  app_log_info("Bundle: %s %s passed its trial in %lu s; it is the active application\n", s_info.app,
+  app_log_info("Bundle: %s %s passed its trial in %lu s; it is active\n", s_info.app,
                s_info.version, (unsigned long)(age / 1000u));
   set_state(ST_IDLE);
 }
@@ -1603,7 +1815,7 @@ bool bundle_mgr_install_staged(void)
   if (started) {
     s_last[0] = '\0';
     s_for_goal = false;
-    verify();
+    verify(false);
   }
   unlock();
   return started;
@@ -1617,13 +1829,13 @@ static void cli_install_locked(int argc, char *argv[])
   }
   if (argc < 3) {
     if (fw_slot_app_staged_size() == 0) {
-      printf("\r\nthe slot holds no bundle; app install <app> <version> downloads one");
+      printf("\r\nno bundle in the slot; app install <app> <version> fetches one");
       return;
     }
     printf("\r\ninstalling the staged bundle");
     s_last[0] = '\0';
     s_for_goal = false;
-    verify();
+    verify(false);
     return;
   }
   net_addr_t gateway;
@@ -1631,9 +1843,12 @@ static void cli_install_locked(int argc, char *argv[])
     printf("\r\nno gateway heard yet");
     return;
   }
-  s_for_goal = false;
-  if (!start_fetch(argv[1], argv[2], &gateway)) {
+  if (!start_fetch(argv[1], argv[2], &gateway, false)) {
     printf("\r\nbusy, or the name is too long");
+    return;
+  }
+  if (s_state != ST_FETCHING) {
+    printf("\r\n%s", s_last);
     return;
   }
   printf("\r\ndownloading %s %s", argv[1], argv[2]);
@@ -1738,7 +1953,7 @@ static void show_locked(void)
   }
   printf("\r\npack: %s", features_get_app()->pack[0] != '\0' ? features_get_app()->pack : "none");
   if (s_run_wrong_net) {
-    printf("\r\nnetworks: this node's, %s, is not among those app.json names (app.wrongNet)", net_core_name());
+    printf("\r\nnetworks: this node's (%s) is not in app.json's (app.wrongNet)", net_core_name());
   }
   if (s_lost.err != APP_ERR_NONE) {
     printf("\r\nlost: %s, %s (app.err %u)", s_lost.goal[0] ? s_lost.goal : "the application", s_lost.why,
@@ -1762,7 +1977,7 @@ static void show_locked(void)
   printf("\r\ngoal: %s", a->set[0] != '\0' ? a->set : "none");
   if (s_failed.goal[0] != '\0' && !(s_failed_armed && bundle_mgr_busy())) {
     printf("; %s failed (error %u)%s", s_failed.goal, (unsigned)s_failed.err,
-           s_failed_nv ? ", not tried again until app.set changes" : ", tried again after a holdoff");
+           s_failed_nv && !reset_retry(a) ? ", held until app.set changes" : ", tried again later");
   } else if (s_goal_attempts > 0 && a->set[0] != '\0' && strcmp(s_goal, a->set) == 0 && strcmp(a->set, a->cur) != 0) {
     printf("; %lu attempts", (unsigned long)s_goal_attempts);
   }

@@ -1,1 +1,0 @@
-The reference console has a Zigbee page: the paired devices with their battery, link quality and last report, a device's raw state, the network, and permit join and the device actions for an operator. Its rail entry shows only while the 2.4 GHz radio runs Zigbee.

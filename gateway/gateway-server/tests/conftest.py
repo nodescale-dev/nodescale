@@ -69,8 +69,9 @@ def reset_process_globals() -> None:
     snapshot tests all get the same guarantee. Anything else module-global and
     mutable belongs in this list.
     """
-    # A pack's own process-global state is reset by its test plugin
-    # (``pytest_configure`` above loads each pack's).
+    # A pack's own process-global state is reset by its test plugin, which a
+    # product running these fixtures loads from its own conftest
+    # (tests/README.md, "Running these tests against a product's packs").
 
     # Consecutive handler-failure counts, surfaced by the health endpoint.
     from src.core.devices.use_cases.handlers.poll_orchestration import (
@@ -97,7 +98,8 @@ def reset_process_globals() -> None:
     # The mock-node template registry. Building an app composes it for that
     # app's packs, so a test that built an app with other packs would leave
     # every later harness building nodes from them. Compose the default test
-    # packs afresh; a test that composes others does so after this runs.
+    # packs (tests/_products.py: the reference application's, or the ones a
+    # product set) afresh; a test that composes others does so after this runs.
     from src.simulation.mock.scenarios.factory import NodeFactory
     from tests._products import default_test_packs
 

@@ -19,6 +19,8 @@ licence.
 | mpremote (in MicroPython) | `firmware/micropython/` | the MicroPython contributors | MIT |
 | QCBOR | `firmware/core/cbor/` | 2016-2018 The Linux Foundation, 2018-2025 Laurence Lundblade, 2020 Patrick Uiterwijk | BSD-3-Clause |
 | COBS encoder | `firmware/core/uart_rpc/cobs.*` | 2011 Jacques Fortier | MIT |
+| bsdiff's matching loop (the bundle delta's `make_patch`) | `gateway/gateway-server/src/core/firmware/rules/bundle_delta.py` | 2003-2005 Colin Percival | BSD-2-Clause (with the file's own code, Apache-2.0) |
+| LZMA SDK decoder (for the firmware host tests) | `firmware/core/tests/host/lzma/` | Igor Pavlov | Public domain (`LicenseRef-LZMA-SDK-PublicDomain`) |
 | Silicon Labs example code | six files from Silicon Labs' SDK samples, kept with their own headers: `ports/dk_fg25/dk_fg25_app/sl_wisun_regdb.c`, `ports/wp2/wp2_fg25_app/sl_wisun_regdb.c`, `ports/wp2/wp2_fg25_rcp_wisun/main.c` and `ports/wp2/wp2_mg24_rcp_ot/{app.c,app.h,main.c}` (`app.c` altered for the wp2 board) | 2023-2025 Silicon Laboratories Inc. | Zlib |
 | Sphinx HTML assets | the generated API docs | 2007-2025 the Sphinx team | BSD-2-Clause |
 | Pygments stylesheet | the generated API docs | the Pygments team | BSD-2-Clause |

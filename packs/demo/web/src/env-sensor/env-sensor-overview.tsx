@@ -14,6 +14,7 @@ import {
 
 import { demoDeviceKindLabel, type DemoDeviceViewModel } from '@/app/device-registry'
 import {
+  BleSensorsCard,
   EnvSensorConditionsCard,
   EnvSensorReadingsCard,
   EnvSensorTrendCard,
@@ -31,8 +32,9 @@ import {
  * from the route and the device from the page's own (shared, cached) query.
  *
  * Layout, most urgent first: live readings beside the alarm conditions; the
- * trend chart across the full width; then the Thread uplink (a Thread node's
- * only) and the device summary. The alarm thresholds are settings, so they
+ * trend chart across the full width; the BLE sensors the node hears, across
+ * the full width too; then the Thread uplink (a Thread node's only) and the
+ * device summary. The alarm thresholds are settings, so they
  * are on the Settings tab, not here. Every grid collapses to one column below
  * a desktop width, where two cards side by side would squeeze their label and
  * value rows.
@@ -72,6 +74,7 @@ export default function EnvSensorOverview(): ReactElement | null {
         loading={trendsQuery.isPending && trendsQuery.fetchStatus !== 'idle'}
         failed={trendsQuery.isError && !trendsQuery.data}
       />
+      <BleSensorsCard sensors={vm.bleSensors} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         {vm.uplink && <ThreadUplinkCard uplink={vm.uplink} />}
         <DeviceSummaryCard vm={summary} />

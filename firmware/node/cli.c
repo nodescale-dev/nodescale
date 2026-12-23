@@ -5,9 +5,11 @@
 
 #include "cli.h"
 #include "app.h"
+#include "app_log.h"
 #include "cmsis_os2.h"
 #include "console.h"
 #include "coproc_link_client.h"
+#include "core_port.h"
 #include "reset.h"
 #include "sl_memory_manager.h"
 #include "vm.h"
@@ -20,8 +22,12 @@
 #include <strings.h>
 
 #define PROMPT          "node> "
+// Every C command this tree registers fits: tools/check_mesh_classes.py fails on
+// a tree whose registrations outnumber it. A tree that outgrows it raises it
+// here, where the check reads it; a product whose own commands live in its own
+// sources, outside this tree, raises it with -DMAX_COMMANDS=<n>.
 #ifndef MAX_COMMANDS
-#define MAX_COMMANDS    32   // a host test registers more
+#define MAX_COMMANDS    40
 #endif
 #define MAX_ARGS        16   // a line with more is refused
 // A Python command that has not answered by then is reported and dropped: the
@@ -107,7 +113,9 @@ void cli_register(const char *name, cli_fn_t fn, const char *help)
 {
   if (s_n_commands < MAX_COMMANDS) {
     s_commands[s_n_commands++] = (command_t){ name, fn, help };
+    return;
   }
+  core_log(APP_LOG_LEVEL_ERROR, "ERROR: cli: no room for command '%s' (%d held)\n", name, MAX_COMMANDS);
 }
 
 // ---------------------------------------------------------------- built-ins
@@ -494,6 +502,12 @@ uint32_t cli_exec_capture(const char *line, char *out, size_t out_len)
       snprintf(out, out_len, "%s: unknown command; try ?", argv[0]);
       return 0;
     }
+#if defined(NODESCALE_SECURE_BUILD)
+    // cli_policy.h names the core's lines: an application's command of the same
+    // name, on a board without the core's, is not one of them.
+    snprintf(out, out_len, "%s", CLI_POLICY_REFUSAL);
+    return 0;
+#endif
     // The VM answers it, through cli_reply().
     if (!vm_post_cli((uint8_t)slot, s_seq + 1, stmt != NULL ? stmt : line)) {
       snprintf(out, out_len, "%s: the VM is busy", argv[0]);
@@ -510,10 +524,25 @@ uint32_t cli_exec_capture(const char *line, char *out, size_t out_len)
 
 // --------------------------------------------------------- from the VM
 
-// Whether @p line names a command the VM may run: a C command, not `py` with
-// a statement or a Python command, either of which would wait for the VM.
-static int vm_check(const char *line)
+// Whether @p line (@p len bytes) names a command the VM may run: a C command,
+// not `py` with a statement or a Python command, either of which would wait
+// for the VM.
+static int vm_check(const char *line, size_t len)
 {
+#if defined(NODESCALE_SECURE_BUILD)
+  // A secure build runs for the VM only the lines it answers over the mesh
+  // (cli_policy.h), so the policy must judge every byte that runs: a line
+  // that would run cut short, at a NUL or at CLI_LINE_MAX (s_vm_line), is
+  // refused whole. A dev build runs such a line up to the cut.
+  if (memchr(line, '\0', len) != NULL) {
+    return CLI_VM_E_NUL;
+  }
+  if (len >= CLI_LINE_MAX) {
+    return CLI_VM_E_LONG;
+  }
+#else
+  (void)len;
+#endif
   char buf[CLI_LINE_MAX];
   strncpy(buf, line, sizeof buf - 1);
   buf[sizeof buf - 1] = '\0';
@@ -526,12 +555,6 @@ static int vm_check(const char *line)
     return CLI_VM_E_PYTHON;
   }
 #if defined(NODESCALE_SECURE_BUILD)
-  // A secure build runs for the VM only the lines it answers over the mesh
-  // (cli_policy.h). A line longer than the one that runs (s_vm_line) is
-  // refused first, so the policy judges every character that runs.
-  if (strlen(line) >= CLI_LINE_MAX) {
-    return CLI_VM_E_ARGS;
-  }
   if (lookup(argv[0]) != NULL && !cli_policy_mesh_allowed(line)) {
     return CLI_VM_E_REFUSED;
   }
@@ -566,9 +589,9 @@ static void vm_exec(void *arg)
   }
 }
 
-int32_t cli_vm_post(const char *line)
+int32_t cli_vm_post(const char *line, size_t len)
 {
-  int check = vm_check(line);
+  int check = vm_check(line, len);
   if (check != 0) {
     return check;
   }

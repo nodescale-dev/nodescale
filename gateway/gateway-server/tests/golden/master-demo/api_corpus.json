@@ -392,6 +392,35 @@
         "envSensor": {
           "airTemp": 21.7,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c3:11",
+              "ageS": 10,
+              "batteryPct": 90,
+              "batteryVolts": 2.95,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.1
+            },
+            {
+              "address": "c2:4e:5a:00:c3:22",
+              "ageS": 30,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 48.0,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.4
+            },
+            {
+              "address": "c2:4e:5a:00:c3:33",
+              "ageS": 50,
+              "batteryPct": 54,
+              "batteryVolts": 2.81,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.2
+            }
+          ],
           "conditions": [
             {
               "active": false,
@@ -497,6 +526,35 @@
         "envSensor": {
           "airTemp": 68.3,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c4:11",
+              "ageS": 10,
+              "batteryPct": 90,
+              "batteryVolts": 2.95,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.1
+            },
+            {
+              "address": "c2:4e:5a:00:c4:22",
+              "ageS": 30,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 48.0,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.4
+            },
+            {
+              "address": "c2:4e:5a:00:c4:33",
+              "ageS": 50,
+              "batteryPct": 54,
+              "batteryVolts": 2.81,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.2
+            }
+          ],
           "conditions": [
             {
               "active": true,
@@ -841,6 +899,35 @@
             "envSensor": {
               "airTemp": 21.7,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 10,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.1
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 30,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 48.0,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.4
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 50,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.2
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -931,6 +1018,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 10,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.1
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 30,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 48.0,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.4
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 50,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.2
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -1334,6 +1450,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -1391,6 +1508,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -1776,6 +1894,35 @@
             "envSensor": {
               "airTemp": 21.7,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 40,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.1
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 0,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 46.93,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.25
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 20,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.4
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -1866,6 +2013,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 40,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.1
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 0,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 49.31,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.53
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 20,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 3.96
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -2269,6 +2445,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -2326,6 +2503,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -2510,6 +2688,35 @@
         "envSensor": {
           "airTemp": 21.8,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c3:11",
+              "ageS": 10,
+              "batteryPct": 90,
+              "batteryVolts": 2.95,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.1
+            },
+            {
+              "address": "c2:4e:5a:00:c3:22",
+              "ageS": 30,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 46.93,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.25
+            },
+            {
+              "address": "c2:4e:5a:00:c3:33",
+              "ageS": 50,
+              "batteryPct": 54,
+              "batteryVolts": 2.81,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.4
+            }
+          ],
           "conditions": [
             {
               "active": false,
@@ -2854,6 +3061,35 @@
             "envSensor": {
               "airTemp": 21.8,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 10,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.1
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 30,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 46.93,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.25
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 50,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.4
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -2944,6 +3180,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 10,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.21
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 30,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 49.31,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.53
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 50,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 3.96
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -3347,6 +3612,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -3404,6 +3670,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -3475,6 +3742,276 @@
         "quality": "good",
         "timestamp": "__TS__",
         "values": {
+          "blesns": {
+            "alarm": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_ack": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_active": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_rtn": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": true,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": -90,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_addr": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                "c2:4e:5a:00:c3:11",
+                "c2:4e:5a:00:c3:22",
+                "c2:4e:5a:00:c3:33"
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_age": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                10,
+                30,
+                50
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_batt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                90,
+                76,
+                54
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_count": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 3,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_hum": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                null,
+                46.93,
+                null
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_rssi": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                -56.0,
+                -68.0,
+                -79.0
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_temp": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                23.1,
+                21.25,
+                4.4
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 180,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_volt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                2.95,
+                null,
+                2.81
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            }
+          },
           "envsns": {
             "air_temp": {
               "autoCaptured": false,
@@ -3843,7 +4380,8 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
               "reportedAt": "__TS__",
               "sentAt": null,
@@ -3860,7 +4398,7 @@
               "isWritable": false,
               "pendingSince": null,
               "reason": null,
-              "reported": 1313,
+              "reported": 9505,
               "reportedAt": "__TS__",
               "sentAt": null,
               "stuck": false,
@@ -4953,6 +5491,276 @@
         "quality": "good",
         "timestamp": "__TS__",
         "values": {
+          "blesns": {
+            "alarm": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_ack": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_active": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_rtn": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": true,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": -90,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_addr": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                "c2:4e:5a:00:c3:11",
+                "c2:4e:5a:00:c3:22",
+                "c2:4e:5a:00:c3:33"
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_age": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                50,
+                10,
+                30
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_batt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                90,
+                76,
+                54
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_count": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 3,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_hum": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                null,
+                46.93,
+                null
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_rssi": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                -58.0,
+                -67.0,
+                -79.0
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_temp": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                23.1,
+                21.25,
+                4.4
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 180,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_volt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                2.95,
+                null,
+                2.81
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            }
+          },
           "envsns": {
             "air_temp": {
               "autoCaptured": false,
@@ -5321,7 +6129,8 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
               "reportedAt": "__TS__",
               "sentAt": null,
@@ -5338,7 +6147,7 @@
               "isWritable": false,
               "pendingSince": null,
               "reason": null,
-              "reported": 1313,
+              "reported": 9505,
               "reportedAt": "__TS__",
               "sentAt": null,
               "stuck": false,
@@ -6431,6 +7240,276 @@
         "quality": "good",
         "timestamp": "__TS__",
         "values": {
+          "blesns": {
+            "alarm": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_ack": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_active": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_rtn": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": true,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": -90,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_addr": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                "c2:4e:5a:00:c3:11",
+                "c2:4e:5a:00:c3:22",
+                "c2:4e:5a:00:c3:33"
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_age": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                0,
+                20,
+                40
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_batt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                90,
+                76,
+                54
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_count": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 3,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_hum": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                null,
+                46.93,
+                null
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_rssi": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                -56.0,
+                -68.0,
+                -79.0
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_temp": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                23.1,
+                21.25,
+                4.4
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 180,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_volt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                2.95,
+                null,
+                2.81
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            }
+          },
           "envsns": {
             "air_temp": {
               "autoCaptured": false,
@@ -6799,7 +7878,8 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
               "reportedAt": "__TS__",
               "sentAt": null,
@@ -6816,7 +7896,7 @@
               "isWritable": false,
               "pendingSince": null,
               "reason": null,
-              "reported": 1313,
+              "reported": 9505,
               "reportedAt": "__TS__",
               "sentAt": null,
               "stuck": false,
@@ -8396,6 +9476,35 @@
             "envSensor": {
               "airTemp": 21.8,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 40,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.03
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 0,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 46.93,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.12
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 20,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.34
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -8486,6 +9595,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 40,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.21
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 0,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.41,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.65
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 20,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.49
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -8891,6 +10029,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -8948,6 +10087,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -9472,6 +10612,35 @@
             "envSensor": {
               "airTemp": 21.8,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 0,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.35
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 20,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 46.93,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.12
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 40,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.34
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -9562,6 +10731,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 0,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.21
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 20,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.41,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.65
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 40,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.49
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -9965,6 +11163,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -10022,6 +11221,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -10283,6 +11483,35 @@
         "envSensor": {
           "airTemp": 22.3,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c3:11",
+              "ageS": 20,
+              "batteryPct": 90,
+              "batteryVolts": 2.949,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.35
+            },
+            {
+              "address": "c2:4e:5a:00:c3:22",
+              "ageS": 40,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 47.82,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.12
+            },
+            {
+              "address": "c2:4e:5a:00:c3:33",
+              "ageS": 0,
+              "batteryPct": 54,
+              "batteryVolts": 2.809,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.34
+            }
+          ],
           "conditions": [
             {
               "active": false,
@@ -10627,6 +11856,35 @@
             "envSensor": {
               "airTemp": 22.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 20,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.949,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.35
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 40,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.82,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.12
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 0,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.809,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.34
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -10717,6 +11975,35 @@
             "envSensor": {
               "airTemp": 68.3,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 40,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.95,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.19
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 0,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.41,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.38
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 20,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.81,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.36
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -11120,6 +12407,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -11177,6 +12465,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -11246,6 +12535,56 @@
         "nodeId": "node-tst_node-6",
         "online": true,
         "properties": {
+          "blesns": {
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": true,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": -90,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": 180,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            }
+          },
           "envsns": {
             "alarm_hyst": {
               "autoCaptured": true,
@@ -11756,6 +13095,56 @@
         "nodeId": "node-tst_node-6",
         "online": false,
         "properties": {
+          "blesns": {
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "bad",
+              "reason": null,
+              "reported": true,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "bad",
+              "reason": null,
+              "reported": -90,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "bad",
+              "reason": null,
+              "reported": 180,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            }
+          },
           "envsns": {
             "alarm_hyst": {
               "autoCaptured": true,
@@ -12687,6 +14076,35 @@
         "envSensor": {
           "airTemp": 21.5,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c3:11",
+              "ageS": 30,
+              "batteryPct": 90,
+              "batteryVolts": 2.949,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.35
+            },
+            {
+              "address": "c2:4e:5a:00:c3:22",
+              "ageS": 50,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 47.82,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.12
+            },
+            {
+              "address": "c2:4e:5a:00:c3:33",
+              "ageS": 10,
+              "batteryPct": 54,
+              "batteryVolts": 2.8085,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.25
+            }
+          ],
           "conditions": [
             {
               "active": false,
@@ -12792,6 +14210,35 @@
         "envSensor": {
           "airTemp": 68.2,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c4:11",
+              "ageS": 50,
+              "batteryPct": 90,
+              "batteryVolts": 2.949,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.19
+            },
+            {
+              "address": "c2:4e:5a:00:c4:22",
+              "ageS": 10,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 47.88,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.38
+            },
+            {
+              "address": "c2:4e:5a:00:c4:33",
+              "ageS": 30,
+              "batteryPct": 54,
+              "batteryVolts": 2.8085,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.36
+            }
+          ],
           "conditions": [
             {
               "active": true,
@@ -13136,6 +14583,35 @@
             "envSensor": {
               "airTemp": 21.5,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 30,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.949,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.35
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 50,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.82,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.12
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 10,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.8085,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.25
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -13226,6 +14702,35 @@
             "envSensor": {
               "airTemp": 68.2,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 50,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.949,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.19
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 10,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.88,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.38
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 30,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.8085,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.36
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -13629,6 +15134,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -13686,6 +15192,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -14733,6 +16240,35 @@
         "envSensor": {
           "airTemp": 21.5,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c3:11",
+              "ageS": 30,
+              "batteryPct": 90,
+              "batteryVolts": 2.949,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.35
+            },
+            {
+              "address": "c2:4e:5a:00:c3:22",
+              "ageS": 50,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 47.82,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.12
+            },
+            {
+              "address": "c2:4e:5a:00:c3:33",
+              "ageS": 10,
+              "batteryPct": 54,
+              "batteryVolts": 2.8085,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.25
+            }
+          ],
           "conditions": [
             {
               "active": false,
@@ -14838,6 +16374,35 @@
         "envSensor": {
           "airTemp": 68.2,
           "alarmHyst": 2.0,
+          "bleSensors": [
+            {
+              "address": "c2:4e:5a:00:c4:11",
+              "ageS": 50,
+              "batteryPct": 90,
+              "batteryVolts": 2.949,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 23.19
+            },
+            {
+              "address": "c2:4e:5a:00:c4:22",
+              "ageS": 10,
+              "batteryPct": 76,
+              "batteryVolts": null,
+              "humidity": 47.88,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 21.38
+            },
+            {
+              "address": "c2:4e:5a:00:c4:33",
+              "ageS": 30,
+              "batteryPct": 54,
+              "batteryVolts": 2.8085,
+              "humidity": null,
+              "rssiDbm": "__VOLATILE__",
+              "temperature": 4.36
+            }
+          ],
           "conditions": [
             {
               "active": true,
@@ -15182,6 +16747,35 @@
             "envSensor": {
               "airTemp": 21.5,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c3:11",
+                  "ageS": 30,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.949,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.35
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:22",
+                  "ageS": 50,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.82,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.12
+                },
+                {
+                  "address": "c2:4e:5a:00:c3:33",
+                  "ageS": 10,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.8085,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.25
+                }
+              ],
               "conditions": [
                 {
                   "active": false,
@@ -15272,6 +16866,35 @@
             "envSensor": {
               "airTemp": 68.2,
               "alarmHyst": 2.0,
+              "bleSensors": [
+                {
+                  "address": "c2:4e:5a:00:c4:11",
+                  "ageS": 50,
+                  "batteryPct": 90,
+                  "batteryVolts": 2.949,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 23.19
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:22",
+                  "ageS": 10,
+                  "batteryPct": 76,
+                  "batteryVolts": null,
+                  "humidity": 47.88,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 21.38
+                },
+                {
+                  "address": "c2:4e:5a:00:c4:33",
+                  "ageS": 30,
+                  "batteryPct": 54,
+                  "batteryVolts": 2.8085,
+                  "humidity": null,
+                  "rssiDbm": "__VOLATILE__",
+                  "temperature": 4.36
+                }
+              ],
               "conditions": [
                 {
                   "active": true,
@@ -15377,6 +17000,11 @@
         {
           "id": "demo",
           "topics": [
+            {
+              "kind": "guide",
+              "name": "ble-sensors",
+              "summary": "What an environment sensor node reports in its blesns set about the BLE sensors it hears nearby, its three settings, and its two alarms."
+            },
             {
               "kind": "operation",
               "name": "change-an-alarm-threshold",
@@ -17281,6 +18909,110 @@
             "online": true,
             "quality": "good",
             "values": {
+              "blesns": {
+                "alarm": {
+                  "label": "Alarm",
+                  "value": 0
+                },
+                "alarms_ack": {
+                  "label": "Acknowledge",
+                  "value": 0
+                },
+                "alarms_active": {
+                  "label": "Active alarms",
+                  "value": 0
+                },
+                "alarms_rtn": {
+                  "label": "Returned-to-normal alarms",
+                  "value": 0
+                },
+                "listen_en": {
+                  "desired": true,
+                  "label": "Listen for BLE sensors",
+                  "syncStatus": "synced",
+                  "value": true
+                },
+                "rssi_thresh": {
+                  "desired": -90,
+                  "label": "Minimum sensor signal",
+                  "syncStatus": "synced",
+                  "unit": "dBm",
+                  "value": -90
+                },
+                "sens_addr": {
+                  "label": "Sensor address",
+                  "value": [
+                    "c2:4e:5a:00:c3:11",
+                    "c2:4e:5a:00:c3:22",
+                    "c2:4e:5a:00:c3:33"
+                  ]
+                },
+                "sens_age": {
+                  "label": "Since sensor heard",
+                  "unit": "s",
+                  "value": [
+                    30,
+                    50,
+                    10
+                  ]
+                },
+                "sens_batt": {
+                  "label": "Sensor battery",
+                  "unit": "%",
+                  "value": [
+                    90,
+                    76,
+                    54
+                  ]
+                },
+                "sens_count": {
+                  "label": "Sensors reported",
+                  "value": 3
+                },
+                "sens_hum": {
+                  "label": "Sensor humidity",
+                  "unit": "%RH",
+                  "value": [
+                    null,
+                    47.82,
+                    null
+                  ]
+                },
+                "sens_rssi": {
+                  "label": "Sensor signal",
+                  "unit": "dBm",
+                  "value": [
+                    -55.0,
+                    -70.0,
+                    -79.0
+                  ]
+                },
+                "sens_temp": {
+                  "label": "Sensor temperature",
+                  "unit": "°C",
+                  "value": [
+                    23.35,
+                    21.12,
+                    4.25
+                  ]
+                },
+                "sens_timeout": {
+                  "desired": 180,
+                  "label": "Sensor timeout",
+                  "syncStatus": "synced",
+                  "unit": "s",
+                  "value": 180
+                },
+                "sens_volt": {
+                  "label": "Sensor battery voltage",
+                  "unit": "V",
+                  "value": [
+                    2.949,
+                    null,
+                    2.8085
+                  ]
+                }
+              },
               "envsns": {
                 "air_temp": {
                   "label": "Air temperature",
@@ -17407,12 +19139,13 @@
                     1,
                     6,
                     9,
-                    64
+                    64,
+                    65
                   ]
                 },
                 "featureMask": {
                   "label": "Enabled feature sets mask",
-                  "value": 1313
+                  "value": 9505
                 },
                 "fwCoprocCur": {
                   "label": "Coprocessor firmware",
@@ -17803,6 +19536,110 @@
             "online": true,
             "quality": "good",
             "values": {
+              "blesns": {
+                "alarm": {
+                  "label": "Alarm",
+                  "value": 0
+                },
+                "alarms_ack": {
+                  "label": "Acknowledge",
+                  "value": 0
+                },
+                "alarms_active": {
+                  "label": "Active alarms",
+                  "value": 0
+                },
+                "alarms_rtn": {
+                  "label": "Returned-to-normal alarms",
+                  "value": 0
+                },
+                "listen_en": {
+                  "desired": true,
+                  "label": "Listen for BLE sensors",
+                  "syncStatus": "synced",
+                  "value": true
+                },
+                "rssi_thresh": {
+                  "desired": -90,
+                  "label": "Minimum sensor signal",
+                  "syncStatus": "synced",
+                  "unit": "dBm",
+                  "value": -90
+                },
+                "sens_addr": {
+                  "label": "Sensor address",
+                  "value": [
+                    "c2:4e:5a:00:c4:11",
+                    "c2:4e:5a:00:c4:22",
+                    "c2:4e:5a:00:c4:33"
+                  ]
+                },
+                "sens_age": {
+                  "label": "Since sensor heard",
+                  "unit": "s",
+                  "value": [
+                    50,
+                    10,
+                    30
+                  ]
+                },
+                "sens_batt": {
+                  "label": "Sensor battery",
+                  "unit": "%",
+                  "value": [
+                    90,
+                    76,
+                    54
+                  ]
+                },
+                "sens_count": {
+                  "label": "Sensors reported",
+                  "value": 3
+                },
+                "sens_hum": {
+                  "label": "Sensor humidity",
+                  "unit": "%RH",
+                  "value": [
+                    null,
+                    47.88,
+                    null
+                  ]
+                },
+                "sens_rssi": {
+                  "label": "Sensor signal",
+                  "unit": "dBm",
+                  "value": [
+                    -59.0,
+                    -65.0,
+                    -79.0
+                  ]
+                },
+                "sens_temp": {
+                  "label": "Sensor temperature",
+                  "unit": "°C",
+                  "value": [
+                    23.19,
+                    21.38,
+                    4.36
+                  ]
+                },
+                "sens_timeout": {
+                  "desired": 180,
+                  "label": "Sensor timeout",
+                  "syncStatus": "synced",
+                  "unit": "s",
+                  "value": 180
+                },
+                "sens_volt": {
+                  "label": "Sensor battery voltage",
+                  "unit": "V",
+                  "value": [
+                    2.949,
+                    null,
+                    2.8085
+                  ]
+                }
+              },
               "envsns": {
                 "air_temp": {
                   "label": "Air temperature",
@@ -17929,12 +19766,13 @@
                     1,
                     6,
                     9,
-                    64
+                    64,
+                    65
                   ]
                 },
                 "featureMask": {
                   "label": "Enabled feature sets mask",
-                  "value": 1313
+                  "value": 9505
                 },
                 "fwCoprocCur": {
                   "label": "Coprocessor firmware",
@@ -18935,12 +20773,12 @@
                 "observedAt": "__TS__"
               },
               {
-                "bytes": 461,
+                "bytes": 626,
                 "deviceId": "tst_node-6",
                 "observedAt": "__TS__"
               },
               {
-                "bytes": 461,
+                "bytes": 626,
                 "deviceId": "tst_node-7",
                 "observedAt": "__TS__"
               }
@@ -19538,6 +21376,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -19595,6 +21434,7 @@
             "coprocAnt": 0,
             "doId": false,
             "featureSets": [
+              "blesns",
               "envsns",
               "node",
               "pwr",
@@ -36595,6 +38435,378 @@
     "body": {
       "data": {
         "featureSets": {
+          "blesns": {
+            "description": "BLE sensors: BTHome v2 temperature, humidity and battery readings heard nearby",
+            "hints": {
+              "alarms": {
+                "ack": 15,
+                "active": 13,
+                "bits": {
+                  "0": {
+                    "label": "BLE listener not answering",
+                    "severity": "warning"
+                  },
+                  "1": {
+                    "label": "More BLE sensors than reported",
+                    "severity": "info"
+                  }
+                },
+                "rtn": 14,
+                "state": 12
+              },
+              "help": "Temperature, humidity and battery of the BTHome sensors the node hears nearby",
+              "label": "BLE sensors"
+            },
+            "key": 65,
+            "name": "blesns",
+            "origin": {
+              "app": null,
+              "bundleSha": null,
+              "kind": "compiled",
+              "schemaSha": null,
+              "version": null
+            },
+            "properties": [
+              {
+                "access": "read_write_nv",
+                "description": "Listen for BLE sensors",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": {
+                    "0": "Off",
+                    "1": "On"
+                  },
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Listen for BLE sensors",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": true
+                },
+                "initValue": true,
+                "isWritable": true,
+                "key": 1,
+                "name": "listen_en",
+                "propType": "bool"
+              },
+              {
+                "access": "read_write_nv",
+                "description": "Seconds not heard before a sensor is dropped",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Sensor timeout",
+                  "max": 3600.0,
+                  "min": 10.0,
+                  "unit": "s",
+                  "writable": true
+                },
+                "initValue": 180,
+                "isWritable": true,
+                "key": 2,
+                "name": "sens_timeout",
+                "propType": "uint16"
+              },
+              {
+                "access": "read_write_nv",
+                "description": "Min RSSI to consider a sensor in range (dBm)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Minimum sensor signal",
+                  "max": 0.0,
+                  "min": -120.0,
+                  "unit": "dBm",
+                  "writable": true
+                },
+                "initValue": -90,
+                "isWritable": true,
+                "key": 3,
+                "name": "rssi_thresh",
+                "propType": "int32"
+              },
+              {
+                "access": "read",
+                "description": "Number of sensors reported",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "counter",
+                  "label": "Sensors reported",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 8,
+                "name": "sens_count",
+                "propType": "uint8"
+              },
+              {
+                "access": "read",
+                "description": "Overall alarm state",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": {
+                    "0": "Normal",
+                    "1": "Alarm",
+                    "2": "Unknown",
+                    "3": "Returned to normal"
+                  },
+                  "help": null,
+                  "kind": "alarm_state",
+                  "label": "Alarm",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": "ALARM_STATE_NO_ALARM",
+                "isWritable": false,
+                "key": 12,
+                "name": "alarm",
+                "propType": "uint8"
+              },
+              {
+                "access": "read",
+                "description": "Bitmask of active alarm IDs",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_bits",
+                  "label": "Active alarms",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 13,
+                "name": "alarms_active",
+                "propType": "uint64"
+              },
+              {
+                "access": "read",
+                "description": "Bitmask of alarms returned to normal",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_bits",
+                  "label": "Returned-to-normal alarms",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 14,
+                "name": "alarms_rtn",
+                "propType": "uint64"
+              },
+              {
+                "access": "read_write",
+                "description": "Write to acknowledge RTN alarms",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_ack",
+                  "label": "Acknowledge",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": true
+                },
+                "initValue": 0,
+                "isWritable": true,
+                "key": 15,
+                "name": "alarms_ack",
+                "propType": "uint64"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor BLE address (lower 48 bits of uint64)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "mac48",
+                  "label": "Sensor address",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 16,
+                "name": "sens_addr",
+                "propType": "uint64_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor temperature (C); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 2,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor temperature",
+                  "max": 125.0,
+                  "min": -40.0,
+                  "unit": "°C",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 17,
+                "name": "sens_temp",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor relative humidity (%); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 0,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor humidity",
+                  "max": 100.0,
+                  "min": 0.0,
+                  "unit": "%RH",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 18,
+                "name": "sens_hum",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor battery level (%); BLESNS_BATT_NONE when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": "255 when the sensor sends no battery level",
+                  "kind": "measurement",
+                  "label": "Sensor battery",
+                  "max": null,
+                  "min": null,
+                  "unit": "%",
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 19,
+                "name": "sens_batt",
+                "propType": "uint8_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor battery voltage (V); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 2,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor battery voltage",
+                  "max": null,
+                  "min": null,
+                  "unit": "V",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 20,
+                "name": "sens_volt",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor RSSI (dBm), the strongest in the last window it was heard",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor signal",
+                  "max": null,
+                  "min": null,
+                  "unit": "dBm",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 21,
+                "name": "sens_rssi",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most 250)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Since sensor heard",
+                  "max": null,
+                  "min": null,
+                  "unit": "s",
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 22,
+                "name": "sens_age",
+                "propType": "uint8_array"
+              }
+            ]
+          },
           "envsns": {
             "description": "Environmental sensing: mikroBUS temp/humidity click board with alarms",
             "hints": {
@@ -38866,6 +41078,276 @@
         "quality": "good",
         "timestamp": "__TS__",
         "values": {
+          "blesns": {
+            "alarm": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_ack": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_active": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_rtn": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": true,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": -90,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_addr": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                "c2:4e:5a:00:c3:11",
+                "c2:4e:5a:00:c3:22",
+                "c2:4e:5a:00:c3:33"
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_age": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                30,
+                50,
+                10
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_batt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                90,
+                76,
+                54
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_count": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 3,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_hum": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                null,
+                47.82,
+                null
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_rssi": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                -55.0,
+                -70.0,
+                -79.0
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_temp": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                23.35,
+                21.12,
+                4.25
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 180,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_volt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                2.949,
+                null,
+                2.8085
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            }
+          },
           "envsns": {
             "air_temp": {
               "autoCaptured": false,
@@ -39234,7 +41716,8 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
               "reportedAt": "__TS__",
               "sentAt": null,
@@ -39251,7 +41734,7 @@
               "isWritable": false,
               "pendingSince": null,
               "reason": null,
-              "reported": 1313,
+              "reported": 9505,
               "reportedAt": "__TS__",
               "sentAt": null,
               "stuck": false,
@@ -40397,9 +42880,10 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
-              "featureMask": 1313,
+              "featureMask": 9505,
               "fwCoprocCur": 0.0,
               "fwCoprocErr": 0,
               "fwCoprocPct": 0,
@@ -40510,9 +42994,61 @@
             },
             "source": null,
             "timestamp": "__TS__"
+          },
+          {
+            "eventType": "reported_diff",
+            "featureSet": "blesns",
+            "previousProperties": null,
+            "properties": {
+              "alarm": 0,
+              "alarms_ack": 0,
+              "alarms_active": 0,
+              "alarms_rtn": 0,
+              "listen_en": true,
+              "rssi_thresh": -90,
+              "sens_addr": [
+                "c2:4e:5a:00:c3:11",
+                "c2:4e:5a:00:c3:22",
+                "c2:4e:5a:00:c3:33"
+              ],
+              "sens_age": [
+                30,
+                50,
+                10
+              ],
+              "sens_batt": [
+                90,
+                76,
+                54
+              ],
+              "sens_count": 3,
+              "sens_hum": [
+                null,
+                47.82,
+                null
+              ],
+              "sens_rssi": [
+                -55.0,
+                -70.0,
+                -79.0
+              ],
+              "sens_temp": [
+                23.35,
+                21.12,
+                4.25
+              ],
+              "sens_timeout": 180,
+              "sens_volt": [
+                2.949,
+                null,
+                2.8085
+              ]
+            },
+            "source": null,
+            "timestamp": "__TS__"
           }
         ],
-        "totalCount": 4
+        "totalCount": 5
       },
       "meta": {
         "apiVersion": "v1",
@@ -40531,6 +43067,11 @@
     "body": {
       "data": {
         "desired": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -40572,6 +43113,11 @@
         },
         "nodeId": "node-tst_node-6",
         "nvConfig": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -40612,6 +43158,11 @@
           }
         },
         "reported": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -40672,6 +43223,56 @@
         "nodeId": "node-tst_node-6",
         "online": true,
         "properties": {
+          "blesns": {
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": true,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": -90,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": 180,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            }
+          },
           "envsns": {
             "alarm_hyst": {
               "autoCaptured": true,
@@ -41298,6 +43899,378 @@
     "body": {
       "data": {
         "featureSets": {
+          "blesns": {
+            "description": "BLE sensors: BTHome v2 temperature, humidity and battery readings heard nearby",
+            "hints": {
+              "alarms": {
+                "ack": 15,
+                "active": 13,
+                "bits": {
+                  "0": {
+                    "label": "BLE listener not answering",
+                    "severity": "warning"
+                  },
+                  "1": {
+                    "label": "More BLE sensors than reported",
+                    "severity": "info"
+                  }
+                },
+                "rtn": 14,
+                "state": 12
+              },
+              "help": "Temperature, humidity and battery of the BTHome sensors the node hears nearby",
+              "label": "BLE sensors"
+            },
+            "key": 65,
+            "name": "blesns",
+            "origin": {
+              "app": null,
+              "bundleSha": null,
+              "kind": "compiled",
+              "schemaSha": null,
+              "version": null
+            },
+            "properties": [
+              {
+                "access": "read_write_nv",
+                "description": "Listen for BLE sensors",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": {
+                    "0": "Off",
+                    "1": "On"
+                  },
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Listen for BLE sensors",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": true
+                },
+                "initValue": true,
+                "isWritable": true,
+                "key": 1,
+                "name": "listen_en",
+                "propType": "bool"
+              },
+              {
+                "access": "read_write_nv",
+                "description": "Seconds not heard before a sensor is dropped",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Sensor timeout",
+                  "max": 3600.0,
+                  "min": 10.0,
+                  "unit": "s",
+                  "writable": true
+                },
+                "initValue": 180,
+                "isWritable": true,
+                "key": 2,
+                "name": "sens_timeout",
+                "propType": "uint16"
+              },
+              {
+                "access": "read_write_nv",
+                "description": "Min RSSI to consider a sensor in range (dBm)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "setting",
+                  "label": "Minimum sensor signal",
+                  "max": 0.0,
+                  "min": -120.0,
+                  "unit": "dBm",
+                  "writable": true
+                },
+                "initValue": -90,
+                "isWritable": true,
+                "key": 3,
+                "name": "rssi_thresh",
+                "propType": "int32"
+              },
+              {
+                "access": "read",
+                "description": "Number of sensors reported",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "counter",
+                  "label": "Sensors reported",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 8,
+                "name": "sens_count",
+                "propType": "uint8"
+              },
+              {
+                "access": "read",
+                "description": "Overall alarm state",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": {
+                    "0": "Normal",
+                    "1": "Alarm",
+                    "2": "Unknown",
+                    "3": "Returned to normal"
+                  },
+                  "help": null,
+                  "kind": "alarm_state",
+                  "label": "Alarm",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": "ALARM_STATE_NO_ALARM",
+                "isWritable": false,
+                "key": 12,
+                "name": "alarm",
+                "propType": "uint8"
+              },
+              {
+                "access": "read",
+                "description": "Bitmask of active alarm IDs",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_bits",
+                  "label": "Active alarms",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 13,
+                "name": "alarms_active",
+                "propType": "uint64"
+              },
+              {
+                "access": "read",
+                "description": "Bitmask of alarms returned to normal",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_bits",
+                  "label": "Returned-to-normal alarms",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 14,
+                "name": "alarms_rtn",
+                "propType": "uint64"
+              },
+              {
+                "access": "read_write",
+                "description": "Write to acknowledge RTN alarms",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "alarm_ack",
+                  "label": "Acknowledge",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": true
+                },
+                "initValue": 0,
+                "isWritable": true,
+                "key": 15,
+                "name": "alarms_ack",
+                "propType": "uint64"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor BLE address (lower 48 bits of uint64)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "mac48",
+                  "label": "Sensor address",
+                  "max": null,
+                  "min": null,
+                  "unit": null,
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 16,
+                "name": "sens_addr",
+                "propType": "uint64_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor temperature (C); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 2,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor temperature",
+                  "max": 125.0,
+                  "min": -40.0,
+                  "unit": "°C",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 17,
+                "name": "sens_temp",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor relative humidity (%); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 0,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor humidity",
+                  "max": 100.0,
+                  "min": 0.0,
+                  "unit": "%RH",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 18,
+                "name": "sens_hum",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor battery level (%); BLESNS_BATT_NONE when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": "255 when the sensor sends no battery level",
+                  "kind": "measurement",
+                  "label": "Sensor battery",
+                  "max": null,
+                  "min": null,
+                  "unit": "%",
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 19,
+                "name": "sens_batt",
+                "propType": "uint8_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor battery voltage (V); NaN when not sent",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": 2,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor battery voltage",
+                  "max": null,
+                  "min": null,
+                  "unit": "V",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 20,
+                "name": "sens_volt",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor RSSI (dBm), the strongest in the last window it was heard",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Sensor signal",
+                  "max": null,
+                  "min": null,
+                  "unit": "dBm",
+                  "writable": null
+                },
+                "initValue": null,
+                "isWritable": false,
+                "key": 21,
+                "name": "sens_rssi",
+                "propType": "float_array"
+              },
+              {
+                "access": "read",
+                "description": "Per-sensor seconds since it was last heard (BLESNS_AGE_STEP_S steps, at most 250)",
+                "hints": {
+                  "bits": null,
+                  "commission": null,
+                  "decimals": null,
+                  "enum": null,
+                  "help": null,
+                  "kind": "measurement",
+                  "label": "Since sensor heard",
+                  "max": null,
+                  "min": null,
+                  "unit": "s",
+                  "writable": null
+                },
+                "initValue": 0,
+                "isWritable": false,
+                "key": 22,
+                "name": "sens_age",
+                "propType": "uint8_array"
+              }
+            ]
+          },
           "envsns": {
             "description": "Environmental sensing: mikroBUS temp/humidity click board with alarms",
             "hints": {
@@ -43569,6 +46542,276 @@
         "quality": "good",
         "timestamp": "__TS__",
         "values": {
+          "blesns": {
+            "alarm": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_ack": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_active": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "alarms_rtn": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 0,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": true,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": -90,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_addr": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                "c2:4e:5a:00:c4:11",
+                "c2:4e:5a:00:c4:22",
+                "c2:4e:5a:00:c4:33"
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_age": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                50,
+                10,
+                30
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_batt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                90,
+                76,
+                54
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_count": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 3,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_hum": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                null,
+                47.88,
+                null
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_rssi": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                -59.0,
+                -65.0,
+                -79.0
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_temp": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                23.19,
+                21.38,
+                4.36
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "reason": null,
+              "reported": 180,
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_volt": {
+              "autoCaptured": false,
+              "desired": null,
+              "errorMessage": null,
+              "isPersistent": false,
+              "isVolatile": false,
+              "isWritable": false,
+              "pendingSince": null,
+              "reason": null,
+              "reported": [
+                2.949,
+                null,
+                2.8085
+              ],
+              "reportedAt": "__TS__",
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": null,
+              "undoValue": null
+            }
+          },
           "envsns": {
             "air_temp": {
               "autoCaptured": false,
@@ -43937,7 +47180,8 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
               "reportedAt": "__TS__",
               "sentAt": null,
@@ -43954,7 +47198,7 @@
               "isWritable": false,
               "pendingSince": null,
               "reason": null,
-              "reported": 1313,
+              "reported": 9505,
               "reportedAt": "__TS__",
               "sentAt": null,
               "stuck": false,
@@ -45111,9 +48355,10 @@
                 1,
                 6,
                 9,
-                64
+                64,
+                65
               ],
-              "featureMask": 1313,
+              "featureMask": 9505,
               "fwCoprocCur": 0.0,
               "fwCoprocErr": 0,
               "fwCoprocPct": 0,
@@ -45224,9 +48469,61 @@
             },
             "source": null,
             "timestamp": "__TS__"
+          },
+          {
+            "eventType": "reported_diff",
+            "featureSet": "blesns",
+            "previousProperties": null,
+            "properties": {
+              "alarm": 0,
+              "alarms_ack": 0,
+              "alarms_active": 0,
+              "alarms_rtn": 0,
+              "listen_en": true,
+              "rssi_thresh": -90,
+              "sens_addr": [
+                "c2:4e:5a:00:c4:11",
+                "c2:4e:5a:00:c4:22",
+                "c2:4e:5a:00:c4:33"
+              ],
+              "sens_age": [
+                50,
+                10,
+                30
+              ],
+              "sens_batt": [
+                90,
+                76,
+                54
+              ],
+              "sens_count": 3,
+              "sens_hum": [
+                null,
+                47.88,
+                null
+              ],
+              "sens_rssi": [
+                -59.0,
+                -65.0,
+                -79.0
+              ],
+              "sens_temp": [
+                23.19,
+                21.38,
+                4.36
+              ],
+              "sens_timeout": 180,
+              "sens_volt": [
+                2.949,
+                null,
+                2.8085
+              ]
+            },
+            "source": null,
+            "timestamp": "__TS__"
           }
         ],
-        "totalCount": 4
+        "totalCount": 5
       },
       "meta": {
         "apiVersion": "v1",
@@ -45245,6 +48542,11 @@
     "body": {
       "data": {
         "desired": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -45286,6 +48588,11 @@
         },
         "nodeId": "node-tst_node-7",
         "nvConfig": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -45326,6 +48633,11 @@
           }
         },
         "reported": {
+          "blesns": {
+            "listen_en": true,
+            "rssi_thresh": -90,
+            "sens_timeout": 180
+          },
           "envsns": {
             "alarm_hyst": 2,
             "heater_en": false,
@@ -45386,6 +48698,56 @@
         "nodeId": "node-tst_node-7",
         "online": true,
         "properties": {
+          "blesns": {
+            "listen_en": {
+              "autoCaptured": true,
+              "desired": true,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": true,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "rssi_thresh": {
+              "autoCaptured": true,
+              "desired": -90,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": -90,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            },
+            "sens_timeout": {
+              "autoCaptured": true,
+              "desired": 180,
+              "errorMessage": null,
+              "isPersistent": true,
+              "isVolatile": false,
+              "isWritable": true,
+              "pendingSince": null,
+              "quality": "good",
+              "reason": null,
+              "reported": 180,
+              "sentAt": null,
+              "stuck": false,
+              "syncStatus": "synced",
+              "undoValue": null
+            }
+          },
           "envsns": {
             "alarm_hyst": {
               "autoCaptured": true,
@@ -51183,6 +54545,276 @@
             "commissionedAt": null,
             "online": true,
             "properties": {
+              "blesns": {
+                "alarm": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_ack": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_active": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_rtn": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "listen_en": {
+                  "autoCaptured": true,
+                  "desired": true,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": true,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "rssi_thresh": {
+                  "autoCaptured": true,
+                  "desired": -90,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": -90,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "sens_addr": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    "c2:4e:5a:00:c3:11",
+                    "c2:4e:5a:00:c3:22",
+                    "c2:4e:5a:00:c3:33"
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_age": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    30,
+                    50,
+                    10
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_batt": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    90,
+                    76,
+                    54
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_count": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 3,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_hum": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    null,
+                    47.82,
+                    null
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_rssi": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    -55.0,
+                    -70.0,
+                    -79.0
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_temp": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    23.35,
+                    21.12,
+                    4.25
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_timeout": {
+                  "autoCaptured": true,
+                  "desired": 180,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 180,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "sens_volt": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    2.949,
+                    null,
+                    2.8085
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                }
+              },
               "envsns": {
                 "air_temp": {
                   "autoCaptured": false,
@@ -51551,7 +55183,8 @@
                     1,
                     6,
                     9,
-                    64
+                    64,
+                    65
                   ],
                   "reportedAt": "__TS__",
                   "sentAt": null,
@@ -51568,7 +55201,7 @@
                   "isWritable": false,
                   "pendingSince": null,
                   "reason": null,
-                  "reported": 1313,
+                  "reported": 9505,
                   "reportedAt": "__TS__",
                   "sentAt": null,
                   "stuck": false,
@@ -52646,6 +56279,276 @@
             "commissionedAt": null,
             "online": true,
             "properties": {
+              "blesns": {
+                "alarm": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_ack": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_active": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "alarms_rtn": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 0,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "listen_en": {
+                  "autoCaptured": true,
+                  "desired": true,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": true,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "rssi_thresh": {
+                  "autoCaptured": true,
+                  "desired": -90,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": -90,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "sens_addr": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    "c2:4e:5a:00:c4:11",
+                    "c2:4e:5a:00:c4:22",
+                    "c2:4e:5a:00:c4:33"
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_age": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    50,
+                    10,
+                    30
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_batt": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    90,
+                    76,
+                    54
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_count": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 3,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_hum": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    null,
+                    47.88,
+                    null
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_rssi": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    -59.0,
+                    -65.0,
+                    -79.0
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_temp": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    23.19,
+                    21.38,
+                    4.36
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                },
+                "sens_timeout": {
+                  "autoCaptured": true,
+                  "desired": 180,
+                  "errorMessage": null,
+                  "isPersistent": true,
+                  "isVolatile": false,
+                  "isWritable": true,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": 180,
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": "synced",
+                  "undoValue": null
+                },
+                "sens_volt": {
+                  "autoCaptured": false,
+                  "desired": null,
+                  "errorMessage": null,
+                  "isPersistent": false,
+                  "isVolatile": false,
+                  "isWritable": false,
+                  "pendingSince": null,
+                  "reason": null,
+                  "reported": [
+                    2.949,
+                    null,
+                    2.8085
+                  ],
+                  "reportedAt": "__TS__",
+                  "sentAt": null,
+                  "stuck": false,
+                  "syncStatus": null,
+                  "undoValue": null
+                }
+              },
               "envsns": {
                 "air_temp": {
                   "autoCaptured": false,
@@ -53014,7 +56917,8 @@
                     1,
                     6,
                     9,
-                    64
+                    64,
+                    65
                   ],
                   "reportedAt": "__TS__",
                   "sentAt": null,
@@ -53031,7 +56935,7 @@
                   "isWritable": false,
                   "pendingSince": null,
                   "reason": null,
-                  "reported": 1313,
+                  "reported": 9505,
                   "reportedAt": "__TS__",
                   "sentAt": null,
                   "stuck": false,
@@ -54555,7 +58459,7 @@
     "body": {
       "data": {
         "availableVersions": [],
-        "currentVersion": "0.7.0",
+        "currentVersion": "0.7.1",
         "updateAvailable": false
       },
       "meta": {
@@ -54574,20 +58478,20 @@
   {
     "body": {
       "data": {
-        "coreVersion": "0.7.0",
+        "coreVersion": "0.7.1",
         "imageTag": null,
         "packContract": "nodescale/v1alpha2",
         "packs": [
           {
             "id": "demo",
-            "version": "0.7.0"
+            "version": "0.7.1"
           },
           {
             "id": "zigbee",
-            "version": "0.7.0"
+            "version": "0.7.1"
           }
         ],
-        "version": "0.7.0"
+        "version": "0.7.1"
       },
       "meta": {
         "apiVersion": "v1",

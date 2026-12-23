@@ -38,15 +38,8 @@ schema vocabulary, so the slice's public API does not bless them (mirrors the
 ``src.mesh.feature_data`` module path directly.
 """
 
-# ─── Ports the slice satisfies / consumes ────────────────────────────
-# Re-exported here for ergonomics; canonical definitions live in core/domain.
-from src.core.devices.ports import MeshServicePort, TransportNodeView
-
-# SyncStatus's canonical definition is the PropertySyncManager's working enum
-# in core (commands_domain); the mesh keeps no mirror of it, which would drift.
-# Re-exported here so the mesh schema vocabulary that core may import from
-# src.mesh keeps the name.
-from src.core.devices.use_cases.commands.commands_domain import SyncStatus
+import importlib
+from typing import TYPE_CHECKING, Any
 
 # ─── Schema vocabulary (core's public schema vocabulary) ─────────────
 from src.mesh.codec import coerce_domain_properties
@@ -67,6 +60,36 @@ from src.mesh.features_desc import FEATURE_KEY_NODE, NODE_SET, get_registry
 from src.mesh.performance_monitor import PerformanceMonitor
 from src.mesh.time_jump_detector import TimeJumpDetector, TimeJumpEvent
 from src.mesh.traffic_logger import CoAPTrafficLogger
+
+# ─── Ports the slice satisfies / consumes ────────────────────────────
+# Re-exported here for ergonomics; canonical definitions live in core. They
+# are resolved on first use (``__getattr__`` below), never at import: core's
+# own modules import src.mesh submodules, which runs this file, so an eager
+# import here would re-enter a core module that is still loading.
+#
+# SyncStatus's canonical definition is the PropertySyncManager's working enum
+# in core (commands_domain); the mesh keeps no mirror of it, which would drift.
+# Re-exported so the mesh schema vocabulary that core may import from src.mesh
+# keeps the name.
+if TYPE_CHECKING:
+    from src.core.devices.ports import MeshServicePort, TransportNodeView
+    from src.core.devices.use_cases.commands.commands_domain import SyncStatus
+
+_FROM_CORE = {
+    "MeshServicePort": "src.core.devices.ports",
+    "TransportNodeView": "src.core.devices.ports",
+    "SyncStatus": "src.core.devices.use_cases.commands.commands_domain",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module = _FROM_CORE.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     "FEATURES",

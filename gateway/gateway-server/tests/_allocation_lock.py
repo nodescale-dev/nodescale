@@ -498,8 +498,8 @@ def position_problems(lock: dict[str, Any]) -> list[str]:
         name, position = entry["name"], entry.get("position")
         fs = _live_set(lock, name)
         if position is None:
-            # An application pack's new set takes no position: a node reports
-            # a registered set with no mask bit (TheoryOfOps.md 5.3).
+            # An application pack set no role names takes no position: a node
+            # reports a registered set with no mask bit (TheoryOfOps.md 5.3).
             if entry["pack"] == "core":
                 problems.append(f"active core set {name!r} has no position in the lock")
             elif fs is not None and registry.has_position(fs.name):

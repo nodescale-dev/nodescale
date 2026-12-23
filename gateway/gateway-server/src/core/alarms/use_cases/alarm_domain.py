@@ -142,10 +142,6 @@ APP_FAILURE_ALARM_ID = 0
 # (app_hold_alarm_handler.py). Its type is app_failure, as the set's.
 APP_HOLD_ALARM_ID = 1
 
-# Feature sets whose alarms the gateway derives with no alarm bits on the node:
-# an acknowledgement is the gateway's alone (commands/_helpers.py).
-GATEWAY_DERIVED_ALARM_SETS: frozenset[str] = frozenset({"app"})
-
 
 # =============================================================================
 # Domain Entities  (AlarmState, AlarmEvent imported above)

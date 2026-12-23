@@ -329,8 +329,8 @@ is read-only (ROMFS)</p></td>
 </table>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">asyncio</span></code> is MicroPython’s own, frozen into the core. To wake a task from
-a callback (<code class="docutils literal notranslate"><span class="pre">nodescale.dm.on_written</span></code>, <code class="docutils literal notranslate"><span class="pre">nodescale.ble.on_beacon</span></code>, a
-<code class="docutils literal notranslate"><span class="pre">machine.Pin</span></code> interrupt), set an <code class="docutils literal notranslate"><span class="pre">asyncio.ThreadSafeFlag</span></code>: an
+a callback (<code class="docutils literal notranslate"><span class="pre">nodescale.dm.on_written</span></code>, <code class="docutils literal notranslate"><span class="pre">nodescale.ble.on_beacon</span></code> or
+<code class="docutils literal notranslate"><span class="pre">on_service_data</span></code>, a <code class="docutils literal notranslate"><span class="pre">machine.Pin</span></code> interrupt), set an <code class="docutils literal notranslate"><span class="pre">asyncio.ThreadSafeFlag</span></code>: an
 <code class="docutils literal notranslate"><span class="pre">asyncio.Event</span></code> set there takes effect only when asyncio’s current wait
 times out.</p>
 </section>

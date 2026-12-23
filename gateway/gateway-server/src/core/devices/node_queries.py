@@ -122,6 +122,22 @@ def get_nv_view(store: StorePort, node_id: str) -> dict[str, dict[str, Any]]:
     return view
 
 
+def has_reported(store: StorePort, node_id: str, feature_set: str, prop: str) -> bool:
+    """Whether the sync table holds a value the node itself reported for the property.
+
+    The sync table outlives a gateway restart, which the live twin does not: a
+    node dark since the restart still counts as carrying a property it reported
+    before it.
+    """
+    if not getattr(store, "is_registered", lambda _t: True)(PropertySyncSnapshot):
+        return False
+    snapshot = store.get(PropertySyncSnapshot, node_id)
+    if snapshot is None:
+        return False
+    entry = snapshot.get(feature_set, prop)
+    return entry is not None and entry.reported is not None
+
+
 def _effective_value(entry: PropertySyncEntry) -> Any:
     """Pick the value a reader should see for one property."""
     if entry.has_desired() and entry.sync_status != SyncStatusEnum.SYNCED.value:

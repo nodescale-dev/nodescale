@@ -1,1 +1,0 @@
-Zigbee: no answer gives any role a lock's PINs or a keypad code, by any key that names a code or secret; the broker takes only Zigbee2MQTT and gateway-server, each by a password `install.sh --radio zigbee` generates (run it again on an existing Zigbee gateway); and zigbee2mqtt is given the coordinator's device alone, no longer the host's `/dev`.

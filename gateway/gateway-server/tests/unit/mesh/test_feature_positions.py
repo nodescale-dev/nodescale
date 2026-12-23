@@ -106,6 +106,19 @@ class TestGeneratedC:
         assert "#define FEATURE_ENVSNS_ENABLED   (1UL << 10)" in header
         assert "#define FEATURE_PWR_ENABLED   (1UL << 5)" in header
 
+    def test_sparse_image_gives_a_set_with_no_position_no_bit(self) -> None:
+        """An application pack's set has no position: it gets no enable bit."""
+        base = _sparse()
+        reg = FeatureRegistry(
+            [*base.feature_sets, _set("appset", 65)],
+            roles=base.roles,
+            positions=dict(base.positions),
+        )
+        header = FeatureCodegen(reg).generate_header()
+        assert "FEATURE_APPSET_ENABLED" not in header
+        assert "#define FEATURE_KEY_APPSET 65" in header
+        assert "#define FEATURE_ENVSNS_ENABLED   (1UL << 10)" in header
+
     def test_sparse_image_fills_feat_sets_by_bit_and_rejects_absent_bits(self) -> None:
         source = FeatureCodegen(_sparse()).generate_source()
         assert "static const uint32_t k_feature_set_bits[FEATURE_SET_COUNT]" in source

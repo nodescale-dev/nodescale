@@ -151,9 +151,10 @@ ports/
   wp2/wp2_fg25_boot_rcp/ its UART XMODEM bootloader, GPIO entry PD03
   wp2/wp2_mg24_rcp_ot/   OpenThread RCP for the board as a gateway's HAT
   wp2/wp2_mg24_boot_rcp/ its UART XMODEM bootloader, GPIO entry PD02
+  wp2/wp2_fg25_hat_relay/  the HAT FG25 as a relay from the Pi to its MG24, while it is converted
   dk_fg25/dk_fg25_app/  dk_mg24/dk_mg24_app/   the node on the two dev kits
   wisun/node/            core/net_port.h on Wi-SUN
-  thread/node/           core/net_port.h on Thread, through the coprocessor
+  thread/node/           core/net_port.h on Thread, through the coprocessor or on the chip itself
 ```
 
 **Who uses the shared C folders:**
@@ -176,9 +177,10 @@ ports/
   pytest; a node simulated from the core is not built (9.2).
 - **The boundary rules** are two, over `core/`, `runtime/`, `net/`, `node/`, the meshes' node code
   and `wp2_fg25_app/` and `wp2_mg24_app/`: the Wi-SUN API appears only under `ports/wisun/node/` and
-  OpenThread only in `wp2_mg24_app/` (the coprocessor runs the Thread stack itself), and every
-  quoted include in `core/` resolves inside `core/` apart from the image's `features.h`, so
-  `core/` reaches the radio only through `net_port.h`.
+  OpenThread only in `wp2_mg24_app/` (the coprocessor runs the Thread stack itself) and in
+  `ports/thread/node/` in `net_thread_ot.c` and `thread_radio_ot.c` (a one-chip node does), and every quoted
+  include in `core/` resolves inside `core/` apart from the image's `features.h`, so `core/`
+  reaches the radio only through `net_port.h`.
 
 ## 4. Images
 
@@ -191,11 +193,12 @@ ports/
 | `wp2_fg25_rcp_wisun` | main SoC | SDK `wisun_rcp` | `0x08006000` | Wi-SUN RCP on a gateway's HAT |
 | `wp2_fg25_boot_rcp` | main SoC | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader |
 | `wp2_mg24_rcp_ot` | coprocessor | SDK `ot-rcp` | `0x08006000` | OpenThread RCP on a gateway's HAT |
-| `wp2_mg24_boot_rcp` | coprocessor | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader |
+| `wp2_mg24_boot_rcp` | coprocessor | SDK UART XMODEM bootloader | `0x08000000` | The RCP's bootloader; version 2, so it installs over `wp2_mg24_boot_app` as an upgrade |
+| `wp2_fg25_hat_relay` | main SoC | | `0x08006000` | A byte relay from the Pi's UART to the coprocessor link, run only while `nodescale-gateway radio convert` puts an RCP on the HAT's MG24 |
 | `ports/dk_fg25/dk_fg25_app` | the main SoC's part, on its dev kit | `wp2_fg25_app`'s sources | `0x08006000` | The core on a dev kit, for evaluation |
 | `ports/dk_mg24/dk_mg24_app` | a one-chip dev kit: the core and Thread on one SoC | `wp2_mg24_app`'s and `wp2_fg25_app`'s sources | | A NodeScale Thread node on one chip, for evaluation |
 
-The four standalone images are the platform's; the four RCP images serve the board's other role,
+The four standalone images are the platform's; the four RCP images and the relay serve the board's other role,
 a gateway's radio HAT, and run none of the NodeScale core. Pins per image are the board's
 document ([`WP2Hardware.md`](../../ports/wp2/WP2Hardware.md) §8), and no application image
 configures the RCP bootloaders' entry pins (PD03 on the main SoC, PD02 on the coprocessor) as an
@@ -286,7 +289,7 @@ Rules:
 
 1. **Only the VM task touches the VM.** Other tasks reach Python through `firmware/node/mp/vm.c`:
    a CLI line for a Python command goes on a four-deep queue (`vm_post_cli()`), and a gateway
-   write (`vm_post_written()`), a BLE window (`vm_post_beacons()`) and a `Pin` interrupt are
+   write (`vm_post_written()`), a BLE window (`vm_post_ble()`) and a `Pin` interrupt are
    flags; each wakes the VM task. The VM's event hook (`vm_event_hook()`, which also bumps the
    heartbeat, 5.8) drains them and schedules the registered callbacks. The VM waits on a thread
    flag, so the chip idles when Python does.
@@ -468,7 +471,7 @@ implementation (9.2). Each mesh's implementation of `net_port.h` is its node cod
 | Folder | Network | Notes |
 |---|---|---|
 | `ports/wisun/node/` | Wi-SUN on the main SoC's sub-GHz radio | The Wi-SUN node code behind `net_port.h`: the join, its watchdog, UDP |
-| `ports/thread/node/` | Thread through the coprocessor | `net_port` over the coprocessor link's `net` service (7.2) |
+| `ports/thread/node/` | Thread through the coprocessor, or on the node's own chip | `net_thread_link.c`: `net_port` over the coprocessor link's `net` service (7.2). `net_thread_ot.c`, on a one-chip node: `net_port` straight over OpenThread |
 
 `firmware/node/net_core.c` holds the selection, the gateway protocol's hooks (time, gateway
 writes to `dm_core`, the remote `cmd`), the LED, the UTC and the `net`, `nb` and `utc`
@@ -476,7 +479,7 @@ commands, and names no mesh. Each mesh describes itself to it in one `net_mesh_t
 (`firmware/net/net_mesh.h`) beside its adapter: its port, its `net use` word and stored kind,
 its start and tick, its lines in `net` and `nb`, and its commands. `ports/wisun/node/net_wisun_mesh.c`
 holds Wi-SUN's (the rejoin escalation, `net deny`, `wisun`, `rf`) and
-`ports/thread/node/net_thread_mesh.c` Thread's (thrdnet, `thread`, `ot`). Each board lists the
+`ports/thread/node/net_thread_mesh.c` Thread's (thrdnet, `thread`, and `ot` with a coprocessor). Each board lists the
 meshes it carries in its `net_meshes.c`. The NV records are in `nv_keys.h`.
 
 **Transmit power.** Each radio's transmit power is a setting of the node set, in dBm:
@@ -541,8 +544,9 @@ bit 1 Thread), so the gateway sees one.
 - **A secure build carries no default credential.** The defaults this repository ships are
   public: the default Thread key (section 12) and the SDK's Wi-SUN demonstration certificates
   and key. So a secure build joins Thread only with the dataset typed at its USB
-  (`thread join <hex>`): `thread name` is refused, and the coprocessor has no join by name (it refuses
-  an `ot_start` without a dataset). A secure Wi-SUN image carries no Wi-SUN credential at all:
+  (`thread join <hex>`): `thread name` is refused, and neither the coprocessor nor a one-chip node
+  (`ports/thread/node/net_thread_ot.c`) has a join by name: each refuses to start Thread
+  without a dataset. A secure Wi-SUN image carries no Wi-SUN credential at all:
   each node makes its own key, which never leaves it, and is enrolled over its USB with a
   certificate the gateway signs (`cred`, `ports/wisun/node/net_wisun_cred.h`); until then it does
   not join. `tools/secure_build.sh` scans every secure image and fails on any of those bytes
@@ -550,10 +554,10 @@ bit 1 Thread), so the gateway sees one.
   `gw-site-join` prints the two lines to type at a node's USB: `thread join` with the network's
   dataset, and `site key` (4.2 of `FirmwareUpdate.md`).
 - **BLE is not network configuration.** It is the application's (7.3): Python starts and stops
-  scanning and advertising, with the parameters it chooses, and they stop when the VM restarts.
-  BLE is available whatever the network: beside Thread it shares the coprocessor's radio with it; with
-  Wi-SUN or no network, the coprocessor runs BLE alone. The CLI's `ble` command shows the scan and
-  advertising state and can run a short scan on the bench; it does not configure the
+  scanning, listening and advertising, with the parameters it chooses, and they stop when the
+  VM restarts. BLE is available whatever the network: beside Thread it shares the coprocessor's
+  radio with it; with Wi-SUN or no network, the coprocessor runs BLE alone. The CLI's `ble`
+  command shows the scan, listen and advertising state and can run a short scan on the bench; it does not configure the
   application's use of BLE.
 - Both implementations are linked into one `wp2_fg25_app` (section 11); only the configured one starts,
   so the Wi-SUN stack's heap is allocated only on a Wi-SUN node (its stack initializes at every
@@ -676,13 +680,13 @@ REPL.
   classes mesh-read, matched word for word and case for case, and refuses the rest with
   `refused: USB only in a secure build` (`core/cli_policy.h`, `GatewayProtocol.md` §8). In the
   table below, everything that changes the node (`py`, `fs format`, `nv reset`, the `app`,
-  `thread`, `net`, `coproc` and `ble` subcommands, `wisun name <name>`, `ot`, `dm` writes,
+  `thread`, `net`, `coproc` and `ble` subcommands, `radio antenna 0|1`, `wisun name <name>`, `ot`, `dm` writes,
   `sys reboot`) is USB only on a secure build, and so is every command an application
   registers. The bare `wisun name` read is answered: the network name is in every Wi-SUN
   advertisement, and the gateway's rename reads it from a secure node it could not rename.
 
 The core's commands, as registered (`cli.c`, `sys_core.c`, `supervisor.c`, `net_core.c` and
-the meshes' `net_wisun_mesh.c` and `net_thread_mesh.c`, `dm_core.c`, `coproc_core.c`, `ble_core.c`,
+the meshes' `net_wisun_mesh.c`, `net_thread_mesh.c` and `thread_radio_ot.c`, `dm_core.c`, `coproc_core.c`, `ble_core.c`,
 `ota_mgr.c`). Where a tool outside the firmware parses a reply, the command keeps the name and
 layout that tool reads:
 
@@ -711,10 +715,11 @@ layout that tool reads:
 | `net`, `net use wisun\|thread\|none`, `net deny <mac>\|clear` | network status (link, device id and link MAC, gateway, advertisements, registration) and selection; on Wi-SUN, refuse a neighbour until a reset (a development tool) | development, the demo web app's terminal |
 | `wisun`, `wisun name [<name>]` | join state, MAC, addresses, network name, PAN id and hop count; show or store the network name | the gateway's network rename (it reads the reply), its diagnostics, provisioning |
 | `thread`, `thread name <name>`, `thread join <hex>`, `thread clear` | Thread network name or dataset | |
-| `ot <line>` | the coprocessor's OpenThread CLI, tunnelled over the coprocessor link (7.2) | development, support |
-| `nb` | the neighbour table: on Wi-SUN type, MAC, RPL rank, ETX, the smoothed signal in and out, the last RSSI and the lifetime; on Thread `ot neighbor table` | the demo web app's Mesh neighbors card |
-| `rf`, `rf start [<channel>]`, `rf rx`, `rf send <n> [<bytes>] [<ms>]`, `rf stop`, `rf power <dBm>` | the sub-GHz RF test on the node's own PHY (the SDK's `wisun_rf_test` plugin, `ports/wisun/node/net_wisun_rf.c`): `start` takes the node off the mesh until a reboot and receives on a channel of the plan once the stack has disconnected; `rx` clears the counts and receives; `send` sends test frames (it runs to its end); bare `rf` gives the mode, the frames received with their RSSI (first, last, min, max, mean) and the frames sent. A Thread node can use it too, since its Wi-SUN stack never joins. Release builds only (`NET_WISUN_RF_TEST`): the debug core has no flash to spare for it | RF and production testing |
+| `ot <line>` | the coprocessor's OpenThread CLI, tunnelled over the coprocessor link (7.2); a one-chip node has none | development, support |
+| `nb` | the neighbour table: on Wi-SUN type, MAC, RPL rank, ETX, the smoothed signal in and out, the last RSSI and the lifetime; on Thread OpenThread's `neighbor table`, from the coprocessor's CLI or, on a one-chip node, printed the same by the node | the demo web app's Mesh neighbors card |
+| `rf`, `rf start [<channel>]`, `rf rx`, `rf send <n> [<bytes>] [<ms>]`, `rf stop`, `rf power <dBm>` | the sub-GHz RF test on the node's own PHY (the SDK's `wisun_rf_test` plugin, `ports/wisun/node/net_wisun_rf.c`): `start` takes the node off the mesh until a reboot and receives on a channel of the plan once the stack has disconnected; `rx` clears the counts and receives; `send` sends test frames (it runs to its end); bare `rf` gives the mode, the frames received with their RSSI (first, last, min, max, mean) and the frames sent. A Thread node can use it too, since its Wi-SUN stack never joins. Release builds only (`NET_WISUN_RF_TEST`): a debug core keeps the flash it takes for node code | RF and production testing |
 | `coproc`, `coproc reboot`, `coproc bootloader`, `coproc antenna 0\|1` | the coprocessor link: whether the coprocessor answers, its version, EUI-64, uptime, reset cause, heap and antenna, the session counts; reset it, enter its bootloader, choose its antenna (7.1) | development |
+| `radio`, `radio antenna [0\|1]` | a one-chip node's radio: the transmit power in use, and the antenna port; show or store the antenna (0 the board's own, 1 the U.FL) | development |
 | `ble`, `ble scan [<s> [<duty>]]` | BLE scan and advertising state; a bench scan logging every AltBeacon heard each second (50 % duty by default) | bench |
 | `mfota` | firmware OTA: enrollment, the image in progress, the slot, the last download and the coprocessor's DFU ([`MulticastUpdate.md`](MulticastUpdate.md)) | development |
 
@@ -770,13 +775,13 @@ target again. A set is reported only when it is both enabled and present.
   sends. Raw mode survives a soft restart, and then `main.py` does not run: `mpremote`
   soft-resets to get a clean VM, not to start the application.
 
-**Python extends the CLI:** `nodescale.cli.register("env", handler, "help")`, up to eight commands
-(`CLI_PY_MAX`). The command appears in `help`, runs from USB and from `cmd` over the mesh, and
-its handler runs in the VM task with the line as argument and its return value as the reply; an
-exception in it is the reply, and the application keeps running. Registrations are released
-when the VM restarts. A reply that has not come in 10 s is reported and dropped (the supervisor,
-not the CLI, deals with a stuck VM); each request carries a sequence number, so a late answer is
-not taken for the next.
+**Python extends the CLI:** `nodescale.cli.register("env", handler, "help")`, up to eight
+commands (`CLI_PY_MAX`). The command appears in `help`, runs from USB and, except on a secure
+build, from `cmd` over the mesh, and its handler runs in the VM task with the line as argument
+and its return value as the reply; an exception in it is the reply, and the application keeps
+running. Registrations are released when the VM restarts. A reply that has not come in 10 s is
+reported and dropped (the supervisor, not the CLI, deals with a stuck VM); each request carries
+a sequence number, so a late answer is not taken for the next.
 
 **Python runs the CLI:** `nodescale.cli.run(line)` runs one of the core's C commands as `cmd` does,
 captured, and returns what it printed, a later answer (`ot`) on its own line. The VM posts the
@@ -785,13 +790,15 @@ restart's abort between them, for 15 s at most (`CLI_VM_WAIT_MS`: past `ot`'s 12
 heartbeat's 30 s). It refuses what would wait for the VM itself (`py <statement>`, a Python
 command) and is refused inside `dm.batch()`, whose lock a command may need; `cli_capturing()` is
 true for it as for `cmd`, so `repl` and `dfu` refuse. A secure build runs from it only the lines
-it answers over the mesh (`core/cli_policy.h`) and refuses the rest with `EPERM`. One request at a time, and a new one only
+it answers over the mesh (`core/cli_policy.h`), its words compared exactly, and refuses the rest
+with `EPERM`; it refuses whole, with `ValueError`, a line it would run cut short (a NUL, or
+`CLI_LINE_MAX` bytes or more), where a dev build runs the line up to the cut. One request at a time, and a new one only
 once AppMain has taken the last. It is an escape hatch for what has no `nodescale` call yet, not an
 API: a command's output is free to change.
 
 **Over the mesh.** `cmd` and `cmore` (chunked replies) carry any CLI line; the core's
 C commands run through `cli_exec_capture()`, which returns what they print. A command that
-answers later (`cli_defer()`: a Python command, `ot`, `ble`, and `nb` on Thread) is answered the
+answers later (`cli_defer()`: a Python command, `ot`, `ble`, and `nb` on Thread with a coprocessor) is answered the
 same way: `cmd` replies an empty chunk with `more` set, and so does each `cmore` until the
 answer comes (`node_proto_cli_defer()`, `node_proto_cli_answer()`); the answer follows what the
 command printed first. The gateway asks again every 250 ms for up to 15 s (`mesh/service.py`).
@@ -1127,10 +1134,13 @@ The order is bootloader, core, LittleFS, slot, NV store (**layout 2**,
 
 **The core's size** (core 1.4, `./build.sh firmware wp2_fg25_app`): release
 777,352 bytes, about 105 KB under the region's end, its compressed image file 509 KB (131 KB under the slot);
-debug 876,636 bytes, 8 KB under. A debug image is the first to stop fitting, though it is
-already as small as it can be made without giving up what it is for: it compiles MicroPython's
-`py/`, its LittleFS and the SDK's sources at `-Os`, leaving only the core's own code at `-Og`. The next
-reserve is `NDEBUG` for MicroPython in debug (about 25 KB, its `assert`s).
+debug 866,624 bytes, 26 KB under (after 0.7.1). A debug image is the first to stop fitting, so it
+gives up what it can spare: it compiles its sources at `-Os`, as a release does (MicroPython's
+`vm.c` at `-O3` in both, its `gc.c` in a release only), and leaves out MicroPython's own `assert`s
+(`NDEBUG`, 24 KB). It keeps its symbols and the `assert`s of the core, the port and the SDK, and does
+without LTO. To step through a file, drop it locally from the `-Os` lists in
+`firmware/cmake/nodescale_core.cmake` or the project's `CMakeLists.txt`; to chase a fault inside the
+interpreter, drop the line there that sets `NDEBUG`.
 
 **Why this order.** Only a bootloader update moves the slot, and nothing moves the NV store at the top,
 so the network, the feature mask, the goals and the application's NV values survive every
@@ -1185,7 +1195,8 @@ Downloads (a core image, a coprocessor image, a bundle) are written from the slo
 - Once an application is given up, no other download starts until the VM has started again
   without it.
 - No download at all while a core image is armed or committing (`FirmwareUpdate.md`
-  §2): the bootloader installs from it, and finishes from it an install a power cut interrupted.
+  §2): the bootloader installs from it, and installs from it again after a power cut mid-install
+  when its boot check rejects the half-written application.
 
 A release core image file is 65 pages and a debug one 69, so a release core fits beside an
 application image of up to 15 pages (a large application's 100 KB image is 13), and a debug core
@@ -1350,18 +1361,18 @@ In [`FirmwareUpdate.md`](FirmwareUpdate.md) §4, its parts under the same names:
   holds it, which is for an NV move at most. Where a call needs the data model too (the adopt's
   purge and commit, an application's sets), it takes the data model's lock inside this one.
 - **`nodescale.nv`'s write budget** (`firmware/node/nv_budget.h`, `core/tests/test_nv_budget.c`):
-  every pack's `put()` and `delete()` spend from a bucket of the flash bytes the NV store writes for them
-  (the data in words and an 8-byte header; a `delete()` 8; nothing for an unchanged `put()` or
-  the `delete()` of a key with no record), staged writes included. It refills at 900 B an hour
-  up to 8 KB. An empty bucket raises `EIO`, as a full store does, with its own line
-  (`over the write budget`, one and then one a minute with the count, shared with the NV store's
-  refusals), and `app.nvBudgetRefused` counts the refusals since power-on. A refusal spends
-  nothing, and a write the NV store refuses is given back. The bucket is in `.noinit` RAM, as the log
-  ring, reckoned on the uptime clock: a reset keeps its level and count with no credit for the
-  time across it, so a crash loop or a restart cannot refill it, and power-on (no valid bucket)
-  starts it full. 50,000 page
-  erases at a store held full last 20.9 years. The core's own writers are not counted; the
-  gateway's `RW_NV` writes are the open item there.
+  `put()` and `delete()` spend from one bucket for the node, which every pack's application
+  shares, of the flash bytes the NV store writes for them (the data in words and an 8-byte header;
+  a `delete()` 8; nothing for an unchanged `put()` or the `delete()` of a key with no record),
+  staged writes included. It refills at 900 B an hour up to 8 KB. An empty bucket raises `EIO`,
+  as a full store does, with its own line (`over the write budget`, one and then one a minute
+  with the count, shared with the NV store's refusals), and `app.nvBudgetRefused` counts the
+  refusals since power-on. A refusal spends nothing, and a write the NV store refuses is given
+  back. The bucket is in `.noinit` RAM, as the log ring, reckoned on the uptime clock: a reset
+  keeps its level and count with no credit for the time across it, so a crash loop or a restart
+  cannot refill it, and power-on (no valid bucket) starts it full. 50,000 page erases at a store
+  held full last 20.9 years. The core's own writers are not counted; the gateway's `RW_NV`
+  writes are the open item there.
 
 ## 7. The coprocessor (`wp2_mg24_app`)
 
@@ -1371,7 +1382,8 @@ that part's.
 ### 7.1 Responsibilities
 
 - OpenThread as a full Thread device (FTD), joined with the credentials the main SoC sends.
-- BLE, non-connectable only: AltBeacon advertising and scanning (7.3). No connections.
+- BLE, non-connectable only: AltBeacon advertising and scanning, and service data by UUID (7.3).
+  No connections.
 - The link server, the coprocessor link's server end (7.2).
 - LED (one green, PD03), watchdog, reset cause, from `runtime/`.
 - Its serial bootloader entry on request.
@@ -1444,7 +1456,7 @@ time, from AppMain only, since `uart_sender`'s frame buffer is a single static.
 |---|---|---|
 | `ctl` | `hello`, `ping`, `reboot`, `bootloader` | `boot(version, eui64, reset_cause)` |
 | `net` | `ot_start(name, dataset)`, `ot_stop`, `ot_cli(line)` returning the CLI's output, `state(gateway)`, `udp_open(handle, port, hop_limit)`, `udp_reopen(handle)`, `udp_close(handle)`, `udp_send(handle, dst, port, data)`, `tx_power(dbm)` | `link(state, rejoined)`, `udp_rx(handle, src, port, hop_limit, data)` |
-| `ble` | `ble_scan(enable, window_ms, mfg_id, id_prefix, duty_pct)`, `ble_adv(beacon_id, ref_rssi, mfg_rsvd, mfg_id, interval_ms, tx_dbm)`, `ble_adv_stop`, `ble_state` | `beacons(overflow, [...])` (7.3) |
+| `ble` | `ble_scan(enable, window_ms, mfg_id, id_prefix, duty_pct)`, `ble_listen([uuid, ...], window_ms, duty_pct)`, `ble_adv(beacon_id, ref_rssi, mfg_rsvd, mfg_id, interval_ms, tx_dbm)`, `ble_adv_stop`, `ble_state` | `beacons(overflow, [...])`, `svcdata(overflow, [...])` (7.3) |
 | `img` | used by the coprocessor's serial bootloader after `bootloader` | |
 
 **Sessions.** The main SoC says `hello` at its boot, and the coprocessor answers with its version
@@ -1452,8 +1464,9 @@ time, from AppMain only, since `uart_sender`'s frame buffer is a single static.
 a reboot of the main SoC costs no Thread rejoin. A `ping` every 2 s keeps watch; three unanswered, a
 `boot` event, or an uptime in a ping reply that went backwards (a reset whose `boot` was lost)
 ends the session (`Coprocessor link: session lost`), and the next `hello` starts another. A new session
-replays `ot_start`, every open endpoint and the application's BLE scan and advertisement, and the
-link comes back up with `rejoined`, which makes `node_proto` reopen what it holds. A healthy pair
+replays `ot_start`, every open endpoint and the application's BLE scan and advertisement (not its
+listen, which the application sends again: 7.3), and the link comes back up with `rejoined`, which
+makes `node_proto` reopen what it holds. A healthy pair
 logs one `Coprocessor link: ...` line naming the coprocessor on the main SoC at the session's start and nothing more from the
 link.
 
@@ -1469,7 +1482,9 @@ the name asked for; otherwise it runs an MLE discovery scan for the name on chan
 25, then the rest of the band, every 30 s until it hears the network, and joins it with a
 partial dataset (name, channel, PAN ID, extended PAN ID, the default key and the
 gateway's mesh-local prefix) that the leader completes. Detached 3 minutes after joining by
-name, it scans again: the gateway may have re-formed. A secure build has none of the join by
+name, it scans again: the gateway may have re-formed. A one-chip node does the same, and also
+scans again when a join has had no scan running for 45 s, since AppMain's queue can refuse the
+event that ends a scan or starts the next. A secure build has none of the join by
 name: it refuses an `ot_start` without a dataset (`COPROC_LINK_E_ARGS`), so its image never holds
 the default key (5.6).
 
@@ -1498,15 +1513,17 @@ factory diagnostics against the gateway's radio. Diagnostics need Thread off (`o
 diagnostics mode while the main SoC still wants its network, so a node never stays off the mesh after
 a support session.
 
-### 7.3 BLE: AltBeacon under Python control
+### 7.3 BLE: AltBeacons and service data under Python control
 
-Scope: transmit and receive AltBeacons; nothing connection-oriented (section 11). A node can
-scan for tags and report them in the `tagctl` set, and advertise its own beacon. **Neither is
-baked into the core**: received beacons are events
-Python reads, and the application decides whether and how they update `tagctl` (a generated set
-the application registers like any other). `firmware/node/ble_core.c` holds the application's BLE
-on the main SoC, `nodescale.ble` (`mp/modnodescale_ble.c`) is its Python API, and `svc_ble.c` runs it on the
-coprocessor.
+Scope: transmit and receive AltBeacons, and receive service data; nothing connection-oriented
+(section 11). A node can scan for tags and report them in the `tagctl` set, advertise its own
+beacon, and hear sensors that advertise their readings. **None of it is baked into the core**:
+what is heard reaches Python as events, and the application decides whether and how they
+update `tagctl` or any other set (a generated set the application registers like any other).
+`firmware/node/ble_core.c` holds the application's BLE on the main SoC, `nodescale.ble`
+(`mp/modnodescale_ble.c`) is its Python API, and `svc_ble.c` runs it on the coprocessor, which
+reads every AD structure of every advertisement it hears (`firmware/core/ble_ad.h`; a frame may carry
+several).
 
 - **Scan.** `nodescale.ble.scan(True, mfg=None, prefix=None, window_ms=1000, duty=25)`. The coprocessor
   scans passively, `duty` percent of each 100 ms (the share a Thread router gives up), matches
@@ -1519,16 +1536,68 @@ coprocessor.
   `(id, count, rssi_last, rssi_max, ref_rssi, mfg_rsvd, mfg, addr)` tuples. The core holds one
   window for the VM; one the application has not taken when the next arrives is dropped and
   counted (`nodescale.ble.stats()`).
+- **Listen for service data.** `nodescale.ble.listen(uuids, window_ms=1000, duty=25)` hears
+  service data (AD type `0x16`: a 16-bit service UUID, then the service's bytes) whose UUID is
+  one of up to four; `listen(None)` stops. This is how many open sensor formats advertise
+  (BTHome v2 uses UUID `0xFCD2`), and the platform reads none of them: the coprocessor matches
+  the UUID and passes the bytes, and the application decodes them. It coalesces the reports
+  per advertiser address and UUID over each window (count, last and maximum RSSI, and the bytes
+  of the last report, up to 27) and sends one `svcdata` event per window with anything heard; a
+  window holds 16 pairs, and more are counted as overflow. Listening is independent of the
+  scan: the radio scans while either is on, at the larger of the two duties, and each keeps
+  its own window. `nodescale.ble.on_service_data(callback)` delivers each window as a tuple of
+  `(addr, uuid, count, rssi_last, rssi_max, data)` tuples, through a one-window mailbox of its
+  own, with its own counters in `stats()` (`svc_windows`, `svc_dropped`, `svc_overflow`).
 - **Advertise.** `nodescale.ble.advertise(beacon_id, ref_rssi=-59, mfg_rsvd=0, mfg=0x005A,
   interval_ms=1000, tx_dbm=0)`; non-connectable, undirected. `advertise_stop()` ends it.
-- The core holds what the application asked for, replays it to a coprocessor that reset, and stops
-  both when the VM restarts. The calls wait in the VM task (2 s at most) for the coprocessor's answer
-  and raise `OSError` when it gives none.
-- `envsensor` (the `envsensor` role: `envsns` and `tagctl`) reports the strongest tags in range
+- The core holds what the application asked for, replays the scan and the advertisement to a
+  coprocessor that reset, and stops all of it when the VM restarts. The calls wait in the VM task
+  (2 s at most) for the coprocessor's answer and raise `OSError` when it gives none, or when it
+  refuses a request it does not know (a coprocessor older than `ble_listen`). A scan or an
+  advertisement asked for while the link is down returns at once, without an error, and goes out
+  with the next session's replay.
+- **Whether the listen runs.** The core does not keep a listen across a coprocessor restart:
+  `nodescale.ble.listening()` is what the coprocessor runs, as the core last saw it. While the
+  link is up and a listen is wanted or runs, or a listen or a stop had an answer other than OK
+  and no look has been answered since, the core asks the coprocessor (`ble_state`) every
+  2 seconds, as often as the link's keepalive and longer than a request's timeout, so one look
+  at most is waiting; its `listening` field is the answer, and a coprocessor too old to send it
+  runs none. An OK to a listen or a stop counts too, until the next look. The coprocessor reports
+  `listening` only while its scanner runs the listen: it answers a listen `E_STATE`, and drops
+  the listen it ran, when the scanner does not start (its BLE stack has not booted, or refuses),
+  and a scan whose scanner does not start again drops the listen too. A new session, or the link
+  going down, makes `listening()` false, as the coprocessor's `hello` stops its listen; the looks
+  stop while the link is down and start again with the next session while a listen is wanted.
+  A look or a call that fails changes nothing until a look succeeds: a refusal, a timeout (the
+  coprocessor may have applied the request and its answer been lost), and the link's own
+  failures, a full request table or a link suspended for the coprocessor's bootloader. A listen
+  or a stop that fails keeps the looks going, wanted or not, until one is answered, so a listen
+  applied with its answer lost and a stop lost after it still end with the look seeing the
+  listen run and stopping it. A listen while the link is down raises `OSError` (`EIO`) and is
+  not held; a stop then returns without an error. An application that wants a listen keeps it
+  by comparing `listening()` with what it wants and sending the listen, or the stop, again while
+  they differ, and once whenever what it wants changes, even while they agree: `listening()` may
+  still show a listen whose stop never landed, which a look stops unless a listen is wanted, and
+  a refused listen stays wanted, and looked for, until a stop. A duplicate is harmless, and
+  `blesens.py` is the example. When the VM restarts, the core sends the stop if a listen may
+  run, and while a look sees a listen run that no application wants, it sends the stop again.
+- `envsensor` (the `envsensor` role: `envsns`, `tagctl` and `blesns`) reports the strongest tags in range
   in `tagctl` while the gateway has `scan_en` set (`tags.py`, `tagsel.py`), and advertises its
   own beacon throughout: prefix `FWP2`, then its main SoC's EUI-64, where asset tags carry
-  the project's tag org ID, `NSAT` ([`EnvSensor.md`](../python/docs/EnvSensor.md)).
-- The core has no tag logic; the report format is the one above.
+  the project's tag org ID, `NSAT` ([`EnvSensor.md`](../python/docs/EnvSensor.md)). Its role
+  also carries `blesns`, where it reports the BTHome sensors it hears through `listen()`
+  (`blesens.py`, `blesensel.py`, `bthome.py`; EnvSensor.md 2.6).
+- The core has no tag logic and no sensor format; the report formats are the ones above.
+- **On the bench** (a board run, not a host test): with a BTHome v2 sensor in range, an
+  application that calls `listen([0xFCD2])` gets windows whose `uuid` is `0xFCD2` and whose
+  `data` starts with the sensor's BTHome device information byte; `ble` shows `Listen:` with
+  the UUID and the coprocessor's `listening` with a growing matched count; `listen(None)` stops
+  the windows and, with no scan on, the radio's scanning; a scan and a listen together each
+  deliver their own windows; a coprocessor reset makes `listening()` false until the application
+  sends the listen again, which `blesens.py` does within a few seconds of the link's return; a
+  listen sent before the coprocessor's BLE stack has booted (right after its reset) is answered
+  `E_STATE`, with `listening()` false, rather than OK with no scanner running; and `app restart`
+  stops it.
 
 ### 7.4 The header port: a board on the 40-pin header
 
@@ -1776,12 +1845,14 @@ The peripheral and SDK names that follow are the reference node's:
    port filters the file out of the build. On the main SoC the question does not arise: the
    Wi-SUN FFN brings no power manager.
 7. **Build flags.** `py/gc.c` and `py/vm.c` at `-O3` (the rest `-Os`): the interpreter's hot
-   paths, as `py/py.mk`'s `CSUPEROPT` does for Make ports. `-fmacro-prefix-map` (not
-   `-ffile-prefix-map`, which breaks gdb's source lookup) keeps build paths out of `assert`
-   strings: MicroPython's, and the repository's for the SDK and the core, so an image's size
-   does not depend on where the repository is checked out. GCC takes the last map that matches, so MicroPython's
-   comes after the repository's. With a CMake build, `MICROPY_MODULE_FROZEN_STR` is not defined, so `freeze_as_str()`
-   produces nothing without an error; freeze `.mpy` only.
+   paths, as `py/py.mk`'s `CSUPEROPT` does for Make ports. A debug build keeps `vm.c` at `-O3`
+   and builds `gc.c` at `-Os`, for the flash: its collections run slower than a release
+   build's. `-fmacro-prefix-map` (not `-ffile-prefix-map`, which breaks gdb's source lookup)
+   keeps build paths out of `assert` strings: MicroPython's, and the repository's for the SDK
+   and the core, so an image's size does not depend on where the repository is checked out. GCC
+   takes the last map that matches, so MicroPython's comes after the repository's. With a CMake
+   build, `MICROPY_MODULE_FROZEN_STR` is not defined, so `freeze_as_str()` produces nothing
+   without an error; freeze `.mpy` only.
 8. **Read headroom from `__HeapBase`, not from `size`.** The SDK's linker script puts the general
    heap in a NOLOAD section that `arm-none-eabi-size` counts as `.bss`, so a build that looks
    500 bytes from full can have 77 KB spare. `./build.sh` prints the split.
@@ -1829,7 +1900,8 @@ adds a tier registers its marker there. Not built: the core built for the host, 
   the hash covers it. A dev build checks none.
 - **A port is written by hand.** A board brings hand-maintained toolchain configuration and a
   frozen `board` module; no board description generates them.
-- **BLE is beacons.** AltBeacon advertise and scan, nothing connection-oriented (7.3).
+- **BLE is advertisements.** AltBeacon advertise and scan, and service data heard by UUID,
+  nothing connection-oriented (7.3).
 - **The gateway's Thread stack is ot-daemon.** The CoAP/CBOR data path is the Wi-SUN one and
   gateway-server is the nodes' only peer; otbr-agent serves the same control socket.
 

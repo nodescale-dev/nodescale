@@ -510,6 +510,16 @@ if case_ gateway-status; then
     expect "every service running and healthy, the console answering: exit 0" \
         '[ "$RC" = 0 ] && grep -Eq "^gateway-server +gateway-server +running +healthy" <<< "$OUT" && grep -q "/api/health through caddy: 200" <<< "$OUT"'
     expect "no Zigbee coordinator rule: no warning, nothing said of one" '! grep -q warning <<< "$OUT" && ! grep -q zigbee2mqtt <<< "$OUT"'
+    expect "no radio command pending: nothing said of one" '! grep -q "^radio:" <<< "$OUT"'
+    mkdir -p "$G/radio-busy"; : > "$G/radio-busy/subghz"
+    status
+    expect "a busy file left with no radio-stopped: exit 1, and radio restore named" \
+        '[ "$RC" = 1 ] && grep -q "^radio: .*services wait to start: run nodescale-gateway radio restore" <<< "$OUT"'
+    printf 'radio subghz\n' > "$G/radio-stopped"
+    status
+    expect "radio-stopped left: exit 1, and radio restore named" \
+        '[ "$RC" = 1 ] && grep -q "^radio: .*cut short and left services stopped: run nodescale-gateway radio restore" <<< "$OUT"'
+    rm -rf "$G/radio-busy" "$G/radio-stopped"
     printf 'ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyACM0", TAG+="systemd"\n' > "$S/zigbee.rules"
     status
     expect "a coordinator rule for ZIGBEE_SERIAL_PORT's default port: no warning" '[ "$RC" = 0 ] && ! grep -q warning <<< "$OUT"'
@@ -534,6 +544,34 @@ if case_ gateway-status; then
     echo 000 > "$S/health"
     status
     expect "a console that does not answer: exit 1, said so" '[ "$RC" = 1 ] && grep -q "no answer (000)" <<< "$OUT"'
+    expect "without tftpd-hpa in the compose files, no TFTP line" '! grep -q "^tftp:" <<< "$OUT"'
+    # The radio profile runs tftpd-hpa. nft answers from $S/nft: nothing there lists the rule,
+    # "none" is no such table, "denied" is a user who is not root.
+    cat > "$S/bin/nft" << 'NFT'
+#!/usr/bin/env bash
+case "$(cat "$STUB_DIR/nft" 2> /dev/null)" in
+  none) echo "Error: No such file or directory" >&2; exit 1 ;;
+  denied) echo "Operation not permitted" >&2; exit 1 ;;
+  *) echo '        udp dport 69 iifname != { "lo", "tun0", "wpan0" } drop' ;;
+esac
+NFT
+    chmod +x "$S/bin/nft"
+    cp "$G/.env" "$TMP/env.before-radio"; echo COMPOSE_PROFILES=radio >> "$G/.env"
+    export TFTP_RULE_MARKER="$TMP/tftp-rule-loaded"
+    status
+    expect "the rule loaded but no marker (the unit stopped): exit 1, a new tftpd-hpa will not start, said so" \
+        '[ "$RC" = 1 ] && grep -qF "tftp:     the rule is loaded but its marker is missing, so a new tftpd-hpa will not start (systemctl restart nodescale-tftp-mesh-only)" <<< "$OUT"'
+    : > "$TFTP_RULE_MARKER"
+    status
+    expect "tftpd-hpa running behind the mesh-only rule: said so" 'grep -qx "tftp:     from the mesh only" <<< "$OUT"'
+    echo none > "$S/nft"
+    status
+    expect "tftpd-hpa running without the rule: exit 1, TFTP open, and how to load it" \
+        '[ "$RC" = 1 ] && grep -qF "tftp:     NOT mesh-only: the rule is not loaded, so a running tftpd-hpa answers on every interface and a new one will not start (systemctl restart nodescale-tftp-mesh-only)" <<< "$OUT"'
+    echo denied > "$S/nft"
+    status
+    expect "not root: the rule's state unknown, said so" 'grep -qx "tftp:     unknown: reading the firewall needs root" <<< "$OUT"'
+    rm -f "$S/nft" "$TFTP_RULE_MARKER"; unset TFTP_RULE_MARKER; cp "$TMP/env.before-radio" "$G/.env"
     rm "$G/release-key.pub.pem"
     status
     expect "no key: every update is refused, it says" 'grep -qx "release keys: none (every update is refused)" <<< "$OUT"'

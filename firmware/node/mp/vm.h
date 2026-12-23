@@ -90,9 +90,10 @@ void vm_post_written(uint32_t mask);
 // answers through dm_core_guard_verdict(). Masks are merged.
 void vm_post_validate(uint32_t mask);
 
-// A BLE scan window waits for the application (ble_core.h): its
-// nodescale.ble.on_beacon callback runs in the VM. Any task.
-void vm_post_beacons(void);
+// A BLE window, a scan's or a listen's, waits for the application
+// (ble_core.h): its nodescale.ble.on_beacon or on_service_data callback runs
+// in the VM. Any task.
+void vm_post_ble(void);
 
 // The header board sent an event (port_core.h): the application's
 // nodescale.port.on_event callback runs in the VM. Any task.

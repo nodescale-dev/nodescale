@@ -32,6 +32,11 @@ here or the gateway-server image's `gateway/gateway-server/Dockerfile`.
 - **Loopback unless it must be reached.** Only caddy listens beyond the loopback; gateway-server
   (8080) and docker-proxy (2375) listen on 127.0.0.1, which `tests/test_base_on_linux.sh` checks,
   and so does the Zigbee overlay's mosquitto (1883, `zigbee/mosquitto.conf`).
+  tftpd-hpa listens for the mesh, and `host/nodescale-tftp-mesh-only`, which install.sh runs at
+  boot before Docker, drops TFTP requests from every interface but the mesh's (`tun0`, `wpan0`);
+  a new mesh interface joins its `MESH_IFACES`. tftpd-hpa refuses to start
+  without the rule's marker, so the rule fails closed. `tests/test_tftp_mesh_only.sh` checks it
+  offline, and `tests/it_tftp_mesh_only.sh` sends real requests through it.
 - **Insecure defaults are named and loud.** A default that weakens security (a published key or
   certificate) is named with `DEV_`, logs a warning whenever it is used, and has a row in
   README.md's dev-defaults table. `tests/test_dev_defaults.sh` fails on one that has no row.
@@ -149,6 +154,7 @@ bash deploy/tests/test_update.sh                           # the updater, with a
 bash deploy/tests/test_key_statements.sh                   # key statements' rules, and sign-keys agreeing
 bash deploy/tests/test_install.sh                          # install.sh, with stub commands
 RUN_UPDATE_IT=1 bash deploy/tests/it_update.sh             # the updater on real Docker, a few minutes
+RUN_TFTP_IT=1 bash deploy/tests/it_tftp_mesh_only.sh      # TFTP from the mesh only, on real packets
 ```
 
 When compose.yml gains a host-only setting (a host path, a host network, journald), the Mac

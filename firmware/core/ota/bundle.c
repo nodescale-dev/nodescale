@@ -223,6 +223,38 @@ bundle_err_t bundle_parse(const uint8_t *header, uint32_t header_len, uint32_t s
   return BUNDLE_OK;
 }
 
+static uint32_t le32_at(const uint8_t *p)
+{
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+bool bundle_z_parse(const uint8_t *head, uint32_t len, bundle_z_t *out)
+{
+  memset(out, 0, sizeof *out);
+  if (len < BUNDLE_Z_HEADER_LEN || memcmp(head, BUNDLE_Z_MAGIC, 4) != 0 || head[6] != 0 || head[7] != 0) {
+    return false;
+  }
+  out->header_len = head[4] == BUNDLE_Z_LZMA    ? BUNDLE_Z_HEADER_LEN
+                    : head[4] == BUNDLE_Z_DELTA ? BUNDLE_Z_DELTA_HEADER_LEN
+                                                : UINT32_MAX;
+  uint32_t props = head[5];
+  uint32_t lc = props % 9u, lp = (props / 9u) % 5u, pb = props / 45u;
+  if (len < out->header_len || pb > 4u || lc + lp > BUNDLE_Z_LCLP_MAX) {
+    return false;
+  }
+  out->method = head[4];
+  out->props = head[5];
+  out->dict = le32_at(head + 8);
+  out->size = le32_at(head + 12);
+  out->crc = le32_at(head + 16);
+  if (out->method == BUNDLE_Z_DELTA) {
+    memcpy(out->base_id, head + 20, BUNDLE_Z_BASE_ID_LEN);
+    out->base_len = le32_at(head + 28);
+  }
+  return out->dict >= BUNDLE_Z_DICT_MIN && out->dict <= BUNDLE_Z_DICT_MAX &&
+         out->size > BUNDLE_PREFIX_LEN + BUNDLE_HASH_LEN;
+}
+
 const char *bundle_err_name(bundle_err_t err)
 {
   switch (err) {

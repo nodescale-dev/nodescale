@@ -8,9 +8,12 @@
 #
 #   arch        what `dpkg --print-architecture` prints (default arm64)
 #   installed   the packages `dpkg -s` finds, one per line; `apt-get install` adds to it
-#   fail/<cmd>  makes <cmd> exit 1
+#   fail/<cmd>  makes <cmd> exit 1; fail/<cmd>-<arg1>-<arg2> only that call
 #   units/<u>   a unit's state for `systemctl is-enabled` (enabled, disabled, masked; default
 #               disabled); enable, disable and mask set it
+#
+# `systemctl restart nodescale-tftp-mesh-only.service` writes the TFTP rule's marker under
+# NODESCALE_TEST_ROOT, as the unit's script does once nft loads the rule.
 #
 #   images.tsv  "<ref> <id>": the images docker knows
 #   load.tsv    the "<ref> <id>" lines `docker load` adds; registry.tsv those `compose pull` adds
@@ -34,6 +37,7 @@ S="${STUB_DIR:?}"
 cmd="$(basename "$0")"
 echo "$cmd $*" >> "$S/calls.log"
 [ -e "$S/fail/$cmd" ] && exit 1
+[ -e "$S/fail/$cmd-${1:-}-${2:-}" ] && exit 1
 touch "$S/installed"
 case "$cmd" in
   dpkg)
@@ -51,6 +55,13 @@ case "$cmd" in
       enable) for u in "${units[@]}"; do echo enabled > "$S/units/$u"; done ;;
       disable) for u in "${units[@]}"; do echo disabled > "$S/units/$u"; done ;;
       mask) for u in "${units[@]}"; do echo masked > "$S/units/$u"; done ;;
+      restart)
+        r="${NODESCALE_TEST_ROOT:-}"
+        if [ -n "$r" ] && [[ " ${units[*]} " == *" nodescale-tftp-mesh-only.service "* ]]; then
+          mkdir -p "$r/run/nodescale-tftp"
+          "$r/usr/local/sbin/nodescale-tftp-mesh-only" --print > "$r/run/nodescale-tftp/loaded"
+        fi
+        ;;
     esac
     exit $?
     ;;

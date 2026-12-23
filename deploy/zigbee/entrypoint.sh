@@ -73,6 +73,17 @@ idle() {
     done
 }
 
+# While `nodescale-gateway radio` drives the HAT radio this service uses, it keeps a file named
+# for that radio in HAT_BUSY_DIR. Wait for it to go before touching the radio, so a start from
+# the console, gateway-server or udev during a flash takes no serial port and pulses no reset.
+HAT_BUSY_DIR="${HAT_BUSY_DIR:-/run/nodescale-radio-busy}"
+if [ -e "$HAT_BUSY_DIR/2p4ghz" ]; then
+    echo "zigbee: a radio command is driving the HAT's 2p4ghz radio; waiting for it to end"
+    trap 'exit 0' TERM INT
+    while [ -e "$HAT_BUSY_DIR/2p4ghz" ]; do sleep 1 & wait $! || true; done
+    trap - TERM INT
+fi
+
 if [ -n "${RADIO:-}" ]; then
     protocol="$(radio_value PROTOCOL)"
     protocol="${protocol:-off}"

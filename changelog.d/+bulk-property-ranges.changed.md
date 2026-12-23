@@ -1,1 +1,0 @@
-The fleet route (`POST /api/v1/nodes/bulk/properties`) checks every value against its compiled set's spec range, as a single node's write does, and refuses the whole request naming the property and the range, rather than queueing a write the node would hold or refuse.

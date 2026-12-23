@@ -43,7 +43,7 @@ configuration:
 - {name: SL_SERIAL_UART_CTS_PIN, value: '7'}
 - {name: SL_SERIAL_UART_RTS_PORT, value: 'gpioPortA'}
 - {name: SL_SERIAL_UART_RTS_PIN, value: '8'}
-- {name: BOOTLOADER_VERSION_MAIN_CUSTOMER, value: '1'}
+- {name: BOOTLOADER_VERSION_MAIN_CUSTOMER, value: '2'}
 # No VCOM enable pin on this board: the sample's 1 would drive one.
 - {name: SL_VCOM_ENABLE, value: '0'}
 - {name: SL_SERIAL_UART_FLOW_CONTROL, value: '1'}

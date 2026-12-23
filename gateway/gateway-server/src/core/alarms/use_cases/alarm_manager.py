@@ -14,6 +14,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from src.core.alarms.boards import board_for, uses_threshold_rules
+from src.core.alarms.gateway_derived import is_gateway_derived_alarm
 from src.core.alarms.use_cases.alarm_domain import (
     OFFLINE_ALARM_ID,
     AlarmBitmasks,
@@ -586,10 +587,11 @@ class AlarmManager:
     def reconcile_node_alarms_with_firmware(self, node_id: str, node_alarms_active: int, node_alarms_rtn: int) -> int:
         """Reconcile node alarms against the reported node bitmasks.
 
-        Firmware owns every node bit but the gateway's offline alarm, so any
-        other node alarm it reports on neither mask is stale — including one
-        restored from before the gateway stopped synthesizing its own battery
-        alarm, which has nothing left to clear it. Kept apart from
+        Firmware owns every node bit but the gateway's offline alarm and any
+        node alarm a pack derives, so any other node alarm it reports on
+        neither mask is stale, including one restored from before the gateway
+        stopped synthesizing its own battery alarm, which has nothing left to
+        clear it. Kept apart from
         reconcile_with_firmware so a poll that carries only node judges only
         node.
 
@@ -601,6 +603,7 @@ class AlarmManager:
             lambda alarm: (
                 alarm.feature_set != NODE_SET
                 or alarm.alarm_id == OFFLINE_ALARM_ID
+                or is_gateway_derived_alarm(alarm.feature_set, alarm.alarm_id)
                 or bool(node_alarms_known & (1 << alarm.alarm_id))
             ),
         )
@@ -647,8 +650,11 @@ class AlarmManager:
         such a board re-derives its RTN from the per-poll bit-scan, and node
         has reconcile_node_alarms_with_firmware. Each board's alarm is matched
         against its own masks, since one board's bit may share an integer with
-        another's.
+        another's. A gateway-derived alarm has no bit on the node, so its
+        board's masks never say it cleared.
         """
+        if is_gateway_derived_alarm(alarm.feature_set, alarm.alarm_id):
+            return True
         mask = reported.get(alarm.feature_set)
         return True if mask is None else bool(mask & (1 << alarm.alarm_id))
 

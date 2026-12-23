@@ -53,7 +53,7 @@ def engine(tmp_path: Path) -> Iterator[Any]:
 def test_a_learned_bundle_reads_back_after_a_restart(engine: Any, tmp_path: Path) -> None:
     blob = build_app_bundle(tmp_path / "b", spec=ENVSNS_SPEC)
     svc = LearnedSchemaService(LearnedSchemaRepository(session_factory=sessionmaker(bind=engine)), core_registry())
-    assert svc.add_bundle(blob, "envsensor-0.1.0.fpk") == 1
+    assert svc.add_bundle(blob, "envsensor-0.1.0.fpk") == 2  # envsns and blesns
     assert svc.add_bundle(blob, "envsensor-0.1.0.fpk") == 0
 
     restarted = LearnedSchemaRepository(session_factory=sessionmaker(bind=engine))
@@ -66,8 +66,10 @@ def test_a_learned_bundle_reads_back_after_a_restart(engine: Any, tmp_path: Path
     assert stored is not None
     assert (stored.app, stored.version, stored.pack) == ("envsensor", "0.1.0", "demo")
     assert stored.spec is not None
-    (schema,) = restarted.schemas_of(sha)
-    assert (schema.set_key, schema.set_name, schema.blob) == (64, "envsns", envsns_blob())
+    schemas = {s.set_key: s for s in restarted.schemas_of(sha)}
+    assert sorted(schemas) == [64, 65]
+    assert (schemas[64].set_name, schemas[64].blob) == ("envsns", envsns_blob())
+    assert schemas[65].set_name == "blesns"
     sets = LearnedSchemaService(restarted, core_registry()).sets_of(sha)
     assert sets[64].hints["label"] == "Environment"
 

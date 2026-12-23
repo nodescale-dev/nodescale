@@ -220,6 +220,10 @@
     "status_rows": {
       "type": "tuple[StatusRow, ...]",
       "label": "experimental"
+    },
+    "gateway_derived_alarms": {
+      "type": "frozenset[tuple[str, int]]",
+      "label": "experimental"
     }
   },
   "PackServices": {
@@ -281,6 +285,10 @@
     },
     "telemetry_emitters": {
       "type": "list[TelemetryEmitter]",
+      "label": "experimental"
+    },
+    "poll_handlers": {
+      "type": "list[Callable[[PollHandlerDeps], Callable[[Any, Any], None]]]",
       "label": "experimental"
     }
   },

@@ -171,3 +171,44 @@ class TestReconcileWithFirmware:
         record = manager.alarm_history.get_all()[0]
         assert record["acknowledged"] is True
         assert record["returned_to_normal"] is True
+
+
+@pytest.mark.unit
+class TestPackDerivedAlarmsSurviveReconciliation:
+    """An alarm a pack derives has no bit on the node, so the node's masks never clear it."""
+
+    @pytest.fixture(autouse=True)
+    def _derived(self):
+        from src.core.alarms.catalog import AlarmCatalogEntry, register_alarm_catalogs, reset_alarm_catalogs
+        from src.core.alarms.gateway_derived import register_gateway_derived_alarms, reset_gateway_derived_alarms
+
+        # A board whose firmware reports slots 0 to 7, as its alarm catalog says.
+        register_alarm_catalogs([AlarmCatalogEntry(feature_set="probe", count=8)])
+        register_gateway_derived_alarms([("probe", 40), (NODE_SET, 41)])
+        yield
+        reset_gateway_derived_alarms()
+        reset_alarm_catalogs()
+
+    def test_a_derived_alarm_stays_when_its_board_reports_no_bit(self, manager: AlarmManager) -> None:
+        derived = _make_alarm("wp1", 40, "probe")
+        firmware = _make_alarm("wp1", 5, "probe")
+        manager._add_active_alarm(derived)
+        manager._add_active_alarm(firmware)
+
+        cleared = manager.reconcile_with_firmware("wp1", {"probe": 0})
+
+        assert cleared == 1
+        assert ("wp1", "probe", 40) in manager.active_alarms
+        assert ("wp1", "probe", 5) not in manager.active_alarms
+
+    def test_a_derived_node_alarm_stays_when_the_node_masks_report_no_bit(self, manager: AlarmManager) -> None:
+        derived = _make_alarm("wp1", 41, NODE_SET)
+        firmware = _make_alarm("wp1", 2, NODE_SET)
+        manager._add_active_alarm(derived)
+        manager._add_active_alarm(firmware)
+
+        cleared = manager.reconcile_node_alarms_with_firmware("wp1", 0, 0)
+
+        assert cleared == 1
+        assert ("wp1", NODE_SET, 41) in manager.active_alarms
+        assert ("wp1", NODE_SET, 2) not in manager.active_alarms

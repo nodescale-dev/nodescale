@@ -12,7 +12,9 @@
 # (test_install.sh), key statements against their rules (test_key_statements.sh, which
 # also checks deploy/sign-keys agrees where python3 has cryptography), the updater against a
 # stub docker (its real-Docker
-# lane, it_update.sh, runs with RUN_UPDATE_IT=1 and skips here), and
+# lane, it_update.sh, runs with RUN_UPDATE_IT=1 and skips here), the host rule that keeps TFTP
+# to the mesh and tftpd's refusal to start without it (test_tftp_mesh_only.sh; its lane on real
+# packets, it_tftp_mesh_only.sh, runs with RUN_TFTP_IT=1 and skips here), and
 # docker-proxy's allow-list (test_socket_proxy.sh, whose live part runs when a
 # Docker daemon answers and has the proxy's image, and skips otherwise), the client address
 # gateway-server sees through Caddy over HTTP and HTTPS (test_client_address.sh, whose live
@@ -31,7 +33,8 @@ status=0
 for t in "test_no_hosted_defaults.sh" "test_no_hosted_defaults.sh --self-test" "test_build_images.sh" \
   "test_compose_base.sh --self-test" "test_dev_defaults.sh" "test_wsbrd_entrypoint.sh" "test_wsbrd_dockerfile.sh" \
   "test_wsbrd_dockerfile.sh --self-test" "test_site_ca.sh" \
-  "test_entrypoint_filter.sh" "test_openthread_scripts.sh" "test_zigbee_entrypoint.sh" "test_mosquitto_entrypoint.sh" "test_zigbee_coordinator.sh" "test_key_statements.sh" "test_update.sh" "it_update.sh" \
+  "test_entrypoint_filter.sh" "test_openthread_scripts.sh" "test_zigbee_entrypoint.sh" "test_mosquitto_entrypoint.sh" "test_zigbee_coordinator.sh" "test_radio_command.sh" "test_radio_busy_wait.sh" "test_nodescale_radio.sh" "test_key_statements.sh" "test_update.sh" "it_update.sh" \
+  "test_tftp_mesh_only.sh" "it_tftp_mesh_only.sh" \
   "test_install.sh" "test_socket_proxy.sh" "test_client_address.sh"; do
   echo "== $t"
   # shellcheck disable=SC2086

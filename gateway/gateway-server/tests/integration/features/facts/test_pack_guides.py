@@ -40,6 +40,7 @@ async def test_the_index_lists_the_reference_packs_topics(demo_harness: E2EHarne
     [demo, zigbee] = resp.json()["data"]
     assert demo["id"] == "demo"
     assert [(t["name"], t["kind"]) for t in demo["topics"]] == [
+        ("ble-sensors", "guide"),
         ("change-an-alarm-threshold", "operation"),
         ("environment-sensor", "guide"),
     ]

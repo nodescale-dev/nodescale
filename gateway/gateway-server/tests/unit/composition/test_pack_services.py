@@ -34,6 +34,7 @@ def test_list_fields_join_in_pack_order_and_per_pack_fields_keep_their_pack() ->
     )
 
     assert composed.ingestion_handlers == [first, second]
+    assert composed.poll_handlers == []
     assert composed.command_handlers == [("a", {"a_job": first}), ("b", {})]
     assert composed.diag_views == {"b_view": second}
 

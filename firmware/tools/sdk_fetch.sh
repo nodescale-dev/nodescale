@@ -11,6 +11,8 @@
 #   sdk_is_root <dir> whether <dir> is an SDK root (holds simplicity_sdk.slcs)
 #   sdk_trust_fetched tells slc to trust the SDK sdk_resolve fetched in this run
 #   slc_resolve       exports SLC_CLI, the slc executable
+#   sdk_tool_dir <id> the folder holding the executable <id> (cmake, ninja,
+#                     commander) at its pinned version, as slt installed it
 #
 # Each honours its variable when it is already set. Otherwise it asks
 # `slt where <id>/<pinned version>`, and when slt has not installed it, runs
@@ -104,14 +106,52 @@ _sdk_fetch() {
     [[ -z "${_SDK_FETCHED:-}" ]] || return 0
     command -v "$SDK_FETCH_SLT" >/dev/null 2>&1 || _sdk_get_slt || return 1
     echo "sdk_fetch: installing what pkg.slt pins (slt install in $SDK_FETCH_DIR)" >&2
-    local log rc
+    local log rc lock="$SDK_FETCH_DIR/pkg.lock" before=""
+    [[ ! -f "$lock" ]] || { before=$(cat "$lock"; printf x); before=${before%x}; }
     log=$(cd "$SDK_FETCH_DIR" && "$SDK_FETCH_SLT" install --non-interactive </dev/null 2>&1); rc=$?
+    _sdk_keep_lock "$lock" "$before"
     if [[ $rc -ne 0 ]]; then
         sdk_fetch_err "slt install failed (exit $rc):"
         printf '%s\n' "$log" | tail -20 >&2
         return 1
     fi
     _SDK_FETCHED=1
+}
+
+# _sdk_keep_lock <pkg.lock> <its text before the install>: slt rewrites pkg.lock
+# as it installs, at times with only the lines of its [dependency] table in
+# another order. That rewrite is undone, so a build that changes no pin leaves
+# the tree as it was: an image built from a tree with changes names itself
+# -dirty (build_id.cmake, MicroPython's os.uname()), and its size, which the
+# flash margin is held to, would vary with slt's order. Blank lines and trailing
+# spaces are not compared. Any other change is kept, an order elsewhere included
+# (conan-repos lists its repositories by priority), and the build then says so.
+_sdk_keep_lock() {
+    local lock="$1" before="$2" after
+    [[ -n "$before" && -f "$lock" ]] || return 0
+    after=$(cat "$lock"; printf x); after=${after%x}
+    [[ "$after" != "$before" ]] || return 0
+    [[ "$(_sdk_lock_fixed <<<"$after")" == "$(_sdk_lock_fixed <<<"$before")" ]] || return 0
+    [[ "$(_sdk_lock_deps <<<"$after")" == "$(_sdk_lock_deps <<<"$before")" ]] || return 0
+    # Written beside it and moved over it, so pkg.lock is never half written; a
+    # restore that fails leaves slt's rewrite, and the build goes on.
+    { printf '%s' "$before" > "$lock.restore.$$" && mv -f "$lock.restore.$$" "$lock"; } 2>/dev/null ||
+        rm -f "$lock.restore.$$"
+}
+
+# pkg.lock's lines on stdin, trailing spaces dropped and blank lines skipped:
+# _sdk_lock_fixed prints every line outside the [dependency] table's entries, in
+# order; _sdk_lock_deps prints that table's entries, sorted, each whole on one
+# line of its own: an entry runs on while a bracket or brace it opened is open
+# (those in a string or a comment aside), so a line that moves to another entry is a change, not a new order.
+_sdk_lock_fixed() {
+    awk '{ sub(/[ \t\r]+$/, "") } /^\[/ { deps = ($0 == "[dependency]") } $0 == "" { next } !deps || /^\[/ { print }'
+}
+_sdk_lock_deps() {
+    awk '{ sub(/[ \t\r]+$/, "") } depth <= 0 && /^\[/ { deps = ($0 == "[dependency]"); next } $0 == "" || !deps { next }
+         { s = $0; gsub(/"([^"\\]|\\.)*"|\047[^\047]*\047/, "", s); sub(/#.*/, "", s)
+           depth += gsub(/[[{]/, "", s) - gsub(/[]}]/, "", s); printf "%s%s", $0, (depth > 0 ? "\037" : "\n") }' |
+        LC_ALL=C sort
 }
 
 # The root holds simplicity_sdk.slcs. Not platform/: the SDK slt installs splits
@@ -154,4 +194,37 @@ slc_resolve() {
         sdk_fetch_err "slt could not resolve slc-cli/$(sdk_pin slc-cli 2>/dev/null)"; return 1; }
     [[ -x "$dir/slc" ]] || { sdk_fetch_err "no slc in $dir"; return 1; }
     export SLC_CLI="$dir/slc"
+}
+
+# The first of the package's folders that holds <id>: bin/, its root, or the
+# macOS app bundle's. slt can unpack the cmake and ninja packages without their
+# execute bits, so a tool that has none gets it here, for every user of the
+# install; one that cannot (an install another user owns) fails, naming the
+# file. A tool that already has the bit is left as it is. A tool slt has not
+# installed fails with no message.
+#
+# When that folder is a bin/, the programs beside the tool (cmake's ctest,
+# cpack and ccmake) get the bit too, as far as this user may set it: the build
+# runs none of them, so one left without it fails nothing here. A link there is
+# left as it is, as its file may lie elsewhere. A package's root or macosx/
+# folder also holds its licences and documents, so there only the tool is
+# changed.
+sdk_tool_dir() {
+    local root dir file
+    root=$(_sdk_where "$1") || return 1
+    for dir in "$root/bin" "$root" "$root/CMake.app/Contents/bin" "$root/macosx/CMake.app/Contents/bin" \
+               "$root/macosx"; do
+        [[ -f "$dir/$1" ]] || continue
+        if [[ ! -x "$dir/$1" ]]; then
+            chmod a+x "$dir/$1" 2>/dev/null ||
+                { sdk_fetch_err "$dir/$1 is not executable and could not be made so"; return 1; }
+        fi
+        if [[ "${dir##*/}" = bin ]]; then
+            for file in "$dir"/*; do
+                if [[ -f "$file" && ! -L "$file" && ! -x "$file" ]]; then chmod a+x "$file" 2>/dev/null || true; fi
+            done
+        fi
+        echo "$dir"; return 0
+    done
+    sdk_fetch_err "slt's $1 install ($root) holds no $1"; return 1
 }

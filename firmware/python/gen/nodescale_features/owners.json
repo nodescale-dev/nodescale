@@ -3,6 +3,10 @@
     "pack": "core",
     "key": 13
   },
+  "blesns": {
+    "pack": "demo",
+    "key": 65
+  },
   "envsns": {
     "pack": "demo",
     "key": 64

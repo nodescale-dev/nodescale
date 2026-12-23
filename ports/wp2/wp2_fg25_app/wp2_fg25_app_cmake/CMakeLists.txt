@@ -53,6 +53,21 @@ add_executable(wp2_fg25_app
     ${_fw}/runtime/efr32/uart_hal.c
     ${_fw}/runtime/usb_drv.c
 )
+# The USB DFU receiver and the USB driver under it at -Os in a debug build too,
+# so the debug image keeps its flash margin (firmware/AGENTS.md); to step
+# through one, drop it here locally.
+set_property(SOURCE ../usb_dfu.c ${_fw}/runtime/usb_drv.c APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
+# So is each mesh's node code: Thread's (about 430 bytes) and Wi-SUN's (about
+# 1,180); to step through one, drop it here locally.
+set_property(SOURCE ${_ports}/thread/node/net_thread_link.c ${_ports}/thread/node/net_thread_mesh.c
+    ${_ports}/wisun/node/net_wisun.c ${_ports}/wisun/node/net_wisun_mesh.c ${_ports}/wisun/node/net_wisun_udp.c
+    APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
+# So is this image's glue: the runtime's app loop, core port and UART driver,
+# app_init.c and main.c, and the target, mesh and Wi-SUN region tables. To step
+# through one, drop it here locally.
+set_property(SOURCE ${_fw}/runtime/app.c ${_fw}/runtime/efr32/core_port.c ${_fw}/runtime/efr32/uart_hal.c
+    ../app_init.c ../main.c ../fw_targets.c ../net_meshes.c ../sl_wisun_regdb.c
+    APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:debug>:-Os>")
 
 # `version` names the commit and the time of this build (build_id.h).
 include(${_node}/build_id.cmake)

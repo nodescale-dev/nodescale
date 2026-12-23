@@ -74,12 +74,12 @@ disagree, the source wins (AppGuide 13).
 
 ## Persistence
 
-- `nodescale.nv.put()` and `delete()` can raise `EIO` (a full store; a write past the pack's write
-  budget; on another pack's trial, a write that would grow the records into its reserve). Catch
-  it, keep the value, write it again later. [4.3]
-- A pack writes at most 900 B of flash an hour on average (a record's bytes plus 8), with 8 KB
-  for its start-up. A value that changes every pass goes to `nodescale.nv` at most about once every
-  few minutes. [4.3]
+- `nodescale.nv.put()` and `delete()` can raise `EIO` (a full store; a write past the node's write
+  budget, which every pack's application shares; on another pack's trial, a write that would grow
+  the records into its reserve). Catch it, keep the value, write it again later. [4.3]
+- Whichever pack's application runs, its `nodescale.nv` writes come to at most 900 B of flash an
+  hour on average (a record's bytes plus 8), with 8 KB for the start-up. A value that changes
+  every pass goes to `nodescale.nv` at most about once every few minutes. [4.3]
 - Keep a record's format readable by the version before: a rollback does not undo a same-pack
   trial's writes. [4.3]
 

@@ -72,6 +72,8 @@ class Node:
     :param utc_ms: the gateway's clock at the start, or ``None`` for a node that has not heard
         the gateway yet.
     :param unique_id: the node's EUI-64.
+    :param secure: a secure build: ``nodescale.cli.run()`` runs only the lines a secure node
+        answers over the mesh, as a secure node does.
     """
 
     def __init__(
@@ -82,6 +84,7 @@ class Node:
         network: str | None = None,
         utc_ms: int | None = 1_767_225_600_000,
         unique_id: bytes = bytes.fromhex("0011223344556677"),
+        secure: bool = False,
     ) -> None:
         from ..cli import bundle_tool
 
@@ -109,6 +112,7 @@ class Node:
         self.dm = DataModel(self.call_soon)
         self.utc0_ms = utc_ms
         self.unique_id = unique_id
+        self.secure = secure
         self.versions = {"core": "laptop fakes", "micropython": "CPython"}
         self.reset_cause = "POR"
         self.logs: list[tuple[int, str]] = []
@@ -116,6 +120,8 @@ class Node:
         self.ready_at: float | None = None
         self.commands: dict[str, tuple[Callable[[str], Any], str]] = {}
         self.core_commands: dict[str, str | Callable[[str], str]] = {}
+        #: The ``dm.batch()`` blocks open now.
+        self.batch_depth = 0
         self.nv: dict[int, bytes] = {}
         networks = self.meta.get("networks") or ["wisun"]
         self.network = network or networks[0]
@@ -131,7 +137,20 @@ class Node:
         self.ble_scan: dict[str, Any] | None = None
         self.ble_advert: dict[str, Any] | None = None
         self.ble_callback: Callable[[Any], Any] | None = None
-        self.ble_stats = {"windows": 0, "dropped": 0}
+        #: The listen the coprocessor runs, which ``ble.listening()`` reports (a node's core sees
+        #: it within 2 s; the fake at once); ``None`` plays a coprocessor that restarted and
+        #: forgot it.
+        self.ble_listen: dict[str, Any] | None = None
+        #: Whether the coprocessor accepts ``ble.listen()``: false plays one that refuses it, or a
+        #: link that is down. The call then raises ``OSError`` and ``ble_listen`` stays as it was.
+        self.ble_accepts = True
+        #: Whether the coprocessor's BLE scanner starts: false plays a BLE stack that has not
+        #: booted or refuses. A listen then raises ``OSError``, and a listen or a scan drops the
+        #: listen that ran, as the coprocessor does.
+        self.ble_scanner = True
+        self.ble_svc_callback: Callable[[Any], Any] | None = None
+        self.ble_stats = {"windows": 0, "dropped": 0, "overflow": 0,
+                          "svc_windows": 0, "svc_dropped": 0, "svc_overflow": 0}
         self.pins: dict[str, Any] = {}
         self.i2c: dict[Any, dict[int, Any]] = {}
         self.uart_rx: dict[int, bytearray] = {}
@@ -301,6 +320,20 @@ class Node:
         if self.ble_scan is not None and self.ble_scan["enable"] and self.ble_callback is not None:
             self.ble_stats["windows"] += 1
             self.call_soon(self.ble_callback, window)
+
+    def service_data(self, reports: tuple[Any, ...]) -> None:
+        """Deliver one listen window to ``ble.on_service_data``'s callback, while ``ble_listen`` runs.
+
+        ``reports`` holds ``(addr, uuid, count, rssi_last, rssi_max, data)`` tuples. Those whose UUID
+        the application is not listening for are left out, as the coprocessor leaves them out; a
+        window with none left is not delivered.
+        """
+        if self.ble_listen is None or self.ble_svc_callback is None:
+            return
+        heard = tuple(r for r in reports if r[1] in self.ble_listen["uuids"])
+        if heard:
+            self.ble_stats["svc_windows"] += 1
+            self.call_soon(self.ble_svc_callback, heard)
 
     def attach_i2c(self, bus: Any, address: int, device: Any) -> None:
         """Put a device on an I2C bus: an object with ``write(data)`` and ``read(n)``."""

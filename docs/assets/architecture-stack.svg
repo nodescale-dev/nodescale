@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 588" width="880" height="588" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
   <title id="t">NodeScale architecture</title>
-  <desc id="d">A mesh of nodes in the field talks by radio to an edge gateway on site. Each node runs your MicroPython app on a Python VM over the NodeScale core (Python libraries and a native core), a networking stack such as Wi-SUN, Thread, Zigbee, BLE or Wi-Fi, and the vendor libraries for the chip, microcontroller and radio. The gateway runs a border router, a mesh manager, the gateway server with a live twin of every node, alarms and fleet updates, and an agent core, and serves a web console, an MCP server and a command line. People, AI agents and an optional cloud reach it over a local LAN, a SCADA network or the internet; it runs offline or cloud-connected.</desc>
+  <desc id="d">A mesh of nodes in the field talks by radio to an edge gateway on site. Each node runs the NodeScale core over a Wi-SUN or Thread networking stack and the vendor libraries for the chip, microcontroller and radio. The node drawn is on a board with the MicroPython VM: your app runs on the VM, over the core's Python libraries and native core. The gateway runs a Wi-SUN or Thread border router, a mesh manager, the gateway server with a live twin of every node, alarms and fleet updates, and an agent core, and serves a web console, an MCP server and a command line. Its container services can include Zigbee, for off-the-shelf devices that are not nodes. People, AI agents and an optional cloud reach it over a local LAN, a SCADA network or the internet; it runs offline or cloud-connected.</desc>
   <style>
     .bg{fill:#ffffff}
     .txt{fill:#1f2328}
@@ -113,7 +113,7 @@
 
   <rect class="net" x="32" y="384" width="236" height="40" rx="4"/>
   <text class="txt" x="150" y="399" font-size="12" font-weight="600" text-anchor="middle">Networking stack</text>
-  <text class="dim" x="150" y="415" font-size="10.5" text-anchor="middle">Wi-SUN · Thread · Zigbee · BLE · Wi-Fi</text>
+  <text class="dim" x="150" y="415" font-size="10.5" text-anchor="middle">Wi-SUN · Thread</text>
 
   <rect class="ven" x="32" y="430" width="236" height="50" rx="4"/>
   <text class="txt" x="150" y="445" font-size="12" font-weight="600" text-anchor="middle">Vendor libraries</text>
@@ -169,11 +169,11 @@
 
   <rect class="net" x="382" y="384" width="216" height="40" rx="4"/>
   <text class="txt" x="490" y="399" font-size="12" font-weight="600" text-anchor="middle">Border router</text>
-  <text class="dim" x="490" y="415" font-size="10.5" text-anchor="middle">Wi-SUN · Thread · other meshes</text>
+  <text class="dim" x="490" y="415" font-size="10.5" text-anchor="middle">Wi-SUN · Thread</text>
 
   <rect class="ven" x="382" y="430" width="216" height="50" rx="4"/>
   <text class="txt" x="490" y="451" font-size="12" font-weight="600" text-anchor="middle">Linux and container services</text>
-  <text class="dim" x="490" y="467" font-size="10.5" text-anchor="middle">radio drivers, watchdog</text>
+  <text class="dim" x="490" y="467" font-size="10.5" text-anchor="middle">radio drivers, watchdog, optional Zigbee</text>
 
   <rect class="hw" x="382" y="486" width="216" height="30" rx="4"/>
   <text class="dim" x="490" y="505" font-size="11" text-anchor="middle">hardware: Linux host and mesh radio</text>

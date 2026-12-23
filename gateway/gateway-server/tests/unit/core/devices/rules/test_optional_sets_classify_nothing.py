@@ -24,7 +24,7 @@ def test_no_role_is_discriminated_by_an_optional_set() -> None:
 
 
 def test_the_env_sensor_is_known_by_its_own_set() -> None:
-    assert role_discriminators("envsensor") == frozenset({"envsns"})
+    assert role_discriminators("envsensor") == frozenset({"envsns", "blesns"})
 
 
 def test_a_node_with_tags_alone_has_no_role() -> None:

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from src.api.authz.require import min_role, require_role
 from src.api.dependencies import get_firmware_provider, get_key_store
 from src.core.auth.roles import Role
+from src.core.firmware.rules.image_targets import IMAGE_TARGETS
 from src.core.firmware.site_key import join_line, site_public, site_signer
 from src.core.firmware.use_cases.commands.upload_firmware import FirmwareStorageError, FirmwareUploadError
 from src.core.firmware.use_cases.commands.upload_firmware import upload_firmware as uc_upload_firmware
@@ -96,6 +97,12 @@ async def upload_firmware(
     # confirm — reflects the new firmware. Symmetric with delete_firmware.
     if hasattr(firmware_provider, "invalidate_scan_cache"):
         firmware_provider.invalidate_scan_cache()
+    # A bundle's transit file (.fpz) goes beside it, for the cores that fetch
+    # it, and a self-applied target's GBL is kept as a base for core deltas;
+    # compressing takes a second or two, so off the event loop.
+    keeps = result.processor == "app" or IMAGE_TARGETS.applies_self(result.processor)
+    if keeps and hasattr(firmware_provider, "sync_transit"):
+        await asyncio.to_thread(firmware_provider.sync_transit)
 
     if result.filename.endswith(".fpk"):
         node_log_service = getattr(request.app.state, "node_log_service", None)

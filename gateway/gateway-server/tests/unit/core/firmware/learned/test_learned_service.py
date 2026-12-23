@@ -52,11 +52,11 @@ def test_todays_gateway_keeps_nothing(v010: bytes) -> None:
 
 def test_both_versions_are_kept_and_a_reupload_is_a_no_op(v010: bytes) -> None:
     svc, repo = service()
-    assert svc.add_bundle(v010, "envsensor-0.1.0.fpk") == 1
+    assert svc.add_bundle(v010, "envsensor-0.1.0.fpk") == 2  # envsns and blesns
     assert svc.add_bundle(v020(), "envsensor-0.2.0.fpk") == 1
     assert svc.add_bundle(v020(), "envsensor-0.2.0.fpk") == 0
     assert len(repo.bundles) == 4  # each as uploaded and as its signed form
-    assert len(repo.schemas) == 2  # two envsns shapes
+    assert len(repo.schemas) == 3  # two envsns shapes and one blesns
 
 
 def test_the_signed_form_names_the_same_sets(v010: bytes) -> None:
@@ -67,7 +67,7 @@ def test_the_signed_form_names_the_same_sets(v010: bytes) -> None:
     assert uploaded != signed
     assert set(repo.bundles) == {uploaded, signed}
     for sha in (uploaded, signed):
-        assert list(svc.sets_for({"hash": sha[:16], "sta": int(AppState.ACTIVE)})) == [64]
+        assert list(svc.sets_for({"hash": sha[:16], "sta": int(AppState.ACTIVE)})) == [64, 65]
 
 
 def test_a_bundle_kept_before_gains_its_signed_form(v010: bytes) -> None:
@@ -76,7 +76,7 @@ def test_a_bundle_kept_before_gains_its_signed_form(v010: bytes) -> None:
     svc.add_bundle(v010, "envsensor-0.1.0.fpk")
     signed = signed_form_sha256(v010)
     del repo.bundles[signed]
-    assert svc.add_bundle(v010, "envsensor-0.1.0.fpk") == 1
+    assert svc.add_bundle(v010, "envsensor-0.1.0.fpk") == 2
     assert signed in repo.bundles
     assert svc.add_bundle(v010, "envsensor-0.1.0.fpk") == 0
 
@@ -101,7 +101,7 @@ def test_the_kept_sets_carry_their_hints(v010: bytes) -> None:
     svc.add_bundle(v010, "envsensor-0.1.0.fpk")
     sha = parse_bundle(v010).sha256
     sets = svc.sets_of(sha)
-    assert list(sets) == [64]
+    assert list(sets) == [64, 65]
     assert sets[64].blob == envsns_blob()
     assert sets[64].hints["props"]["1"]["unit"] == "°C"
     svc.sets_of(sha)
@@ -191,7 +191,7 @@ class TestSetsFor:
         svc, repo = service()
         svc.add_bundle(v010, "envsensor-0.1.0.fpk")
         sha = parse_bundle(v010).sha256
-        assert list(svc.sets_for({"hash": sha[:16], "sta": int(AppState.ACTIVE)})) == [64]
+        assert list(svc.sets_for({"hash": sha[:16], "sta": int(AppState.ACTIVE)})) == [64, 65]
         assert svc.sets_for({}) == {}
 
     def test_a_hash_is_looked_up_once(self, v010: bytes) -> None:

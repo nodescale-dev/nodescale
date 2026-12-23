@@ -121,6 +121,7 @@ void app_main_start(uint32_t stack_bytes)
   app_start();
 
   while (1) {
+    app_loop_mark(APP_LOOP_SDK, NULL);
     report_drops();
     sl_main_process_action();
 
@@ -128,6 +129,7 @@ void app_main_start(uint32_t stack_bytes)
     AppEvent_t e;
     bool got = take(&e);
     if (!got) {
+      app_loop_mark(APP_LOOP_WAIT, NULL);
       sleep_until_interrupt();
       queue_count = queue_depth();
       got = take(&e);

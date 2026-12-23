@@ -1,1 +1,0 @@
-The `actuator` pack: a node application that drives a valve, damper, gate, linear actuator or switched load to the setpoint the gateway writes, on spring-return, open-and-close or H-bridge wiring, with limit inputs, a move timeout, a fault latch and alarms, and rules for start-up and a lost gateway.

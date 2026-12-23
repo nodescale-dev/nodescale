@@ -86,6 +86,13 @@ class SourceSubsystem(OpenVocabulary):
     ASSET_TAG_RULE = "system.asset_tag_rule"
     """Asset-tag rule engine applied a computed property change."""
 
+    AUTOMATION = "system.automation"
+    """A gateway rule set a node's property from other nodes' reports.
+
+    A pack's automation (one node's report closing another node's output, for
+    example) writes under this subsystem, so the audit trail tells a rule's
+    write from a person's."""
+
     ALARM_RULE = "system.alarm_rule"
     """Alarm rule engine wrote an alarm-related property (ack, threshold clear)."""
 

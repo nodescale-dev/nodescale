@@ -164,6 +164,7 @@ describe('pickEnvSensor / toEnvThresholds / toEnvReadings', () => {
     alarmHyst: 2,
     conditions: [],
     uplink: null,
+    bleSensors: [],
   }
 
   const NOW = Date.parse('2026-10-06T12:00:00Z')

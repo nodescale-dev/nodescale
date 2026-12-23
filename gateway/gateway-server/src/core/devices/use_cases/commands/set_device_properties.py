@@ -17,7 +17,7 @@ from src.core.devices.exceptions.calibration_exceptions import InvalidPropertyVa
 from src.core.devices.exceptions.mesh_exceptions import MeshNodeNotFoundError
 from src.core.devices.exceptions.node_not_found import NodeNotFoundError
 from src.core.devices.feature_dialects import declared_enabled_sets
-from src.core.devices.node_queries import get_config
+from src.core.devices.node_queries import get_config, has_reported
 from src.core.devices.records import NodeConfig, PropertySyncSnapshot
 from src.core.devices.rules.validate_properties import validate_and_coerce_properties
 from src.core.devices.rules.write_policies import WRITE_POLICIES
@@ -29,6 +29,7 @@ from src.core.devices.use_cases.commands.commands_domain import (
     filter_nv_properties,
     merge_nv_config,
     reports_app_set,
+    split_not_reported,
 )
 from src.core.devices.use_cases.desired_persistence import record_desired
 from src.core.shared.clock import epoch
@@ -195,6 +196,53 @@ def _split_by_carried_sets(
     return carried, refused
 
 
+def _node_has_reported(
+    store: StorePort, mesh_service: MeshServicePort, config: NodeConfig
+) -> Callable[[str, str], bool]:
+    """Whether this node has reported a property: in its live twin, or in the
+    sync table, which remembers it across a gateway restart."""
+
+    def reported(feature_set: str, prop: str) -> bool:
+        if mesh_service.get_reported_property(config.device_id, feature_set, prop) is not None:
+            return True
+        return has_reported(store, config.node_id, feature_set, prop)
+
+    return reported
+
+
+def _node_refusal(
+    store: StorePort,
+    mesh_service: MeshServicePort,
+    config: NodeConfig,
+    properties: dict[str, dict[str, Any]],
+    learned: Mapping[str, FeatureSet],
+) -> str | None:
+    """``<set>.<property>: <why>`` for the first property in ``properties`` this node must not get, or None.
+
+    For the single-property door, where one refusal fails the write: the
+    property and the riders it carries, in the batch door's order: a setting
+    only an application carries that the node has not reported, a value a
+    pack's policy sends only to a node that reports the app feature set, and a
+    set the node does not carry.
+    """
+    _, policy_refused = WRITE_POLICIES.split_requires_app_set(
+        properties,
+        has_app_set=reports_app_set(mesh_service.get_reported_property(config.device_id, "app", "cur")),
+    )
+    _, not_carried = _split_by_carried_sets(properties, mesh_service, config.device_id, learned)
+    _, not_reported = split_not_reported(properties, _node_has_reported(store, mesh_service, config))
+    refusals = (not_reported, policy_refused, not_carried)
+    return next(
+        (
+            f"{feature_set}.{prop}: {why}"
+            for refused in refusals
+            for feature_set, reasons in refused.items()
+            for prop, why in reasons.items()
+        ),
+        None,
+    )
+
+
 def _with_reasons(
     validation_errors: dict[str, list[str]],
     refused: dict[str, dict[str, str]],
@@ -298,7 +346,8 @@ def _respond_unregistered_node(
     node_id: str,
     config: NodeConfig,
     validation: PropertyValidationResult,
-    on_desired_recorded: Callable[[str], None] | None = None,
+    on_desired_recorded: Callable[[str], None] | None,
+    has_reported: Callable[[str, str], bool],
 ) -> SetDevicePropertiesResponse:
     """Handle a write to a device with no mesh-registry entry.
 
@@ -316,7 +365,9 @@ def _respond_unregistered_node(
     nothing else would ever write the row.
 
     Anything not RW_NV is refused by name rather than taking the batch down
-    with it, so a mixed write keeps the half that survives the wait.
+    with it, so a mixed write keeps the half that survives the wait. So is a
+    setting the node must report before it is written (``has_reported``, see
+    ``split_not_reported``) and has not.
 
     One accepted consequence: no DeviceEvent is recorded at write time (write
     observers live behind set_desired_property; the delivery-time events are
@@ -326,8 +377,11 @@ def _respond_unregistered_node(
 
     # A set learned from the node's bundle is refused here: this path keeps a
     # write only in nv_config, which holds compiled sets alone.
-    queueable, refused = _split_by_queueability(validation.valid_properties)
-    failed = _with_refusals(validation.failed_properties, refused, WRITE_REFUSED_UNREGISTERED_MESSAGE)
+    valid, not_reported = split_not_reported(validation.valid_properties, has_reported)
+    queueable, refused = _split_by_queueability(valid)
+    failed = _with_refusals(
+        _with_reasons(validation.failed_properties, not_reported), refused, WRITE_REFUSED_UNREGISTERED_MESSAGE
+    )
 
     if not queueable:
         return SetDevicePropertiesResponse(
@@ -348,7 +402,7 @@ def _respond_unregistered_node(
     record_desired(store, node_id, sync_states)
     _notify_desired_recorded(on_desired_recorded, config.device_id)
     return SetDevicePropertiesResponse(
-        status="partial" if refused else "queued",
+        status="partial" if refused or not_reported else "queued",
         applied_properties=queueable,
         failed_properties=failed,
         invalid_properties=validation.failed_properties,
@@ -372,7 +426,9 @@ def set_device_properties(
     """Set arbitrary properties on a device via mesh.
 
     1. Looks up NodeConfig (raises 404 if missing).
-    2. Validates and coerces properties via validate_and_coerce_properties.
+    2. Validates and coerces properties via validate_and_coerce_properties,
+       and refuses by name a setting only an application carries
+       (PropDescriptor.app_only) that the node has never reported.
     3. Finds the mesh node. When the device is offline or has no registry entry
        the batch is split by access: RW_NV properties queue to the sync
        table, everything else is refused by name. A device with no registry
@@ -433,6 +489,8 @@ def set_device_properties(
     # hold" lives in the pack's policy rather than in each caller.
     valid = WRITE_POLICIES.with_riders(validation.valid_properties)
 
+    node_has_reported = _node_has_reported(store, mesh_service, config)
+
     # 3. Check mesh node availability. The registry is in-memory and populated
     # only by the registration RPC, so a device dark since the last
     # gateway-server restart has no entry at all -- handled like the
@@ -440,7 +498,12 @@ def set_device_properties(
     # otherwise. See _respond_unregistered_node.
     node = mesh_service.get_node(config.device_id)
     if not node:
-        return _respond_unregistered_node(store, node_id, config, validation, on_desired_recorded)
+        return _respond_unregistered_node(store, node_id, config, validation, on_desired_recorded, node_has_reported)
+
+    # 3a. A setting only an application carries goes only to a node that has
+    # reported it (split_not_reported), and the rest of the batch goes. A node
+    # with no registry entry is held to the same rule above.
+    valid, not_reported = split_not_reported(valid, node_has_reported)
 
     # 3b. A value a pack's policy sends only to a node that reports the app feature
     # set is refused by name to any other node, and the rest of the batch goes.
@@ -449,7 +512,9 @@ def set_device_properties(
     )
     # 3c. A set the node does not carry is refused by name, and the rest goes.
     valid, not_carried = _split_by_carried_sets(valid, mesh_service, config.device_id, learned)
-    validation_failed = _with_reasons(_with_reasons(validation.failed_properties, policy_refused), not_carried)
+    validation_failed = _with_reasons(
+        _with_reasons(_with_reasons(validation.failed_properties, not_reported), policy_refused), not_carried
+    )
 
     is_online = node.status == ConnectionStatus.ONLINE
     deliverable = valid
@@ -522,7 +587,7 @@ def set_device_properties(
     _notify_desired_recorded(on_desired_recorded, config.device_id)
 
     return SetDevicePropertiesResponse(
-        status="partial" if refused or policy_refused or not_carried else "queued",
+        status="partial" if refused or policy_refused or not_carried or not_reported else "queued",
         applied_properties=deliverable,
         failed_properties=failed_properties,
         invalid_properties=validation.failed_properties,
@@ -601,32 +666,15 @@ def set_single_property(
 
     coerced_value = validation.valid_properties[feature_set][prop_name]
 
-    # A value a pack's policy sends only to a node that reports the app feature set
-    # is refused to any other node.
-    _, policy_refused = WRITE_POLICIES.split_requires_app_set(
-        validation.valid_properties,
-        has_app_set=reports_app_set(mesh_service.get_reported_property(config.device_id, "app", "cur")),
-    )
-    if policy_refused:
+    refusal = _node_refusal(store, mesh_service, config, WRITE_POLICIES.with_riders(validation.valid_properties), learned)
+    if refusal is not None:
         return SetSinglePropertyResponse(
             status="failed",
             sync_state=None,
             feature_set=feature_set,
             property=prop_name,
             value=coerced_value,
-            failed_properties={"_node": [f"{feature_set}.{prop_name}: {policy_refused[feature_set][prop_name]}"]},
-        )
-
-    # A set the node does not carry is refused.
-    _, not_carried = _split_by_carried_sets(validation.valid_properties, mesh_service, config.device_id, learned)
-    if not_carried:
-        return SetSinglePropertyResponse(
-            status="failed",
-            sync_state=None,
-            feature_set=feature_set,
-            property=prop_name,
-            value=coerced_value,
-            failed_properties={"_node": [f"{feature_set}.{prop_name}: {not_carried[feature_set][prop_name]}"]},
+            failed_properties={"_node": [refusal]},
         )
 
     # Mirror set_device_properties's offline gating. If the node is

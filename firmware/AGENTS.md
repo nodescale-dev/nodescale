@@ -12,6 +12,13 @@ projects and mesh node code beside it in `ports/`, which build with it.
 - `make -C firmware/core/tests` runs the core's host tests (C compiled for the host) and the
   firmware's lints. Run it after any change under `firmware/` or `ports/`;
   `make -C ports/wisun/node/tests` runs the Wi-SUN node code's.
+- `make -C firmware/core/tests fuzz-transit FUZZ_ROUNDS=<n>` feeds the decoders of a bundle in
+  transit and of a delta changed files for as long as asked (a million by default). Run it for an
+  hour or more after a change to `node/bundle_z.c`, `core/ota/bundle.c` or the slot's checks.
+- CI also builds the coprocessor's, the one-chip dev kit's and the main SoC's applications (the
+  `firmware` job in `.github/workflows/ci.yml`), so a check only the port's compiler can make,
+  such as a static assertion against the SDK's configuration, fails a pull request rather than a
+  developer's build.
 - A board-only claim (a bootloader refusing an image, a chip's crypto, radio timing) is never
   marked done in a commit or a doc: write it down as a hardware test the board run will execute,
   next to the feature, in the same commit.
@@ -53,15 +60,35 @@ fetched itself, and for one you installed or set, run `slc signature trust --sdk
 
 ## Flash margin
 
+**The debug wp2_fg25_app image is the first to run out of flash.** It has about 26 KB left, and only
+because it leaves out MicroPython's own `assert`s (`docs/TheoryOfOps.md` 6.1). No further reserve of
+that size is known, so read the figure on main before you add much node code.
+
 `build.sh` prints per-section flash and static-RAM sizes on every build. Its `flash` figure leaves
 out what is stored in flash and copied to RAM at boot (`.data`, 5.7 KB on wp2_fg25_app), so the
 next line, `flash region (all loaded)`, is the one to read: the bytes left in the project's FLASH
 region. A project with a stated margin (`flash_margin_min` in `build.sh`: wp2_fg25_app, 2 KB)
-fails the build when less is left. The debug wp2_fg25_app image runs closest to full: MicroPython
-(the interpreter, extmod and its libraries), the SDK, the VM's port (`mp/*.c`), QCBOR and the
-portable OTA modules (`core/ota/`, stepped through on the host under their tests) are built at
-`-Os` even in debug, and only the rest of the core's own C at `-Og`. When a change crosses the margin, find room (or move more to `-Os`) rather
-than lower it; `FLASH_MARGIN_MIN=0 ./build.sh ...` builds anyway, for a local experiment only.
+fails the build when less is left, and when the figure cannot be measured (no objdump, `.out`,
+`.map` or FLASH region, or nothing loaded into it). `FLASH_MARGIN_MIN` is decimal digits, or the
+build fails. With `--require-margin`, as CI's debug build runs it, a build that did not hold the
+project's own margin fails too: a project with no margin or a lower `FLASH_MARGIN_MIN` (0
+included) fails before it builds, and a build that never reached the check fails after. The
+figure is the same for every build of one commit: an image built from a tree with changes names
+itself `-dirty` (the build ID and MicroPython's `os.uname()`), a few bytes longer, and the fetch
+puts back `pkg.lock` when slt's install only reorders its `[dependency]` table
+(`tools/sdk_fetch.sh`), so a build that changes no pin leaves its tree as it was.
+The debug wp2_fg25_app image runs closest to full: MicroPython
+(the interpreter, extmod and its libraries; `py/vm.c` alone stays at `-O3`), the SDK, the VM's
+port (`mp/*.c`), QCBOR, the portable OTA modules (`core/ota/`, stepped through on the host under
+their tests), the shared core's and the node's own C (the header port's `node/port_core.c` among
+it, stepped through on the host under its test), the runtime's services (its lock included),
+network port selection, the USB DFU receiver and the USB driver under it, and both meshes'
+node code are built at `-Os` even in debug (`cmake/nodescale_core.cmake` and the project's
+`CMakeLists.txt` list them). So is its glue: the runtime's app loop, core port and UART driver,
+`app_init.c`, `main.c`, and the project's target, mesh and Wi-SUN region tables. The other
+images (the dev kits) keep that glue and each mesh's node code at `-Og`. When a change crosses
+the margin, find room (or move more to `-Os`) rather than lower it; `FLASH_MARGIN_MIN=0
+./build.sh ...` builds anyway, for a local experiment only.
 
 ## Secure builds
 
@@ -196,9 +223,17 @@ every line. An application's `nodescale.cli.run()` is held to the same lines. Th
 - A new command or subcommand gets a class in `shared/mesh_commands.py` in the same change, and
   `core/mesh_commands.h` is regenerated (`python3 shared/mesh_commands.py --generate
   firmware/core/mesh_commands.h`). Make test fails on a stale header and, through
-  `tools/check_mesh_classes.py`, on a registered command the table does not name.
+  `tools/check_mesh_classes.py`, on a registered command the table does not name, and on more
+  registered commands than the console's table (`MAX_COMMANDS` in `node/cli.c`) holds. It counts
+  registrations in headers too, and not those in comments; a tree that outgrows the table raises
+  `MAX_COMMANDS` in `node/cli.c`, as the check reads it there, not with `-D`.
 - Class a line mesh-read only if it changes nothing on the node. Anything that runs code,
   erases, renames, rejoins, reboots or writes is usb-only.
 - Commands an application registers at run time are refused over the mesh on a secure build.
 - `core/tests/test_cli_vm.c` holds `nodescale.cli.run()` to the mesh's answer for every line of
   the table, in both builds.
+- The SDK's fake `nodescale.cli.run()` on a `Node(secure=True)` refuses the same lines, from a
+  copy of the table's command names and mesh-read lines in
+  `python/sdk/src/nodescale_sdk/_abi.py`: a change to the table regenerates it too
+  (`python3 firmware/python/tools/gen_sdk_abi.py`), and `python/tests/test_sdk_abi.py` fails on
+  a stale copy.

@@ -454,11 +454,12 @@ void modnodescale_cli_post(uint8_t slot, uint32_t seq, const char *line)
 // command's output may change with the core.
 static mp_obj_t cli_run_line(mp_obj_t line_in)
 {
-  const char *line = mp_obj_str_get_str(line_in);
+  size_t len;
+  const char *line = mp_obj_str_get_data(line_in, &len);
   if (modnodescale_dm_batch_held()) {
     mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("not inside dm.batch()"));
   }
-  int32_t req = cli_vm_post(line);
+  int32_t req = cli_vm_post(line, len);
   switch (req) {
     case CLI_VM_E_EMPTY:
       mp_raise_ValueError(MP_ERROR_TEXT("empty command"));
@@ -473,6 +474,10 @@ static mp_obj_t cli_run_line(mp_obj_t line_in)
 #if defined(NODESCALE_SECURE_BUILD)
     case CLI_VM_E_REFUSED:
       mp_raise_OSError(MP_EPERM);   // a line a secure build does not answer over the mesh
+    case CLI_VM_E_LONG:
+      mp_raise_ValueError(MP_ERROR_TEXT("line too long"));
+    case CLI_VM_E_NUL:
+      mp_raise_ValueError(MP_ERROR_TEXT("a NUL in the line"));
 #endif
     default:
       break;

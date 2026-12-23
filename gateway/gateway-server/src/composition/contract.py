@@ -228,6 +228,24 @@ class FleetReadContext:
     add_rows: Callable[[Any], None]
 
 
+@dataclass(frozen=True)
+class PollHandlerDeps:
+    """What the core hands each of a pack's poll handler factories (``PackServices.poll_handlers``).
+
+    The core calls each factory once, when it builds its poll ingest chain.
+
+      * ``alarm_registry``: the ``AlarmRegistry``, on which a handler raises
+        and returns to normal its alarms (``get_or_create(node_id)`` gives a
+        node's ``AlarmManager``), or None when the alarm registry failed to
+        build.
+      * ``node_registry``: the ``NodeRegistry`` of the chain, with each node's
+        accumulated feature data.
+    """
+
+    alarm_registry: Any
+    node_registry: Any
+
+
 @dataclass
 class PackServices:
     """What a pack's lifespan builder hands back for the core to wire.
@@ -237,6 +255,14 @@ class PackServices:
       each returns a ``(store, result)`` handler. They run after the core's
       sweep watcher and its asset-tag ingest, so they read the tags a device
       heard on this poll.
+    * ``poll_handlers``: handler factories, each called once with a
+      ``PollHandlerDeps`` when the core builds its handler chain and returning
+      a ``(store, result)`` handler. They run on every poll after the core's
+      alarm handlers (the alarm bits, the application failure and the safe
+      hold), in pack order and in list order within a pack, so a handler that
+      derives an alarm of its own sees the alarms this poll raised. An alarm a
+      handler derives with no bit on the node is named in
+      ``PackRegistration.gateway_derived_alarms``.
     * ``pre_view_model_handlers`` — handler factories, called as
       ``make(node_registry=...)``, whose handlers run just before the core
       refreshes a device's cached view model, so the view model built on a
@@ -331,6 +357,7 @@ class PackServices:
     view_context: ViewContextSource | None = None
     advertise_gate: Callable[[MeshService], None] | None = None
     telemetry_emitters: list[TelemetryEmitter] = field(default_factory=list)
+    poll_handlers: list[Callable[[PollHandlerDeps], Callable[[Any, Any], None]]] = field(default_factory=list)
 
 
 class CorePort(str, Enum):
@@ -677,6 +704,15 @@ class PackRegistration:
         health row it also reports. The pack declares the keys on the model it
         gives the ``gateway_status`` response-model slot. A key two packs
         give, or the core's ``mesh``, stops startup.
+      * ``gateway_derived_alarms``: the alarms the pack's own code raises with
+        no bit on the node, by feature set and alarm id, in a set whose other
+        alarms are the firmware's (``src.core.alarms.gateway_derived``). An
+        acknowledgement of one writes nothing to the node, and the node's
+        alarm masks never clear it: the handler that raised it (a
+        ``PackServices.poll_handlers`` entry, say) returns it to normal. An
+        id outside 0 to 63, a ``node`` alarm bit or one the set's alarm
+        catalog names as a firmware bit, the gateway's offline alarm, or a set
+        no alarm catalog describes stops startup.
     """
 
     id: str
@@ -734,3 +770,4 @@ class PackRegistration:
     app_hold_effects: Mapping[str, str] = field(default_factory=dict)
     display_units: tuple[DisplayUnitSetting, ...] = ()
     status_rows: tuple[StatusRow, ...] = ()
+    gateway_derived_alarms: frozenset[tuple[str, int]] = frozenset()

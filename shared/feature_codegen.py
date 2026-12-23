@@ -377,7 +377,8 @@ typedef enum {"""]
                 lines.append("// An application registers its own sets while the image runs")
                 lines.append("// (data_model.h); they take no bit here.")
             for fs in self.feature_sets:
-                if fs.include_in_features_mask:
+                # A set with no position (an application pack's) takes no bit.
+                if fs.include_in_features_mask and fs.name in self.positions:
                     lines.append(
                         f"#define FEATURE_{fs.name.upper()}_ENABLED   (1UL << {self.positions[fs.name]})"
                     )

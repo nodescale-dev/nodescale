@@ -49,6 +49,21 @@ class ThreadUplinkViewModel(CamelModel):
     link_margin_db: int | None = Field(None, description="Link margin over the uplink.")
 
 
+class BleSensorViewModel(CamelModel):
+    """One BLE sensor the node hears (one element of its ``blesns`` arrays).
+
+    Every reading is ``None`` when the sensor does not send it.
+    """
+
+    address: str = Field(..., description="The sensor's BLE address, six colon-separated hex bytes, first byte first.")
+    temperature: float | None = Field(None, description="Temperature (°C).")
+    humidity: float | None = Field(None, description="Relative humidity (%).")
+    battery_pct: int | None = Field(None, description="Battery level (%).")
+    battery_volts: float | None = Field(None, description="Battery voltage (V).")
+    rssi_dbm: int | None = Field(None, description="Signal strength the node hears it at (dBm).")
+    age_s: int | None = Field(None, description="Seconds since the node last heard it, in ten-second steps.")
+
+
 class EnvSensorViewModel(CamelModel):
     """The environmental sensor's live state: readings, thresholds, alarm conditions, uplink."""
 
@@ -62,6 +77,9 @@ class EnvSensorViewModel(CamelModel):
     alarm_hyst: float | None = Field(None, description="Return-to-normal band for every threshold.")
     conditions: list[EnvSensorCondition] = Field(default_factory=list)
     uplink: ThreadUplinkViewModel | None = Field(None, description="Present for a node that reports thrdnet.")
+    ble_sensors: list[BleSensorViewModel] = Field(
+        default_factory=list, description="The BLE sensors the node reports in blesns, in the node's order."
+    )
 
 
 class EnvSensorNodeViewModel(NodeViewModelBase):

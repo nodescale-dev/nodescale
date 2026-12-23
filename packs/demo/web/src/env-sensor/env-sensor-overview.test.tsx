@@ -114,6 +114,13 @@ describe('device page — environmental sensor', LAZY_TEST, () => {
     expect(within(uplink).getByText('-67 dBm')).toBeInTheDocument()
     expect(within(uplink).getByText('33 dB')).toBeInTheDocument()
 
+    const ble = screen.getByRole('region', { name: 'BLE Sensors' })
+    expect(within(ble).getByText('2 in range')).toBeInTheDocument()
+    expect(within(ble).getByText('c2:4e:5a:00:01:11')).toBeInTheDocument()
+    expect(within(ble).getByText('23.1 °C')).toBeInTheDocument()
+    expect(within(ble).getByText('90 % · 2.95 V')).toBeInTheDocument()
+    expect(within(ble).getByText('48 %RH')).toBeInTheDocument()
+
     expect(
       await screen.findByRole('img', { name: /temperature trend/i }, LAZY_VIEW)
     ).toBeInTheDocument()

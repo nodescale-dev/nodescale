@@ -306,6 +306,19 @@ Consequences:
 - `wp2_fg25_rcp_wisun` and `wp2_mg24_rcp_ot`: each RCP is built with the bootloader interface and
   an application start address that matches its RCP bootloader (`wp2_fg25_boot_rcp`,
   `wp2_mg24_boot_rcp`). Both RCPs are linked at `0x08006000`, after the bootloaders' 24 kB.
+- On the HAT, the Pi flashes both radios through their RCP bootloaders with no probe
+  (`nodescale-gateway radio`, [`deploy/README.md`](../../deploy/README.md)). An MG24 that runs
+  the standalone images has no bootloader on the Pi's UART, so the FG25 runs
+  `wp2_fg25_hat_relay` for the time it takes: a byte relay from its Pi UART (EUSART0, PA08-PA11,
+  with flow control) to the MG24's FG link (EUSART1, TX PA06, RX PA07), both at 921600. Through
+  it the Pi asks the MG24's application to enter `wp2_mg24_boot_app`, and sends that bootloader
+  `wp2_mg24_boot_rcp` as a bootloader upgrade while it holds PD02 high, so the new bootloader
+  comes up listening on the Pi's UART. A blank MG24, or one whose application does not answer,
+  needs J9 once.
+- The Pi's GPIO lines keep their last state after libgpiod's `gpioset` releases them: a reset or
+  boot line set by hand stays an output at its last level until something makes it an input
+  again (`gpioget <line>`). A boot line left high sends its radio to its bootloader at every
+  reset, and the MG24's standalone application stops answering its link while PD02 is high.
 - The two boot pins have no hardware use in standalone mode (nothing drives them, the pull-downs
   hold them low). Application bootloaders may ignore them. Application firmware must not
   configure PD03 (FG25) or PD02 (MG24) as outputs in any build: in the RCP role the Pi drives

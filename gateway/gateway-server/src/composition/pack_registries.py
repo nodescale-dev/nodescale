@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from src.composition.response_models import composed_response_model
 from src.core.alarms.catalog import DEFAULT_ALARM_CATALOG, register_alarm_catalogs, reset_alarm_catalogs
 from src.core.alarms.critical_types import register_critical_alarm_types, reset_critical_alarm_types
+from src.core.alarms.gateway_derived import register_gateway_derived_alarms, reset_gateway_derived_alarms
 from src.core.alarms.learned_alarms import APP_ALARM_TYPE
 from src.core.alarms.threshold_source import register_alarm_threshold_builder, reset_alarm_threshold_builder
 from src.core.alarms.use_cases.schemas.alarm_detail_model import install_alarm_detail_model, reset_alarm_detail_model
@@ -215,6 +216,13 @@ REGISTRIES: tuple[PackRegistry, ...] = (
             alarm_type for pack in packs for alarm_type in pack.critical_alarm_types
         ),
         reset_critical_alarm_types,
+    ),
+    # The alarms the packs raise with no bit on the node; an id outside an
+    # alarm mask's 64 slots stops startup.
+    PackRegistry(
+        "gateway-derived alarms",
+        lambda packs: register_gateway_derived_alarms(pair for pack in packs for pair in pack.gateway_derived_alarms),
+        reset_gateway_derived_alarms,
     ),
     # The record types the packs keep in the Store; one declared twice, or a
     # core type, stops startup.

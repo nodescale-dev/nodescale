@@ -17,6 +17,7 @@ ranges:
 
 feature_sets:
   - { key: 64, name: envsns,  pack: demo,  status: active, note: "the environmental sensor's temperature and humidity; the demo range" }
+  - { key: 65, name: blesns,  pack: demo,  status: active, note: "BLE sensors heard nearby (BTHome v2): temperature, humidity, battery and signal" }
 
 # --- BEGIN GENERATED: property_inventory (regen: UPDATE_ALLOCATION_LOCK=1) ---
 property_inventory:
@@ -35,4 +36,20 @@ property_inventory:
     alarms_active: 21
     alarms_rtn: 22
     alarms_ack: 23
+  blesns:
+    listen_en: 1
+    sens_timeout: 2
+    rssi_thresh: 3
+    sens_count: 8
+    alarm: 12
+    alarms_active: 13
+    alarms_rtn: 14
+    alarms_ack: 15
+    sens_addr: 16
+    sens_temp: 17
+    sens_hum: 18
+    sens_batt: 19
+    sens_volt: 20
+    sens_rssi: 21
+    sens_age: 22
 # --- END GENERATED: property_inventory ---
