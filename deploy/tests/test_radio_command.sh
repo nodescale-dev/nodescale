@@ -73,6 +73,7 @@ printf '#!/bin/sh\n' | tee "$TMP/bin/gpioset" > "$TMP/bin/gpioget"
 chmod +x "$TMP/bin/docker" "$TMP/bin/nodescale-radio" "$TMP/bin/gpioset" "$TMP/bin/gpioget"
 export RADIO_TEST="$TMP" NODESCALE_DIR="$G" NODESCALE_RADIO="$TMP/bin/nodescale-radio"
 PATH="$TMP/bin:$PATH"
+unset NODESCALE_RADIO_GPIOSET NODESCALE_RADIO_GPIOGET
 
 setup() { # setup <running services, one per line> <tool rc>
     printf '%s\n' "$1" > "$TMP/running"; echo "$2" > "$TMP/rc"
@@ -237,7 +238,7 @@ rm -f "$TMP/inspectfail"
 mkdir "$TMP/nogpio"
 ln -sf /usr/bin/* /bin/* "$TMP/nogpio/" 2> /dev/null
 # The stand-in docker, never the host's; and what a host may keep elsewhere.
-ln -sf "$TMP/bin/docker" "$(command -v flock)" "$(command -v setsid)" "$(command -v python3)" "$TMP/nogpio/"
+ln -sf "$TMP/bin/docker" "$(command -v flock)" "$(command -v setsid)" "$(command -v python3)" "$(command -v bash)" "$TMP/nogpio/"
 rm -f "$TMP/nogpio/gpioset" "$TMP/nogpio/gpioget"
 expect "the PATH without them still has the stand-in docker" '[ "$(readlink "$TMP/nogpio/docker")" = "$TMP/bin/docker" ]'
 SAVED_PATH="$PATH"
@@ -254,7 +255,7 @@ expect "and a restore with nothing to restore needs neither" '[ $RC = 0 ] && gre
 printf 'radio subghz\nservice wisun-br\n' > "$G/radio-stopped"
 run '' 0 restore
 expect "a restore that is needed is refused the same way, and kept for later" \
-    '[ $RC = 1 ] && [ -z "$LOG" ] && grep -q "sudo apt install gpiod" "$TMP/err" && [ -e "$G/radio-stopped" ]'
+    '[ $RC = 1 ] && [ -z "$LOG" ] && grep -q "sudo apt install gpiod" "$TMP/err" && grep -q "stays stopped until you then run" "$TMP/err" && [ -e "$G/radio-stopped" ]'
 PATH="$SAVED_PATH"
 run '' 0 restore
 expect "and runs once they are installed" \

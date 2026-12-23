@@ -1815,7 +1815,12 @@ cmd_radio() {
     exec 9> "$DIR/radio.lock" || { say "could not open $DIR/radio.lock"; exit 1; }
     flock -n 9 || { say "another radio command is running"; exit 1; }
     rm -f "$DIR/radio.pid"   # left by a supervisor that was killed: no tool of ours has that pid now
-    if [ "$which" != none ] || [ -f "$state" ]; then radio_gpio_ok || exit 1; fi
+    if [ "$which" != none ] || [ -f "$state" ]; then
+        radio_gpio_ok || {
+            [ ! -f "$state" ] || say "an earlier radio command was cut short: what it stopped stays stopped until you then run $PROG radio restore"
+            exit 1
+        }
+    fi
     if [ -f "$state" ]; then
         say "a radio command was cut short before it could restore: restoring first"
         run_supervised || { say "the restore failed; see above, then run $PROG radio restore"; exit 1; }
