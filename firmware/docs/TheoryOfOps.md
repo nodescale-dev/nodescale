@@ -1482,9 +1482,9 @@ the name asked for; otherwise it runs an MLE discovery scan for the name on chan
 25, then the rest of the band, every 30 s until it hears the network, and joins it with a
 partial dataset (name, channel, PAN ID, extended PAN ID, the default key and the
 gateway's mesh-local prefix) that the leader completes. Detached 3 minutes after joining by
-name, it scans again: the gateway may have re-formed. A one-chip node does the same, and also
-scans again when a join has had no scan running for 45 s, since AppMain's queue can refuse the
-event that ends a scan or starts the next. A secure build has none of the join by
+name, it scans again: the gateway may have re-formed. It scans again too when a join by name has had
+no scan running for 45 s, since AppMain's queue can refuse the event that ends a scan or starts the
+next. A one-chip node does both. A secure build has none of the join by
 name: it refuses an `ot_start` without a dataset (`COPROC_LINK_E_ARGS`), so its image never holds
 the default key (5.6).
 

@@ -8,9 +8,12 @@ NodeScale is maintained by Firia, Inc.
 ## Who decides
 
 - **Anyone** may open an issue or a pull request.
-- **Merges** to the main branch are approved by a maintainer. The maintainers who approve merges
-  are David Ewing, Jeff Lloyd and Jacob Rigby, of Firia. Every merge has a person's approval.
-- **New approvers** are added by name, in this file, by the existing approvers.
+- **Changes** reach the main branch through a pull request, with every review thread resolved and the
+  checks passing. We review each one first; the reviewer is a person or an AI agent, never the
+  change's author. The author may run the AI reviewer and post its review.
+- **The maintainers** decide what merges, and are accountable for it. Some changes need their
+  approval on the pull request, where the docs say so. They are David Ewing, Jeff Lloyd and Jacob
+  Rigby, of Firia. New maintainers are added by name, in this file, by the existing ones.
 
 ## The licence stays
 

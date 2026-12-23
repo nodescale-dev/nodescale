@@ -26,15 +26,19 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-NodeScale is a secure, multi-protocol, and vendor-agnostic IoT framework. Scaling to thousands of
-nodes, with edge gateways supporting offline or cloud-connected operation, and built for agentic
-development from top to bottom. Battle-tested on large utility-scale networks with thousands of
-hours of field test time, this is the Mesh Network Foundation your AI agent has been looking for.
+NodeScale is a secure, multi-protocol, and vendor-agnostic IoT framework. It scales to thousands of
+nodes, with edge gateways supporting offline or cloud-connected operation, and is built for agentic
+development from top to bottom. It is battle-tested on large utility-scale networks, with thousands
+of hours of field test time.
 
-Each node runs your app, written in MicroPython, on the NodeScale core, over Wi-SUN, Thread, Zigbee
-or BLE. The gateway keeps a live twin of every node, raises alarms and ships signed firmware
-updates, and people and AI agents work with it through its web console and its MCP server. To try
-it on real radios, see [Firia's evaluation kit](https://firia.com/hardware/evaluation-kit).
+Each node runs the NodeScale core over Wi-SUN or Thread. On a board with the MicroPython VM, your app
+runs on top of the core, and where the board also provides BLE, an app can hear nearby BLE sensors
+and tags ([what each board runs today](#on-the-reference-implementation)). The gateway keeps a live
+twin of every node, raises alarms and ships signed firmware updates, and people and AI agents work
+with it through its web console and its MCP server. The gateway can also run Zigbee in place of
+Thread, for off-the-shelf devices that are not NodeScale nodes
+([`packs/zigbee/`](packs/zigbee/README.md)). To try NodeScale on real radios, see
+[Firia's evaluation kit](https://firia.com/hardware/evaluation-kit).
 
 <p align="center">
   <img src="docs/assets/architecture-stack.svg" alt="NodeScale architecture: nodes in a radio mesh, an edge gateway on site, people and agents over LAN, SCADA or the internet" width="880">
@@ -238,11 +242,11 @@ building and flashing them; on Linux x64 the firmware build installs the vendor 
 
 ### On the reference implementation
 
-| Board | Chips | Meshes | Build |
-|---|---|---|---|
-| Firia WP2 | Silicon Labs EFR32FG25 + EFR32MG24 | Wi-SUN, Thread | `ports/wp2/wp2_*`, `./build.sh wp2_fg25_app` (and the rest) in `firmware/` |
-| Silicon Labs xG25 radio board BRD4270B | EFR32FG25 | Wi-SUN | `./build.sh dk_fg25_app` in `firmware/` |
-| Silicon Labs xG24 dev kit BRD2606A | EFR32MG24 | Thread | `./build.sh dk_mg24_app` in `firmware/` |
+| Board | Chips | Meshes | MicroPython apps | Build |
+|---|---|---|---|---|
+| Firia WP2 | Silicon Labs EFR32FG25 + EFR32MG24 | Wi-SUN, Thread | Yes, with BLE | `ports/wp2/wp2_*`, `./build.sh wp2_fg25_app` (and the rest) in `firmware/` |
+| Silicon Labs xG25 radio board BRD4270B | EFR32FG25 | Wi-SUN | Yes, without BLE | `./build.sh dk_fg25_app` in `firmware/` |
+| Silicon Labs xG24 dev kit BRD2606A | EFR32MG24 | Thread | No: its image runs a built-in simulated sensor, in C | `./build.sh dk_mg24_app` in `firmware/` |
 
 ## Run it on site
 
@@ -333,8 +337,8 @@ of these, say which one, and for what hardware or site, at
 ## Who builds NodeScale
 
 NodeScale is built and maintained by [Firia, Inc.](https://firia.com), which also designs the
-node board and the ports that ship here. [`GOVERNANCE.md`](GOVERNANCE.md) says who approves
-merges.
+node board and the ports that ship here. [`GOVERNANCE.md`](GOVERNANCE.md) names the
+maintainers.
 
 ## License and policies
 
@@ -344,7 +348,7 @@ merges.
 - Export: NodeScale is publicly available under EAR §742.15(b) and §734.3(b)(3), ECCN 5D002. We are not aware of non-standard encryption that is implemented, provided or performed by the project.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately, and the limits we know of.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how a change comes in, running the tests.
-- [`GOVERNANCE.md`](GOVERNANCE.md): who approves merges, and the promise not to relicense.
+- [`GOVERNANCE.md`](GOVERNANCE.md): how a change merges, and the promise not to relicense.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): how we expect people to treat each other, and how to report it when they don't.
 - Trademarks: the NodeScale name and logo are trademarks of Firia, Inc. The Apache License 2.0
   covers the files, the logo files included, but grants no right to use the marks.
