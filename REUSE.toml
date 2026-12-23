@@ -84,13 +84,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "Firia, Inc. and NodeScale contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
-# Test vectors and fixtures, compared or hashed byte for byte. The scripts and READMEs beside
-# them carry the header.
+# Test vectors and fixtures, which the tests and tools read whole (compared, hashed or loaded as
+# keys), so they carry no header. The scripts and READMEs beside them carry it.
 [[annotations]]
 path = [
   "firmware/python/tests/vectors/gbl/*.gbl",
   "firmware/python/tests/vectors/gbl/*.pem",
   "firmware/python/tests/vectors/gbl/*.s37",
+  "firmware/python/tests/vectors/*.pem",
   "shared/bundle/vectors/*.fpk",
   "shared/bundle/vectors/*.pem",
   "shared/bundle/vectors/*.hex",
