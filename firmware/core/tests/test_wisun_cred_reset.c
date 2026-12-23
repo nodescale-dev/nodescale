@@ -571,33 +571,47 @@ static void cut_everywhere(const char *what, act_t act, const void *arg, const c
   CHECK(last == end, "%s: run whole it ends as it should (%d)", what, last);
 }
 
+// The node joined, when it did, by the certificate the stack was given.
+static bool joined_as_given(void)
+{
+  uint8_t held[32];
+  assert(mbedtls_sha256(g->given.cert.der, g->given.cert.len, held, 0) == 0);
+  return memcmp(g->identity, held, sizeof held) == 0;
+}
+
 // @p act from the flash as it is, each NVM3 write and delete it makes refused.
-static void refuse_everywhere(const char *what, const cred_t *old, const cred_t *new)
+// It answers @p done only when it left @p end, and run again it does.
+static void refuse_everywhere(const char *what, act_t act, const void *arg, const char *done, const cred_t *old,
+                              const cred_t *new, int end)
 {
   int seen[4] = { 0 };
   memcpy(s_before, g->flash, sizeof s_before);
-  CHECK(boot(act_enrol, new, -1), "%s: the change runs", what);
+  CHECK(boot(act, arg, -1), "%s: the change runs", what);
   long calls = g->nv_calls;
   for (int on = 0; on < 2; on++) {
     for (long n = 0; n < calls; n++) {
       memcpy(g->flash, s_before, sizeof s_before);
       g->refuse_at = n;
       g->refuse_on = on != 0;
-      CHECK(boot(act_enrol, new, -1), "%s, call %ld refused: the boot runs", what, n);
-      bool applied = strstr(g->reply_to_act, "applied") != NULL;
-      CHECK(applied || strstr(g->reply_to_act, "error") != NULL, "%s: `cred apply` answers: %s", what, g->reply_to_act);
+      CHECK(boot(act, arg, -1), "%s, call %ld refused: the boot runs", what, n);
+      bool is_done = strstr(g->reply_to_act, done) != NULL;
+      CHECK(is_done || strstr(g->reply_to_act, "error") != NULL, "%s: the command answers: %s", what, g->reply_to_act);
+      CHECK(!g->installed || joined_as_given(), "%s, call %ld refused: the node joins on no other keys", what, n);
       g->refuse_at = -1;
       int got = outcome(old, new, what, n);
       seen[got]++;
       CHECK(got != MIX, "%s, call %ld refused: never a mix", what, n);
-      CHECK(!applied || got == NEW, "%s, call %ld refused: `applied` is the new credential", what, n);
-      if (got != NEW) {
-        CHECK(boot(act_enrol, new, -1) && outcome(old, new, what, n) == NEW, "%s: applied again, it is", what);
+      CHECK(!is_done || got == end, "%s, call %ld refused: `%s` is so", what, n, done);
+      if (n == 0) {   // the note that the cache is to be cleared
+        CHECK(got == (new != NULL || on ? OLD : end), "%s, the first call refused: %d", what, got);
+      }
+      if (got != end) {
+        CHECK(boot(act, arg, -1) && outcome(old, new, what, n) == end, "%s: run again, it is", what);
       }
     }
   }
   printf("  %-44s %4ld calls refused: %d old, %d new, %d none\n", what, 2 * calls, seen[OLD], seen[NEW], seen[NONE]);
-  CHECK(calls > 10 && seen[NONE] > 0, "%s: the refusals fall inside the change", what);
+  CHECK(calls > 5 && seen[OLD] > 0 && seen[NONE] > 0, "%s: the refusals fall inside the change", what);
 }
 
 // The node on @p from, `cred apply` of @p to cut everywhere.
@@ -686,7 +700,7 @@ int main(void)
 
   memcpy(g->flash, keyed, sizeof g->flash);
   CHECK(boot(act_enrol, &b_most, -1), "enrolled");
-  refuse_everywhere("a new CA, NVM3 refusing", &b_most, &b_two);
+  refuse_everywhere("a new CA, NVM3 refusing", act_enrol, &b_two, "applied", &b_most, &b_two, NEW);
 
   memcpy(g->flash, keyed, sizeof g->flash);
   CHECK(boot(act_enrol, &a_short, -1), "enrolled");
@@ -699,6 +713,10 @@ int main(void)
   mbedtls_pk_free(&b3.key);
   mbedtls_pk_free(&b4.key);
   mbedtls_psa_crypto_free();
+  memcpy(g->flash, keyed, sizeof g->flash);
+  CHECK(boot(act_enrol, &b_most, -1), "enrolled");
+  refuse_everywhere("cred wipe, NVM3 refusing", act_line, "cred wipe", "wiped", &b_most, NULL, NONE);
+
   printf("test_wisun_cred_reset: %d checks ok\n", s_checks);
   return 0;
 }

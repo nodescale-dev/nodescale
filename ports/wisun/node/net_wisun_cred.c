@@ -640,8 +640,12 @@ static void cred_wipe(void)
   s_stage_cert_len = 0;
   s_stage_ca_len = 0;
   refresh();
-  core_log(APP_LOG_LEVEL_WARNING, "cred: wiped over USB; off the mesh\n");
   core_post_delayed(rejoin_later, NULL, WISUN_CRED_REJOIN_MS);
+  if (key_stored(NULL) || s_cert_len != 0 || s_ca_len != 0) {
+    reply_error("the NVM3 delete failed; cred wipe again");
+    return;
+  }
+  core_log(APP_LOG_LEVEL_WARNING, "cred: wiped over USB; off the mesh\n");
   printf("\r\ncred: wiped");
 }
 
