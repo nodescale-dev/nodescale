@@ -73,6 +73,7 @@
 #           radio command at a time. radio-busy/<radio>, written before the services are listed
 #           and removed once that radio is restored, makes any start of its services (console,
 #           gateway-server, zigbee-coordinator, a reboot) wait in their entrypoints.
+#           Without gpioset and gpioget (the gpiod package) it refuses before it stops anything.
 #           Exit 0 done, 1 failed, 2 usage. NODESCALE_RADIO names another nodescale-radio.
 #
 # update moves the gateway's services to a release, one service at a time, with no hosted
@@ -1702,6 +1703,18 @@ radio_services() {
 
 radio_tool() { echo "${NODESCALE_RADIO:-$(dirname "$0")/nodescale-radio}"; }
 
+# radio_gpio_ok: the gpioset and gpioget nodescale-radio drives the lines with, which install.sh
+# does not install. Without them a restore cannot finish either, and its services stay stopped.
+radio_gpio_ok() {
+    local c missing=()
+    for c in "${NODESCALE_RADIO_GPIOSET:-gpioset}" "${NODESCALE_RADIO_GPIOGET:-gpioget}"; do
+        command -v "$c" > /dev/null || missing+=("$c")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+    say "not found: ${missing[*]}. Nothing done: install the gpiod package first (sudo apt install gpiod)"
+    return 1
+}
+
 # radio_mounts_ok <radio>: each of the radio's services that has a container sees radio-busy/.
 # One created before the mount was added would not wait, so the command refuses.
 radio_mounts_ok() {
@@ -1802,6 +1815,12 @@ cmd_radio() {
     exec 9> "$DIR/radio.lock" || { say "could not open $DIR/radio.lock"; exit 1; }
     flock -n 9 || { say "another radio command is running"; exit 1; }
     rm -f "$DIR/radio.pid"   # left by a supervisor that was killed: no tool of ours has that pid now
+    if [ "$which" != none ] || [ -f "$state" ]; then
+        radio_gpio_ok || {
+            [ ! -f "$state" ] || say "an earlier radio command was cut short: what it stopped stays stopped until you then run $PROG radio restore"
+            exit 1
+        }
+    fi
     if [ -f "$state" ]; then
         say "a radio command was cut short before it could restore: restoring first"
         run_supervised || { say "the restore failed; see above, then run $PROG radio restore"; exit 1; }
