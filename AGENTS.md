@@ -134,7 +134,7 @@ Keep these rules when changing sign-in:
 
 No commit trailer is required: no sign-off and no AI-assistance trailer. The person who opens a
 change answers for all of it, whoever or whatever wrote it. `CONTRIBUTING.md` says how to run the
-tests, `GOVERNANCE.md` who approves merges, and `SECURITY.md` how vulnerabilities are reported.
+tests, `GOVERNANCE.md` how a change merges, and `SECURITY.md` how vulnerabilities are reported.
 
 Every file has a known licence: `REUSE.toml` maps each one, and
 `uv tool run --from 'reuse[charset-normalizer]==6.2.0' reuse lint` must pass. New code is Apache
