@@ -47,6 +47,9 @@ _Static_assert(OPENTHREAD_CONFIG_DEFAULT_TRANSMIT_POWER == COPROC_LINK_TX_POWER_
 #define REDISCOVER_AFTER_MS  (3U * 60U * 1000U)
 // A discovery that found nothing is tried again after this long.
 #define DISCOVER_RETRY_MS    (30U * 1000U)
+// Joining by name with no scan running for longer than that wait: the event
+// that ended the scan, or the retry's, did not fit AppMain's queue. Scan again.
+#define DISCOVER_LOST_MS     (DISCOVER_RETRY_MS + 15U * 1000U)
 // Thread turned off by something other than this service (the tunnelled CLI's
 // `thread stop`, or `ifconfig down` before factory diagnostics) while the FG25
 // still wants its network is turned back on after this long out of diagnostics
@@ -98,6 +101,7 @@ static uint8_t s_dataset_len;        // 0: join by name
 static uint32_t s_discover_seq;      // stale retry timers compare against it
 #if !defined(NODESCALE_SECURE_BUILD)
 static bool s_discover_all;          // this pass scans the rest of the band
+static uint64_t s_no_scan_since_ms;  // joining by name with no scan running; 0: one is
 static bool s_found;
 static otActiveScanResult s_best;
 #endif
@@ -220,6 +224,9 @@ static void link_check(void *arg)
   lock();
   net_link_state_t state = read_link_state();
   bool off = otThreadGetDeviceRole(s_instance) == OT_DEVICE_ROLE_DISABLED && !otDiagIsEnabled(s_instance);
+#if !defined(NODESCALE_SECURE_BUILD)
+  bool scanning = otThreadIsDiscoverInProgress(s_instance);
+#endif
   unlock();
 
   uint64_t now = get_system_time_ms();
@@ -249,6 +256,17 @@ static void link_check(void *arg)
   } else {
     s_detached_since_ms = 0;
   }
+#if !defined(NODESCALE_SECURE_BUILD)
+  if (s_join != JOIN_DISCOVERING || scanning) {
+    s_no_scan_since_ms = 0;
+  } else if (s_no_scan_since_ms == 0) {
+    s_no_scan_since_ms = now;
+  } else if (now - s_no_scan_since_ms >= DISCOVER_LOST_MS) {
+    app_log_info("Thread: no scan for %lu s, scanning for \"%s\" again\n",
+                 (unsigned long)((now - s_no_scan_since_ms) / 1000U), s_name);
+    begin_discovery(false);
+  }
+#endif
 
   bool rejoined = false;
   if (state != s_link) {
@@ -279,9 +297,13 @@ static void post_link_check(void)
   }
 }
 
+static void rx_drain(void *arg);
+
+// AppMain, every LINK_RECHECK_MS: also what a refused post left undone.
 static void link_tick(void *arg)
 {
   (void)arg;
+  rx_drain(NULL);
   post_link_check();
 }
 
@@ -359,6 +381,7 @@ static void begin_discovery(bool all)
   s_join = JOIN_DISCOVERING;
   s_discover_all = all;
   s_found = false;
+  s_no_scan_since_ms = 0;
   s_discover_seq++;
   uint32_t mask = all ? (COPROC_LINK_THREAD_ALL_CHANNELS & ~COPROC_LINK_THREAD_CHANNELS) : COPROC_LINK_THREAD_CHANNELS;
   lock();
@@ -834,6 +857,17 @@ static void rx_drain(void *arg)
   }
 }
 
+// Have AppMain empty the ring, unless it is already asked to. A refused post
+// is made again by the next datagram, and link_tick empties the ring anyway.
+static void post_rx_drain(void)
+{
+  if (!atomic_exchange(&s_rx_drain_posted, true)) {
+    if (!post_event_handler(rx_drain, NULL)) {
+      atomic_store(&s_rx_drain_posted, false);
+    }
+  }
+}
+
 // Stack task, lock held: copy the datagram out before returning; OpenThread
 // frees the message once this callback is done.
 static void ot_udp_rx(void *ctx, otMessage *msg, const otMessageInfo *info)
@@ -844,6 +878,7 @@ static void ot_udp_rx(void *ctx, otMessage *msg, const otMessageInfo *info)
   unsigned tail = atomic_load(&s_rx_tail);
   if (len > COPROC_LINK_MAX_DATAGRAM || tail - atomic_load(&s_rx_head) == RX_SLOTS) {
     atomic_fetch_add(&s_rx_dropped, 1);
+    post_rx_drain();
     return;
   }
   rx_slot_t *slot = &s_rx[tail % RX_SLOTS];
@@ -854,11 +889,7 @@ static void ot_udp_rx(void *ctx, otMessage *msg, const otMessageInfo *info)
   slot->hop_limit = info->mHopLimit;
   slot->len = otMessageRead(msg, offset, slot->data, len);
   atomic_store(&s_rx_tail, tail + 1);
-  if (!atomic_exchange(&s_rx_drain_posted, true)) {
-    if (!post_event_handler(rx_drain, NULL)) {
-      atomic_store(&s_rx_drain_posted, false);
-    }
-  }
+  post_rx_drain();
 }
 
 // Stack lock held.
