@@ -560,6 +560,11 @@ int main(void)
   CHECK(boot(act_enrol, &a_short, -1), "enrolled");
   cut_everywhere("cred wipe", act_line, "cred wipe", &a_short, NULL, NONE, NULL);
 
+  mbedtls_pk_free(&pk);
+  mbedtls_pk_free(&a.key);
+  mbedtls_pk_free(&b.key);
+  mbedtls_pk_free(&b2.key);
+  mbedtls_psa_crypto_free();
   printf("test_wisun_cred_reset: %d checks ok\n", s_checks);
   return 0;
 }

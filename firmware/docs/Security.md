@@ -205,13 +205,14 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   Wi-SUN node means a new site CA and enrolling every node again. There is no way to rotate the
   Thread key across a site: recovering from a captured Thread node means a new key for the whole
   network. `nv reset` erases the Wi-SUN credential with every other record, so the node must be
-  enrolled again. A reset during `cred apply`'s writes can leave the node unenrolled (it never
-  joins on a certificate the stored CA did not sign): enrol it again. Whoever holds a node's USB can wipe it or enrol it
+  enrolled again. A reset during `cred apply`'s writes leaves the old credential, the new one
+  or none, never a mix; with none, enrol the node again. Whoever holds a node's USB can wipe it or enrol it
   under another CA.
 - **Proof:** `firmware/tools/check_no_default_creds.py::self_test`,
   `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_cn_is_eui`,
   `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_stage`,
   `ports/wisun/node/tests/test_net_wisun_cred_policy.c::test_pending`,
+  `firmware/core/tests/test_wisun_cred_reset.c::cut_everywhere`,
   `firmware/core/tests/test_node_proto.c::test_mesh_classes`,
   `gateway/gateway-server/tests/unit/cli/site/test_join.py::test_the_default_key_is_printed_with_a_warning`
 - **Board:** `board:wisun-enrolment`, `board:thread-join-string`
@@ -325,8 +326,8 @@ the board it names. None is marked done anywhere until then.
   prints are typed, `cred apply` answers `cred: applied, rejoining`, the stack takes the key by
   its id (`cred` shows `state=enrolled` and `stack=ok`), and the node joins a border router that
   trusts the site CA. A reset between `cred apply` and the rejoin still clears the stack's
-  credential cache, so the node presents the new certificate; a reset during `cred apply`'s writes
-  leaves `state=none` (or, under an unchanged CA, the old certificate), and the node is enrolled
+  credential cache, so the node presents the new certificate; a true power cut during `cred apply`'s
+  writes leaves the old credential, the new one or `state=none`, and with none the node is enrolled
   again. Re-enrolling a node already joined, with a
   single parent in reach, rejoins through that parent (the SDK warns that clearing the cache may
   delay a reconnect to the same parent): note how long it takes. `cred apply` refuses a certificate
