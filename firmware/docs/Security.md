@@ -67,9 +67,10 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   On a WP2, on both chips, and on the FG25 dev kit, that page is also the last page of the settings
   store (NVM3), so the node itself can lose the key: a first start with an empty store erases the
   page, and later writes can go over the key. The bootloader then refuses every signed image and
-  does not start the core, and the node needs a debug probe. The test-key profile is for a board with a debug probe at hand. Where the
-  Secure Engine holds a key, the bootloader uses that one, and this does not apply. This comes from
-  the source and from the store's code run on simulated flash; no board test covers it.
+  does not start the core, and the node needs a debug probe. The test-key profile is for a board
+  with a debug probe at hand. Where the Secure Engine holds a key, the bootloader uses that one, and
+  this does not apply. This comes from the source and from the store's code run on simulated flash;
+  no board test covers it.
 - **Proof:** `firmware/python/tests/test_gbl_oracle.py::test_rejects_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_a_core_signed_by_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_one_flipped_byte`,
@@ -180,7 +181,7 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   again from the slot. A secure build's check also refuses a damaged core, and the bootloader
   installs it again. A dev core carries no signature, so nothing else would catch a damaged one:
   keep the power on during an install. This is from the bootloader's source; no board test covers
-  it. Do not turn to the test-key profile for this on a WP2: its key can be lost (2).
+  it.
 - **Proof:** `firmware/core/tests/test_fw_trial.c::run`,
   `firmware/core/tests/test_fw_trial.c::test_goal_after_revert`,
   `gateway/gateway-server/tests/unit/core/firmware/coordinator/test_self_recovery.py::test_a_reverted_node_fails_the_target_for_good`
