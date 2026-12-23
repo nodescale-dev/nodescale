@@ -64,6 +64,13 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   test-key profile's bootloader takes its key from an erasable flash page, so anyone with a debug
   cable can replace it; only the production profile, on parts whose secure hardware holds the key
   in one-time memory, closes that, and only with debug locked.
+  On a WP2, on both chips, and on the FG25 dev kit, that page is also the last page of the settings
+  store (NVM3), so the node itself can lose the key: a first start with an empty store erases the
+  page, and later writes can go over the key. The bootloader then refuses every signed image and
+  does not start the core, and the node needs a debug probe. The test-key profile is for a board
+  with a debug probe at hand. Where the Secure Engine holds a key, the bootloader uses that one, and
+  this does not apply. This comes from the source and from the store's code run on simulated flash;
+  no board test covers it.
 - **Proof:** `firmware/python/tests/test_gbl_oracle.py::test_rejects_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_a_core_signed_by_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_one_flipped_byte`,
@@ -168,12 +175,13 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   (`FirmwareUpdate.md` 2.3).
 - **Does not cover:** a core that never reaches the network (no IP, no fetch), and on Thread a
   core whose link to the coprocessor is broken, since the coprocessor is then the node's radio:
-  both need a cable. Nor a faulty coprocessor image (3). Nor, in a dev build, a power loss while
-  the bootloader installs a core: a dev core carries no signature, so the bootloader's boot check
-  takes a half-written one and starts it, and the node needs a cable. A secure build's check
-  refuses it, and the bootloader installs the image again. A node that takes cores over the air
-  runs a secure build; on a lab network, the test-key profile (`secure_build.sh --profile
-  test-key`) does.
+  both need a cable. Nor a faulty coprocessor image (3). Nor every power loss while the
+  bootloader installs a core. The bootloader writes the core's start address last, so after most
+  such losses, in a dev build as in a secure one, it finds no core to start and installs the image
+  again from the slot. A secure build's check also refuses a damaged core, and the bootloader
+  installs it again. A dev core carries no signature, so nothing else would catch a damaged one:
+  keep the power on during an install. This is from the bootloader's source; no board test covers
+  it.
 - **Proof:** `firmware/core/tests/test_fw_trial.c::run`,
   `firmware/core/tests/test_fw_trial.c::test_goal_after_revert`,
   `gateway/gateway-server/tests/unit/core/firmware/coordinator/test_self_recovery.py::test_a_reverted_node_fails_the_target_for_good`

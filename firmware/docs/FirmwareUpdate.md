@@ -132,8 +132,8 @@ trial back (§2.3), whose boot deletes the staged record first. A check that can
 stalled after its base is refused, so that restore drops it and the goal fetches the GBL.
 
 **Nothing writes the slot while an image is armed or committing**, the next core image included:
-the bootloader installs from it, and installs from it again after a power cut mid-install when its
-boot check rejects the half-written application (§2.2).
+the bootloader installs from it, and installs from it again after a power cut mid-install when it
+finds no core it can start (§2.2).
 `fw_slot_begin()` refuses every writer (`SLOT_BUSY`), and a USB update's `fg_init` is refused
 with `a core image is armed: commit it, or change the goal` (§7). An `fwMainSet` naming another
 version, an install's or a multicast enrollment's, disarms the image (`fw_slot_disarm_for()`, from
@@ -151,9 +151,11 @@ tick makes it (`fw_slot_poll()`), in the main loop, so a tick lost to a full eve
 delays it.
 `fwMainCmt` is not NV, so it is 0 again in the image that boots. The bootloader installs the image
 only at that reboot: setting it to bootload writes nothing, so any other reset before it boots
-the running core again. A reset mid-install installs again only when the bootloader's boot check
-rejects the half-written application, as a secure build's signature check does. What a power loss
-in the middle of an install leaves, by build, is in `Security.md` §7. The staged record
+the running core again, and so does a power loss before the bootloader starts to write the core. The
+bootloader writes the core's start address last, so after a reset once it has started, it finds no
+core to start and installs the image again, in an ordinary build as in a secure one. Two moments are
+exceptions: while it erases the core's first page, and while it writes the start address. What a
+power loss then can leave is in `Security.md` §7. The staged record
 is deleted once the new version runs. The application and `/data` survive in LittleFS, unless the
 new core took the file system's room (§4.5).
 
