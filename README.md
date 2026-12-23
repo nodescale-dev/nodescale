@@ -31,13 +31,14 @@ nodes, with edge gateways supporting offline or cloud-connected operation, and i
 development from top to bottom. It is battle-tested on large utility-scale networks, with thousands
 of hours of field test time.
 
-Each node runs the NodeScale core over Wi-SUN or Thread, with your app on top, written in
-MicroPython ([the boards that run apps today](#on-the-reference-implementation)). Where the node's
-port provides BLE, an app can also hear nearby BLE sensors and tags. The gateway keeps a live twin of
-every node, raises alarms and ships signed firmware updates, and people and AI agents work with it
-through its web console and its MCP server. The gateway can also run Zigbee, for off-the-shelf
-devices that are not NodeScale nodes ([`packs/zigbee/`](packs/zigbee/README.md)). To try NodeScale on
-real radios, see [Firia's evaluation kit](https://firia.com/hardware/evaluation-kit).
+Each node runs the NodeScale core over Wi-SUN or Thread. On a board with the MicroPython VM, your app
+runs on top of the core, and where the board also provides BLE, an app can hear nearby BLE sensors
+and tags ([what each board runs today](#on-the-reference-implementation)). The gateway keeps a live
+twin of every node, raises alarms and ships signed firmware updates, and people and AI agents work
+with it through its web console and its MCP server. The gateway can also run Zigbee in place of
+Thread, for off-the-shelf devices that are not NodeScale nodes
+([`packs/zigbee/`](packs/zigbee/README.md)). To try NodeScale on real radios, see
+[Firia's evaluation kit](https://firia.com/hardware/evaluation-kit).
 
 <p align="center">
   <img src="docs/assets/architecture-stack.svg" alt="NodeScale architecture: nodes in a radio mesh, an edge gateway on site, people and agents over LAN, SCADA or the internet" width="880">
@@ -243,9 +244,9 @@ building and flashing them; on Linux x64 the firmware build installs the vendor 
 
 | Board | Chips | Meshes | MicroPython apps | Build |
 |---|---|---|---|---|
-| Firia WP2 | Silicon Labs EFR32FG25 + EFR32MG24 | Wi-SUN, Thread | Yes | `ports/wp2/wp2_*`, `./build.sh wp2_fg25_app` (and the rest) in `firmware/` |
-| Silicon Labs xG25 radio board BRD4270B | EFR32FG25 | Wi-SUN | Yes | `./build.sh dk_fg25_app` in `firmware/` |
-| Silicon Labs xG24 dev kit BRD2606A | EFR32MG24 | Thread | No: its image runs a built-in sensor app, in C | `./build.sh dk_mg24_app` in `firmware/` |
+| Firia WP2 | Silicon Labs EFR32FG25 + EFR32MG24 | Wi-SUN, Thread | Yes, with BLE | `ports/wp2/wp2_*`, `./build.sh wp2_fg25_app` (and the rest) in `firmware/` |
+| Silicon Labs xG25 radio board BRD4270B | EFR32FG25 | Wi-SUN | Yes, without BLE | `./build.sh dk_fg25_app` in `firmware/` |
+| Silicon Labs xG24 dev kit BRD2606A | EFR32MG24 | Thread | No: its image runs a built-in simulated sensor, in C | `./build.sh dk_mg24_app` in `firmware/` |
 
 ## Run it on site
 
