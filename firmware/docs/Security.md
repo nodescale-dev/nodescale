@@ -68,7 +68,8 @@ parts' secure hardware is the Secure Engine. The image targets are `main` for th
   store (NVM3), so the node itself can lose the key: a first start with an empty store erases the
   page, and later writes can go over the key. The bootloader then refuses every signed image and
   does not start the core, and the node needs a debug probe. The test-key profile is for a board with a debug probe at hand. Where the
-  Secure Engine holds a key, the bootloader uses that one, and this does not apply.
+  Secure Engine holds a key, the bootloader uses that one, and this does not apply. This comes from
+  the source and from the store's code run on simulated flash; no board test covers it.
 - **Proof:** `firmware/python/tests/test_gbl_oracle.py::test_rejects_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_a_core_signed_by_another_key`,
   `firmware/python/tests/test_gbl_oracle.py::test_rejects_one_flipped_byte`,
