@@ -1196,7 +1196,7 @@ Downloads (a core image, a coprocessor image, a bundle) are written from the slo
   without it.
 - No download at all while a core image is armed or committing (`FirmwareUpdate.md`
   §2): the bootloader installs from it, and installs from it again after a power cut mid-install
-  when its boot check rejects the half-written application.
+  when it finds no core it can start.
 
 A release core image file is 65 pages and a debug one 69, so a release core fits beside an
 application image of up to 15 pages (a large application's 100 KB image is 13), and a debug core
